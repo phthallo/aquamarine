@@ -45,6 +45,8 @@ pub enum Cause {
     Access,
     /// The member is signed out of the service whose tool was called.
     SignIn,
+    /// What started the run is gone.
+    Gone,
 }
 
 impl Cause {
@@ -69,6 +71,8 @@ impl Cause {
             ("Raise it in Settings", Self::Limit),
             ("Confirm it again in Workflows", Self::Access),
             ("Access to encrypted data was removed", Self::Access),
+            ("that started this run", Self::Gone),
+            ("that this run was asked about", Self::Gone),
             ("closed before the answer finished", Self::BrokeOff),
             ("is rate limiting requests", Self::RateLimit),
             ("is overloaded", Self::Overloaded),

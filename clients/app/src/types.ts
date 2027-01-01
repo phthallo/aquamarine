@@ -1317,7 +1317,7 @@ export interface AiSuggestion {
 // Why a run failed (`provider_error::Cause`).
 export type FailureCause =
   | "key" | "model" | "rate_limit" | "overloaded" | "server" | "balance" | "too_long" | "thinking" | "refused"
-  | "pictures" | "unreachable" | "broke_off" | "ai_off" | "limit" | "access" | "sign_in";
+  | "pictures" | "unreachable" | "broke_off" | "ai_off" | "limit" | "access" | "sign_in" | "gone";
 
 // What a device says of the failure of a run it drove: codes and names only.
 export interface DeviceFailure {

@@ -69,6 +69,7 @@ mod repeated_creates;
 mod reports;
 mod research;
 mod resurfacing;
+mod retries;
 mod reviewer;
 mod routines;
 mod runner;
@@ -214,6 +215,7 @@ pub fn all() -> Vec<Case> {
         thinking::CASES,
         whats_new::CASES,
         interrupted_runs::CASES,
+        retries::CASES,
         scenarios::CASES,
     ]
     .into_iter()

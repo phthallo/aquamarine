@@ -290,7 +290,7 @@ async fn with_actions(
         Vec::new()
     } else {
         sqlx::query_scalar(&format!(
-            "SELECT r.id FROM ai_runs r WHERE r.id = ANY($1) AND ({} OR EXISTS \
+            "SELECT r.id FROM ai_runs r WHERE r.id = ANY($1) AND ({} OR {STEP_CALLED} OR EXISTS \
              (SELECT 1 FROM ai_actions a WHERE a.ai_run_id = r.id AND {CALLED}))",
             tried_again_sql()
         ))
@@ -1371,6 +1371,12 @@ fn refused(message: &str) -> Response {
 /// is told to dismiss one that is already there.
 const CALLED: &str = "a.send_started_at IS NOT NULL";
 
+/// SQL: whether a step of the workflow run `r`, which a retry by hand would do
+/// again from the first, or a run in the channels, called something outside in
+/// a way that no change shows ([`agent::CALLED_SERVICE`]).
+const STEP_CALLED: &str =
+    "(r.context ? 'called_service' AND r.context ?| array['steps', 'channel'])";
+
 /// Whether run `table` made changes that are in place or about to be, or
 /// that a service may have made.
 fn changed_sql(table: &str) -> String {
@@ -1399,13 +1405,13 @@ fn tried_again_sql() -> String {
 /// changes, or those of another try of it, are in place or may still come,
 /// because the new run would make them twice. The run named is one of this
 /// member's, of `workflow` or of no workflow. Answers the first run that
-/// failed, for the new run's `retry_of`.
+/// failed, for the new run's `retry_of`, after the run named.
 pub(crate) async fn may_repeat(
     conn: &mut PgConnection,
     (account, user): (Uuid, Uuid),
     workflow: Option<Uuid>,
     retries: Option<&Value>,
-) -> Result<Option<Uuid>, ApiError> {
+) -> Result<Option<(Uuid, Uuid)>, ApiError> {
     let Some(run) = retries.filter(|id| params::present(id)) else {
         return Ok(None);
     };
@@ -1428,8 +1434,9 @@ pub(crate) async fn may_repeat(
         .bind([first, run])
         .execute(&mut *conn)
         .await?;
-    let (status, waits, changed, tried): (RunStatus, bool, bool, bool) = sqlx::query_as(&format!(
-        "SELECT r.status, r.context ? 'retrying', {}, {} FROM ai_runs r WHERE r.id = $1",
+    type Row = (RunStatus, bool, bool, bool, bool);
+    let (status, waits, changed, called, tried): Row = sqlx::query_as(&format!(
+        "SELECT r.status, r.context ? 'retrying', {}, {STEP_CALLED}, {} FROM ai_runs r WHERE r.id = $1",
         changed_sql("r"),
         tried_again_sql()
     ))
@@ -1447,10 +1454,12 @@ pub(crate) async fn may_repeat(
         "Only a failed run can be tried again."
     } else if changed {
         "This run already made changes, so it can't be tried again."
+    } else if called {
+        "This run may already have changed something, so it can't be tried again."
     } else if waits || tried {
         "This run was already tried again."
     } else {
-        return Ok(Some(first));
+        return Ok(Some((run, first)));
     };
     Err(ApiError::new(StatusCode::CONFLICT, refusal))
 }
@@ -1514,7 +1523,8 @@ async fn create(
         None,
         retries.as_ref(),
     )
-    .await?;
+    .await?
+    .map(|(_, first)| first);
     if prompt.is_empty() {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
