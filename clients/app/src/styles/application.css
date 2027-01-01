@@ -521,8 +521,6 @@ details[open] > summary::before { content: "▾ "; }
 }
 :is(.btn:not(.btn-quiet, .btn-primary, .btn-danger), .ui-key:not(.ui-key-accent, .ui-key-danger)):not(:disabled):active { background: var(--key-pressed); color: var(--key-pressed-ink); }
 :is(.btn-primary, .ui-key-accent):not(:disabled):active { background: color-mix(in srgb, var(--accent-ledge) 30%, var(--accent)); }
-/* Latched: the pressed fill with a 3:1 edge, so it differs from its neighbours. */
-:is(.btn, .btn-quiet, .ui-key)[aria-pressed="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 /* A dialog asks before this runs, and the dialog's button is the filled one. */
 .btn-danger[data-confirm] { background: transparent; border-color: transparent; color: var(--danger); }
 @media (hover: hover) and (pointer: fine) { .btn-danger[data-confirm]:hover { filter: none; background: var(--state-hover); } }
@@ -549,7 +547,6 @@ details[open] > summary::before { content: "▾ "; }
 .link[data-tone="warn"] { color: var(--warn); }
 .icon-btn { background: none; border: 0; padding: 4px; color: var(--ink-2); cursor: pointer; border-radius: 50%; display: inline-flex; min-width: 28px; min-height: 28px; align-items: center; justify-content: center; transition: background-color var(--t-state) var(--ease-out); }
 .icon-btn:not(:disabled):active { background: var(--key-pressed); }
-.icon-btn[aria-pressed="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
 @media (hover: hover) and (pointer: fine) { .icon-btn:hover { background: var(--state-hover); color: var(--ink); } }
 .icon-btn:disabled { opacity: 0.5; cursor: default; }
 .icon-btn:disabled:hover { background: none; color: var(--ink-2); }
@@ -605,7 +602,7 @@ select:not([multiple], [size]), .tz-trigger, .ext-select-button {
 .choices { display: flex; gap: 6px; flex-wrap: wrap; }
 .choices label { border: 1px solid var(--line-strong); border-radius: var(--radius); padding: 6px 10px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; min-height: 34px; }
 .choices input { position: absolute; opacity: 0; }
-.choices label:has(input:checked) { border-color: var(--line-strong); background: var(--key-pressed); color: var(--key-pressed-ink); font-weight: 500; }
+.choices label:has(input:checked) { font-weight: 500; }
 .choices label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .swatches label { width: 34px; padding: 0; justify-content: center; }
 .swatches .dot { width: 16px; height: 16px; border-radius: 50%; background: var(--c); }
@@ -642,7 +639,6 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
   button.chip:hover { color: var(--ink); }
   button.chip[data-tone="neutral"]:not([aria-pressed="true"]):hover { background: color-mix(in srgb, var(--ink) 6%, var(--key)); }
 }
-.chip:is([aria-pressed="true"], [aria-checked="true"]) { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .chip:has(> .chip-remove) { gap: 2px; padding-right: 4px; }
 .chip-remove { display: inline-flex; padding: 1px; border: 0; border-radius: 50%; background: none; color: inherit; opacity: 0.6; cursor: pointer; transition: opacity var(--t-state) var(--ease-out), background-color var(--t-state) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .chip-remove:hover { opacity: 1; background: color-mix(in srgb, currentColor 15%, transparent); } }
@@ -658,7 +654,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .vfilter input { padding-right: 8px; }
 .vfilter input[type="search"] { flex: 1 1 100px; max-width: 200px; }
 .vfilter input[type="date"] { width: 118px; padding: 0 4px; }
-.vfilter.active { padding: 4px 6px; border-radius: var(--radius); background: var(--accent-soft); }
+.vfilter.active { padding: 4px 6px; border-radius: var(--radius); }
 .vfilter select { max-width: 100%; text-overflow: ellipsis; }
 /* A narrow tile lines the fields up two to a row instead of letting a long
    project name or the date fields run past the edge. */
@@ -730,6 +726,18 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
   /* No room for four headings with 44 px buttons (see .icon-btn below). */
 }
 
+/* Selected, pressed or latched: the pressed fill with a 3:1 edge, so that it
+   differs from its neighbours by more than colour. Name a control here instead of
+   giving it a rule of its own, and in SELECTED of eink.ts. Below the looks of the controls, which it overrides. */
+:is(.btn, .btn-quiet, .ui-key, .icon-btn, .chip)[aria-pressed="true"],
+.chip[aria-checked="true"],
+.choices label:has(input:checked),
+.format-menu button[aria-pressed="true"],
+.vfilter.active,
+.steps .step.current { background: var(--key-pressed); color: var(--key-pressed-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
+/* A tile that is a picture or a colour can't show the fill: a 2px outline. */
+.color-pick button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }
+
 /* Calendar */
 .week { display: grid; grid-template-columns: 48px repeat(7, 1fr); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: hidden; }
 .week .head { padding: 6px 4px; font-size: var(--text-sm); text-align: center; border-bottom: 1px solid var(--line); border-left: 1px solid var(--line); background: var(--surface); }
@@ -779,7 +787,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .focus .side { width: min(520px, 90vw); text-align: left; }
 .steps { display: flex; flex-direction: column; gap: 2px; }
 .steps .step { display: grid; grid-template-columns: 24px 1fr auto; gap: 8px; padding: 4px 6px; border-radius: var(--radius); font-size: var(--text-base); align-items: center; }
-.steps .step.current { background: var(--accent-soft); color: var(--ink); font-weight: 500; }
+.steps .step.current { font-weight: 500; }
 .steps .step.done { color: var(--ink-3); }
 
 /* Pages / editor */
