@@ -614,9 +614,28 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       button.focus();
       void place({ type: "kind", kind }, beside(mainNode()));
     };
+    let tray!: HTMLDivElement;
+    const tiles = () => [...tray.querySelectorAll<HTMLElement>(".widget-tile")];
+    // Up and Down go to the tile above or below, as the grid is drawn now.
+    const trayKey = (e: KeyboardEvent) => {
+      const at = (e.target as Element).closest<HTMLElement>(".widget-tile")?.getBoundingClientRect();
+      const down = e.key === "ArrowDown";
+      if (!at || !(down || e.key === "ArrowUp") || e.altKey || e.ctrlKey || e.metaKey) return arrowKeys(e, tray);
+      e.preventDefault();
+      const all = tiles().map((el) => ({ el, r: el.getBoundingClientRect() }));
+      const beyond = all.filter(({ r }) => (down ? r.top > at.top + 1 : r.top < at.top - 1));
+      // Past the last line it starts at the other end, as the other keys do.
+      const line = (beyond.length ? beyond : all).at(down ? 0 : -1)!.r.top;
+      all.filter(({ r }) => Math.abs(r.top - line) <= 1 && r.left <= at.left + 1).at(-1)?.el.focus();
+    };
     return <>
-      <IconButton ref={button} label="Widgets" aria-expanded={trayOpen() ? "true" : "false"} onClick={() => { preloadWidgets(); setTrayOpen(!trayOpen()); }}><LayoutGrid size={16} aria-hidden="true" /></IconButton>
-      <div class="tray" hidden={!trayOpen()} onKeyDown={(e) => arrowKeys(e, e.currentTarget)}>
+      <IconButton ref={button} label="Widgets" aria-expanded={trayOpen() ? "true" : "false"} onClick={(e: MouseEvent) => {
+        preloadWidgets();
+        setTrayOpen(!trayOpen());
+        // A press of a key has no click count.
+        if (!e.detail) tiles()[0]?.focus();
+      }}><LayoutGrid size={16} aria-hidden="true" /></IconButton>
+      <div class="tray" ref={tray} hidden={!trayOpen()} onKeyDown={trayKey}>
         <Show when={trayOpen()}>
           <For each={offered()}>{(def) => (
             <ExtensionMenu extensionId={extensionOf(def.kind)} go={(path) => { setTrayOpen(false); nav.go(path); }}>
