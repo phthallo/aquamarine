@@ -171,7 +171,6 @@
 .canvas-card[data-shape="diamond"].selected .canvas-diamond polygon { stroke: var(--accent); stroke-width: 2; }
 .canvas-card[data-shape="diamond"][data-color] { background: none; }
 .canvas-card[data-shape="sticky"] { border-color: transparent; box-shadow: var(--shadow-md); font-size: var(--text-lg, 1.125rem); }
-.canvas-card[data-shape="sticky"].selected { box-shadow: 0 0 0 2px var(--accent); }
 .canvas-surface:focus-visible { box-shadow: inset 0 0 0 1px var(--line-strong); }
 .canvas-surface:is(.panning, [data-ink-tool="hand"]) { cursor: grab; }
 .canvas-rects { position: absolute; inset: 0; pointer-events: none; }
@@ -204,7 +203,9 @@
 /* 1 px on screen at every zoom: the world's scale would thin it to nothing. */
 .canvas-card.group { overflow: visible; padding: 0; border-style: dashed; border-width: calc(1px / var(--canvas-zoom, 1)); border-color: var(--line-strong); background: none; }
 .canvas-card.unknown { border-style: dashed; color: var(--ink-3); }
-.canvas-card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.canvas-card.selected { box-shadow: 0 0 0 1px var(--accent); }
+/* Over a card's own colour. A diamond's box draws no border. */
+.canvas-world .canvas-card.selected:not([data-shape="diamond"]) { border-color: var(--accent); }
 /* A selected pen stroke: the selected card's outline round the stroke's box. */
 .canvas-stroke-box { position: absolute; border: 1px solid var(--accent); border-radius: var(--radius); box-shadow: 0 0 0 1px var(--accent); pointer-events: none; outline: none; }
 :is(.canvas-card, .canvas-list-item, .canvas-stroke-box):focus-visible { box-shadow: 0 0 0 2px var(--focus); }
