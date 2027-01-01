@@ -18,7 +18,7 @@ import { addDays } from "../calendar";
 import { allDayDays, dayOf, instant, validTimezone, wallClock } from "../zone";
 import { draggable } from "../dnd";
 import { desktopKeys } from "../platform";
-import { attempt, deleteNote, finishTask, type Step, undoable, undoNote, updateWithUndo } from "../notify";
+import { attempt, deleteNote, EditedSince, finishTask, type Step, undoable, undoNote, updateWithUndo } from "../notify";
 import { LoadState } from "./load_state";
 import { ZoneNotice } from "./zone_notice";
 import { DayTray } from "./today_tray";
@@ -40,7 +40,7 @@ import { Progress } from "../ui/progress";
 import { Stepper } from "../ui/stepper";
 import { Tabs } from "../ui/tabs";
 import { RelatedStrip } from "./related_strip";
-import { allDayRows, buildTimeline, endOfWeek, minutesOf as lengthOf, questions, roomIn, startIn, tookTasks, tooLateForLater, type Gap, type Question, type Row } from "../today_timeline";
+import { allDayRows, buildTimeline, endOfWeek, eventDone, minutesOf as lengthOf, questions, roomIn, startIn, tookTasks, tooLateForLater, type Gap, type Question, type Row } from "../today_timeline";
 import { nearestDuration } from "../task_choices";
 import { isTyping, overlayOpen } from "../keys";
 import { fetchBestHours, type BestHours } from "../best_hours";
@@ -310,20 +310,20 @@ function tookAsked(store: Store, today: () => string) {
 
 // After Done the next task takes its place under the pointer; its Done waits
 // until the pointer leaves or SETTLE_MS pass.
-function createFinish(finish: (task: Task) => void) {
+function createFinish<T>(finish: (of: T) => void) {
   const [settling, setSettling] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(timer));
   const settled = () => { clearTimeout(timer); setSettling(false); };
   // A keyboard Done has no pointer to guard, and a disabled Done could not
   // take the focus the finished row had.
-  const finishNow = (task: Task, byPointer: boolean) => {
+  const finishNow = (of: T, byPointer: boolean) => {
     if (byPointer) {
       setSettling(true);
       clearTimeout(timer);
       timer = setTimeout(settled, SETTLE_MS);
     }
-    finish(task);
+    finish(of);
   };
   return { settling, settled, finishNow };
 }
@@ -363,7 +363,7 @@ function QuestionLink(props: { store: Store; dismissed: ReadonlySet<string>; dis
   createEffect(on(list, () => show(Math.max(at(), 0))));
   createEffect(() => { if (!list().length && !replan()) setOpen(false); });
   const tomorrow = () => addDays(today(), 1);
-  const { settling, settled, finishNow } = createFinish((task) => void finishTask(props.store, task.id));
+  const { settling, settled, finishNow } = createFinish((task: Task) => void finishTask(props.store, task.id));
 
   // The answered question leaves the list, so the next one takes its place. It
   // comes back when the change fails or is undone.
@@ -509,7 +509,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
   // before Now are open.
   const [picked, setPicked] = createSignal<string | null>(null);
   const [earlierOpen, setEarlierOpen] = createSignal(false);
-  const { settling, settled, finishNow } = createFinish((task) => done(props.store, task));
+  const { settling, settled, finishNow } = createFinish((of: Task | CalendarEvent) => "starts_at" in of ? finishEvent(props.store, of) : done(props.store, of));
 
   const day = () => store().today!;
   const tz = () => store().pref("timezone") || undefined;
@@ -685,7 +685,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
             <SourceLine store={props.store} source={row.action.source} open />
           </li>
         ) : (
-          <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} band={bandOf().get(row)} running={row.at <= now() && rowEnd(row as Row) > now()} />}>
+          <Switch fallback={<PlainRow store={props.store} nav={props.nav} row={row as Row} band={bandOf().get(row)} running={row.at <= now() && rowEnd(row as Row) > now()} settling={settling()} finish={finishNow} />}>
             <Match when={row.kind === "now" && nowRow()}>{(r) => {
               const end = () => r().at + r().minutes * 60_000;
               // The newest missed task takes the Now row when nothing runs.
@@ -752,6 +752,18 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
 
 const done = (store: Store, task: Task) => void timeEdits().then((m) => m.finishTime(store, task));
 
+// Ends the event for Today alone: its times, which Google and the calendar
+// have, stay.
+function finishEvent(store: Store, event: CalendarEvent) {
+  const mark = (to: string | null, was?: string) => {
+    const id = store.serverId(event.id);
+    if (was && Date.parse(store.eventNow(id)?.done_start ?? "") !== Date.parse(was)) throw new EditedSince("undo");
+    store.updateEvent(id, { done_start: to });
+  };
+  mark(event.starts_at);
+  undoNote(`Finished ${event.title || "event"}`, () => mark(null, event.starts_at), () => mark(event.starts_at));
+}
+
 // The first of a task's other times still ahead: "Sun 14:00", or "19:00" on
 // `today`.
 function whenLater(store: Store, task: Task) {
@@ -764,15 +776,18 @@ function whenLater(store: Store, task: Task) {
 export const defaultMinutes = (s: Store) => Number(s.pref("default_task_minutes")) || 30;
 export const minutesOf = (t: Task, s: Store) => lengthOf(t, defaultMinutes(s));
 function rowEnd(r: Row) {
-  if (r.kind === "event") return Date.parse(r.event.ends_at || r.event.starts_at || "") || r.at;
+  if (r.kind === "event" && !eventDone(r.event)) return Date.parse(r.event.ends_at || r.event.starts_at || "") || r.at;
   if (r.kind === "task") return r.at + r.minutes * 60_000;
   return r.at;
 }
 function earlierLabel(rows: Row[], progress: { done: number; total: number }) {
   const n = (k: Row["kind"]) => rows.filter((r) => r.kind === k).length;
+  const finished = rows.filter((r) => r.kind === "event" && eventDone(r.event)).length;
+  const events = (count: number, after: string) => count && `${count} ${count === 1 ? "event" : "events"}${after}`;
   const parts = [
     n("done") && `${progress.done} of ${progress.total} done`,
-    n("event") && `${n("event")} ${n("event") === 1 ? "event" : "events"}`,
+    events(finished, " done"),
+    events(n("event") - finished, ""),
     n("task") && `${n("task")} not done`
   ].filter(Boolean);
   return `Earlier, ${parts.join(", ")}`;
@@ -796,8 +811,9 @@ export function openEvent(store: Store, nav: Nav, e: CalendarEvent) {
 }
 
 // A done, planned or event row of today or a later day. `running`: an event that
-// goes on now has the size of the Now row. `check`: a planned task has its tick.
-export function PlainRow(props: { store: Store; nav: Nav; row: Row; band?: string | undefined; running?: boolean; check?: boolean }) {
+// goes on now has the size of the Now row, and Done where `finish` is given.
+// `check`: a planned task has its tick.
+export function PlainRow(props: { store: Store; nav: Nav; row: Row; band?: string | undefined; running?: boolean; check?: boolean; settling?: boolean; finish?: (event: CalendarEvent, byPointer: boolean) => void }) {
   const store = useStore(props.store);
   const tz = () => store().pref("timezone") || undefined;
   const time = () => clock(props.row.at, store().timeFormat, tz());
@@ -827,14 +843,18 @@ export function PlainRow(props: { store: Store; nav: Nav; row: Row; band?: strin
         </Show>;
         const until = () => `Until ${clock(rowEnd(r()), store().timeFormat, tz())}`;
         return (
-        <li class={`tl-row ${props.running ? "now tl-running" : "tl-event"}${r().event.feed ? ` from-feed c-${r().event.feed!.colour}` : ""}`} data-band={props.band} data-ref={`event:${r().event.id}`}><time>{time()}</time><i />
-          <Show when={props.running} fallback={<>{title()}{note()}<Place event={r().event} />{related()}</>}>
+        <li class={`tl-row ${props.running ? "now tl-running" : "tl-event"}${eventDone(r().event) ? " done" : ""}${r().event.feed ? ` from-feed c-${r().event.feed!.colour}` : ""}`} data-band={props.band} data-ref={`event:${r().event.id}`}><time>{time()}</time><i />
+          <Show when={props.running} fallback={<>{title()}<Show when={eventDone(r().event)}><span class="sr-only">done</span></Show>{note()}<Place event={r().event} />{related()}</>}>
             <div class="tl-now" role="group" aria-label={`Event now, ${until().toLowerCase()}`}>
               <span class="tl-now-when">Now, {until().toLowerCase()}</span>
               {title()}
               <Place event={r().event} />
               <div class="tl-meta"><span class="tl-until">{until()}</span>{note()}</div>
               {related()}
+              {/* A feed's event can't be changed here. */}
+              <Show when={!r().event.read_only && props.finish}>{(finish) => (
+                <div class="tl-actions"><Button variant="outline" size="sm" data-check disabled={props.settling} onClick={(e) => finish()(r().event, e.detail > 0)}>Done</Button></div>
+              )}</Show>
             </div>
           </Show></li>
         );

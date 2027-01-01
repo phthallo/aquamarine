@@ -130,10 +130,19 @@ struct Event {
     timezone: Option<String>,
     /// The calendar feed an occurrence with source `feed` came from.
     feed_id: Option<Uuid>,
+    /// The start of the occurrence that a member finished.
+    done_start: Option<NaiveDateTime>,
     /// The sealed fields' columns of an event the request opened, whose
     /// fields then hold the opened text.
     #[sqlx(skip)]
     stored: Option<Text>,
+}
+
+/// Whether the occurrence that starts at `starts` is the finished one. The app
+/// sends `done_start` to the millisecond.
+pub(crate) fn done(done_start: Option<NaiveDateTime>, starts: Option<NaiveDateTime>) -> bool {
+    let millis = |at: NaiveDateTime| at.and_utc().timestamp_millis();
+    done_start.is_some() && done_start.map(millis) == starts.map(millis)
 }
 
 /// The fields `Sealed` keeps in the ciphertext.
@@ -186,8 +195,14 @@ impl Event {
             record_refs: String::new(),
             timezone: None,
             feed_id: None,
+            done_start: None,
             stored: None,
         }
+    }
+
+    /// Whether this occurrence was finished.
+    fn done(&self) -> bool {
+        done(self.done_start, self.starts_at)
     }
 
     /// Refuses a write to an event from a calendar feed: the next fetch
@@ -316,6 +331,10 @@ impl Event {
         };
         out["series_starts_at"] = json!(at(starts));
         out["series_ends_at"] = json!(at(ends));
+        // Only on a finished event, as below.
+        if self.done_start.is_some() {
+            out["done_start"] = json!(at(self.done_start));
+        }
         // Only on a feed's events: the API fixtures fix every other event's keys.
         if let Some(feed) = feed {
             out["feed"] = feed.clone();
@@ -497,6 +516,9 @@ impl Event {
         if let Some(date) = p.original_date.sent() {
             self.original_date = date.and_then(|date| time::parse_date(&date));
         }
+        if let Some(start) = p.done_start.sent() {
+            self.done_start = at(start);
+        }
         if let Some(sent) = p.record_refs {
             self.record_refs = tasks::clean_refs(&sent).join(",");
         }
@@ -524,6 +546,7 @@ struct EventPatch {
     excluded_dates: Patch<Dates>,
     series_id: Patch<String>,
     original_date: Patch<String>,
+    done_start: Patch<String>,
     record_refs: Option<Vec<String>>,
     tags: Option<Vec<String>>,
     tag_names: Patch<String>,
@@ -601,6 +624,7 @@ fn changed_fields(before: &Event, after: &Event) -> Vec<&'static str> {
             before.excluded_dates != after.excluded_dates,
         ),
         ("timezone", before.timezone != after.timezone),
+        ("done_start", before.done_start != after.done_start),
         ("encrypted_text", before.ciphertext != after.ciphertext),
     ]
     .into_iter()
@@ -755,9 +779,9 @@ async fn write(
                 "INSERT INTO calendar_events (id, account_id, task_id, title, starts_at, ends_at, \
                  all_day, location, meeting_url, source, extension_id, record_id, recurrence, \
                  record_refs, ciphertext, key_version, created_at, updated_at, timezone, \
-                 description, excluded_dates, series_id, original_date) \
+                 description, excluded_dates, series_id, original_date, done_start) \
                  VALUES ($15, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $16, $17, \
-                 $14, $14, $18, $19, $20, $21, $22) RETURNING {COLUMNS}"
+                 $14, $14, $18, $19, $20, $21, $22, $23) RETURNING {COLUMNS}"
             ))
             .bind(account)
             .bind(event.task_id)
@@ -781,6 +805,7 @@ async fn write(
             .bind(&event.excluded_dates)
             .bind(event.series_id)
             .bind(event.original_date)
+            .bind(event.done_start)
             .fetch_one(&mut *conn)
             .await?;
             let saved = Event::from_row(&row)?;
@@ -813,7 +838,8 @@ async fn write(
                 "UPDATE calendar_events SET title = $2, starts_at = $3, ends_at = $4, all_day = $5, \
                  location = $6, meeting_url = $7, recurrence = $8, record_id = $9, record_refs = $10, \
                  updated_at = $11, ciphertext = $12, key_version = $13, timezone = $14, \
-                 description = $15, excluded_dates = $16, series_id = $17, original_date = $18 \
+                 description = $15, excluded_dates = $16, series_id = $17, original_date = $18, \
+                 done_start = $19 \
                  WHERE id = $1 RETURNING {COLUMNS}"
             ))
             .bind(event.id)
@@ -834,6 +860,7 @@ async fn write(
             .bind(&event.excluded_dates)
             .bind(event.series_id)
             .bind(event.original_date)
+            .bind(event.done_start)
             .fetch_one(&mut *conn)
             .await?;
             Event::from_row(&row)?
@@ -1608,6 +1635,7 @@ pub(crate) struct Starting {
     pub(crate) starts_at: NaiveDateTime,
     pub(crate) all_day: bool,
     pub(crate) repeats: bool,
+    pub(crate) done: bool,
 }
 
 /// The occurrences of [`occurring`] that start in `from..=to`, unopened.
@@ -1624,6 +1652,7 @@ pub(crate) async fn starting(
             .filter_map(|e| {
                 let starts_at = e.starts_at.filter(|s| (from..=to).contains(s))?;
                 Some(Starting {
+                    done: e.done(),
                     id: e.id,
                     task_id: e.task_id,
                     sealed: e.sealed(),

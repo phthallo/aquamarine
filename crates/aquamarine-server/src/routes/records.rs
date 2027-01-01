@@ -146,7 +146,7 @@ pub(crate) struct Event {
 
 pub(crate) const EVENT_COLUMNS: &str = "id, title, starts_at, ends_at, all_day, location, meeting_url, \
     description, source, task_id, extension_id, record_id, recurrence, updated_at, record_refs, ciphertext, key_version, \
-    timezone, excluded_dates, series_id, original_date, feed_id";
+    timezone, excluded_dates, series_id, original_date, feed_id, done_start";
 
 impl Event {
     pub(crate) fn from(row: PgRow) -> Result<Self, sqlx::Error> {
@@ -236,6 +236,10 @@ pub(crate) async fn events(
                 Some(_) => json!(time::json(row.try_get(column)?, zone)),
                 None => Value::Null,
             };
+        }
+        // Only on an event with a finished occurrence.
+        if let Some(at) = row.try_get::<Option<NaiveDateTime>, _>("done_start")? {
+            value["done_start"] = json!(time::json(at, zone));
         }
         // Only on a feed's events: the API fixtures fix every other event's keys.
         if let Some(feed) = feed {

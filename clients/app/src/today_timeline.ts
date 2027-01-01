@@ -83,6 +83,10 @@ function byLateness(a: Task, b: Task) {
   return (b.priority || 0) - (a.priority || 0) || since(a) - since(b);
 }
 
+// Finished with Done on Today. An event moved since starts at another time, and
+// so does the next occurrence of one that repeats.
+export const eventDone = (e: CalendarEvent) => !!e.done_start && Date.parse(e.done_start) === Date.parse(e.starts_at);
+
 // Time kept for work on tasks. The calendar's own mark for it isn't stored, so
 // the title tells.
 const isFocusBlock = (row: Row) => row.kind === "event" && /\b(focus|deep work)\b/i.test(row.event.title);
@@ -166,7 +170,7 @@ export function buildTimeline(input: TimelineInput): Timeline {
     || live.filter((t) => startOf(t) <= now).sort((a, b) => startOf(b) - startOf(a))[0];
 
   const fixed = [
-    ...input.events.filter((e) => !e.all_day && e.starts_at).map((e) => ({ start: Date.parse(e.starts_at!), end: Date.parse(e.ends_at || e.starts_at!), row: { kind: "event", at: Date.parse(e.starts_at!), event: e } as Row })),
+    ...input.events.filter((e) => !e.all_day && e.starts_at).map((e) => ({ start: Date.parse(e.starts_at!), end: Date.parse((!eventDone(e) && e.ends_at) || e.starts_at!), row: { kind: "event", at: Date.parse(e.starts_at!), event: e } as Row })),
     ...open.filter((t) => t !== current).map((t) => ({ start: startOf(t), end: startOf(t) + minutesOf(t, defaultMinutes) * MINUTE, row: { kind: "task", at: startOf(t), task: t, minutes: minutesOf(t, defaultMinutes) } as Row }))
   ].sort((a, b) => a.start - b.start);
   for (const f of fixed) rows.push(f.row);
