@@ -44,6 +44,8 @@
 .erow .when-date input, .erow .when-date input:focus { background: none; }
 /* Reached by keyboard, or where the picker cannot open, the input shows for typing. */
 .erow .when-date:is(.typing, :has(input:focus-visible)) input { width: auto; opacity: 1; padding: 0 10px; }
+/* A click anywhere in the field opens the picker. */
+.when-date input::-webkit-calendar-picker-indicator { display: none; }
 .when-date:is(.typing, :has(input:focus-visible)) > span { visibility: hidden; }
 .when-date:has(input:disabled), .when-date.blank { color: var(--ink-3); }
 .when-clear { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); cursor: pointer; }
