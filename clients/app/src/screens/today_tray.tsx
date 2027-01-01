@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createRenderEffect, createResource, createSignal, createUniqueId, For, Index, type JSX, lazy, on, onCleanup, onMount, Show, Suspense, type Signal } from "solid-js";
+import { createEffect, createMemo, createRenderEffect, createResource, createSignal, createUniqueId, For, Index, type JSX, on, onCleanup, onMount, Show, Suspense, type Signal } from "solid-js";
+import { lazy } from "../lazy";
 import { Dynamic } from "solid-js/web";
 import { ArrowRight, Check, CircleCheck, MessageSquare, Plus, X } from "lucide-solid";
 import { withKeys } from "../shortcuts";

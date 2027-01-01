@@ -1,4 +1,5 @@
-import { Show, Suspense, lazy } from "solid-js";
+import { Show, Suspense } from "solid-js";
+import { lazy } from "../lazy";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Task } from "../types";

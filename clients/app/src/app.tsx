@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, lazy, on, onCleanup, Suspense, Switch, Match } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Suspense, Switch, Match } from "solid-js";
+import { lazy } from "./lazy";
 import { useStore } from "./solid";
 import type { Store } from "./store";
 import { Shell, closedOnRoute } from "./screens/shell";

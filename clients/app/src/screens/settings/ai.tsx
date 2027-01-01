@@ -1,4 +1,5 @@
-import { createEffect, createResource, createSignal, For, lazy, Suspense, on as whenChanged, Show, type JSX } from "solid-js";
+import { createEffect, createResource, createSignal, For, Suspense, on as whenChanged, Show, type JSX } from "solid-js";
+import { lazy } from "../../lazy";
 import type { Store } from "../../store";
 import { useStore } from "../../solid";
 import type { AiProvider, AiServer, AiSettings, AiWebSearch } from "../../types";

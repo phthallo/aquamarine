@@ -3,7 +3,8 @@
 // As with widgets, nothing that loads a remote resource survives the
 // cleaning.
 import { kept } from "../kept";
-import { createEffect, createMemo, createSignal, createUniqueId, lazy, on, onCleanup, onMount, Show, Suspense } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount, Show, Suspense } from "solid-js";
+import { lazy } from "../lazy";
 import DOMPurify from "dompurify";
 import { useStore, mountScreen } from "../solid";
 import type { Store } from "../store";

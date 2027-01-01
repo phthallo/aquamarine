@@ -1,4 +1,5 @@
-import { createSignal, For, lazy, onCleanup, onMount, Show } from "solid-js";
+import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { lazy } from "../../lazy";
 import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import { Button } from "~/ui/button";

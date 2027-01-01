@@ -1,7 +1,8 @@
 // The card for a channel's plans that wait for the member's yes, and the one for
 // its finished work: one component in Needs you, in the chat and in a thread. All
 // that agents wrote in it is only ever text.
-import { createEffect, createMemo, createSignal, createUniqueId, For, lazy, onCleanup, onMount, Show, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show, untrack, type Accessor } from "solid-js";
+import { lazy } from "../lazy";
 import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
 import { MAX_CHARS, type Channels, type Question } from "../channels";

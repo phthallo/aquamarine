@@ -1,4 +1,5 @@
-import { Show, Suspense, lazy, type Component, type JSX } from "solid-js";
+import { Show, Suspense, type Component, type JSX } from "solid-js";
+import { lazy } from "../lazy";
 import { Portal } from "solid-js/web";
 import type { Store } from "../store";
 import type { Nav } from "./shell";

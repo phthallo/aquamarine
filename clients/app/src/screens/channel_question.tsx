@@ -1,4 +1,5 @@
-import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, lazy, on, Show, Suspense, type JSX } from "solid-js";
+import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, on, Show, Suspense, type JSX } from "solid-js";
+import { lazy } from "../lazy";
 import { Button } from "~/ui/button";
 import { forYou, type Channels, type Question, type Refused, type Reply, type Standing, type TaskChange } from "../channels";
 import { timeOf } from "../claims";

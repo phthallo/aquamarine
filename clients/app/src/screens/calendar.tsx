@@ -1,4 +1,5 @@
-import { batch, createSignal, createEffect, createMemo, createUniqueId, lazy, on, onCleanup, For, Show, Suspense } from "solid-js";
+import { batch, createSignal, createEffect, createMemo, createUniqueId, on, onCleanup, For, Show, Suspense } from "solid-js";
+import { lazy } from "../lazy";
 import { Dynamic } from "solid-js/web";
 import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";

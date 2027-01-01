@@ -2,7 +2,8 @@
 // links to), a web link or a group's label. The surface draws the frame,
 // handles and selection; these draw what is inside it.
 
-import { createEffect, createMemo, createResource, createSignal, lazy, Match, onCleanup, Show, Suspense, Switch, type Component } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, Match, onCleanup, Show, Suspense, Switch, type Component } from "solid-js";
+import { lazy } from "../../lazy";
 import { Dynamic } from "solid-js/web";
 import type { LucideProps } from "lucide-solid";
 import type { Store } from "../../store";

@@ -1,4 +1,5 @@
-import { createSignal, lazy, onCleanup, Show } from "solid-js";
+import { createSignal, onCleanup, Show } from "solid-js";
+import { lazy } from "../../lazy";
 import { Button } from "~/ui/button";
 import { boldText, einkOn, motionSettingOff, onDisplayChange, saveBoldText, saveEink, saveMotionOff } from "../../eink";
 import { hapticsExist, hapticsOn, saveHaptics } from "~/ui/haptics";

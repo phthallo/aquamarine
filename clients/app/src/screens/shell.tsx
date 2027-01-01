@@ -1,4 +1,5 @@
-import { createSignal, createEffect, createMemo, lazy, on, onCleanup, For, Index, Match, Show, Suspense, Switch } from "solid-js";
+import { createSignal, createEffect, createMemo, on, onCleanup, For, Index, Match, Show, Suspense, Switch } from "solid-js";
+import { lazy } from "../lazy";
 import { Dynamic } from "solid-js/web";
 import { Sun, Repeat, FileText, Search, Bell, BellDot, Plus, Settings, Timer, RefreshCw, CloudOff, NotebookPen, Rows3, FolderPlus, RotateCw, Moon, SunMoon, FolderOpen, MessageSquare, SquarePlus, LogOut, ArrowLeftRight, CircleStop, SquareCheck, Menu, Folder, Inbox, SquarePen, X, LayoutGrid, Circle, ChevronDown } from "lucide-solid";
 import { hostFor, viewIdsOf, whenHost } from "../extensions/hosts";

@@ -1,4 +1,5 @@
-import { createComputed, createEffect, createMemo, createSignal, lazy, onCleanup, For, Show, Suspense } from "solid-js";
+import { createComputed, createEffect, createMemo, createSignal, onCleanup, For, Show, Suspense } from "solid-js";
+import { lazy } from "../lazy";
 import { Dynamic } from "solid-js/web";
 import { useStore } from "../solid";
 import { isLocal, type Store } from "../store";

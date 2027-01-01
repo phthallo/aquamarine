@@ -1,4 +1,5 @@
-import { createSignal, createEffect, createMemo, For, Show, Suspense, lazy, on, onCleanup } from "solid-js";
+import { createSignal, createEffect, createMemo, For, Show, Suspense, on, onCleanup } from "solid-js";
+import { lazy } from "../lazy";
 import { render as mount } from "solid-js/web";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";

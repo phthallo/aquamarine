@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, ErrorBoundary, For, Index, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, ErrorBoundary, For, Index, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js";
+import { lazy } from "../lazy";
 import { GripVertical } from "lucide-solid";
 import { draggable } from "../dnd";
 import { canvasFor } from "../canvas/hub";
