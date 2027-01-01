@@ -16,12 +16,15 @@ use super::actions::ActionStatus;
 /// else, so it is left out without asking the model again.
 const SHORT: usize = 3;
 
-const VERBS: &str = "added|created|made|moved|rescheduled|scheduled|planned|booked|updated|changed|edited|renamed|removed|deleted|archived|completed|reopened|saved|logged|merged|marked|linked";
+const VERBS: &str = "added|created|moved|rescheduled|scheduled|planned|booked|updated|changed|edited|renamed|removed|deleted|archived|completed|reopened|saved|logged|merged|marked|linked";
 /// The verbs that also describe records: "Scheduled tasks on Friday".
 const STATES: &str = "planned|scheduled|booked|completed|archived|deleted|saved|merged|linked";
 const THINGS: &str = "reminder|task|event|meeting|note|change|day|time|date|title|list|project|appointment|call|item|record";
 const ADVERBS: &str = "(?:(?:just|also|now|already|successfully|both|all) )*";
 const BE: &str = "(?:is|are|was|were|has been|have been)";
+/// What can follow the verb of a claim that has no object: "set for Monday".
+const AFTER: &str = r"(?: (?:for|to|on|at|in|from|until|as|with)\b|\W*$)";
+const PAST: &str = r"(?:last (?:week|month|year|night|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|yesterday|ago)(?:[^'\w]|$)";
 
 /// "Okay, added it": the words before the claim.
 static LEAD: LazyLock<Regex> = LazyLock::new(|| {
@@ -31,22 +34,27 @@ static LEAD: LazyLock<Regex> = LazyLock::new(|| {
 /// Ways to call a change done. An existing record can be described with some
 /// of the same words.
 static DONE: LazyLock<Regex> = LazyLock::new(|| {
+    // "Made" takes any object: "made two tasks" is a claim, "made two
+    // suggestions" isn't.
+    let made = format!(
+        r"made(?:{AFTER}| (?:it|them|both|all|that|this|everything|(?:(?:the|your|an?|new|two|three|both|all|\d+) )*(?:\w+ )?(?:{THINGS})s?)\b)"
+    );
     let ways = [
         // "Added it for Friday.", "You're all set."
         format!(
-            r"^(?:done\b|(?:all|it's|that's|you're all) (?:done|set)\b|{ADVERBS}(?:{VERBS})\b)"
+            r"^(?:done\b|(?:all|it's|that's|you're all) (?:done|set)\b|{ADVERBS}(?:(?:{VERBS})\b|{made}))"
         ),
         // "I've gone ahead and moved both.", "I've set up a reminder."
         format!(
-            r"\b(?:i|we)(?:'ve| have)? {ADVERBS}(?:(?:gone|went) ahead and {ADVERBS})?(?:(?:{VERBS})\b|(?:put|set)(?: up)? (?:it|them|both|all|that|this|the|your|an?|everything)\b)"
+            r"\b(?:i|we)(?:'ve| have)? {ADVERBS}(?:(?:gone|went) ahead and {ADVERBS})?(?:(?:{VERBS})\b|{made}|(?:put|set)(?: up)? (?:it|them|both|all|that|this|the|your|an?|everything)\b)"
         ),
         // "Reminder set for Monday.", "Both added."
         format!(
-            r"^(?:(?:the|your|an?|new|two|three|both|all|\d+) )*(?:(?:{THINGS})s?|both|all|everything) {ADVERBS}(?:{VERBS}|set)(?: (?:for|to|on|at|in|from|until|as|with)\b|\W*$)"
+            r"^(?:(?:the|your|an?|new|two|three|both|all|\d+) )*(?:(?:{THINGS})s?|both|all|everything) {ADVERBS}(?:{VERBS}|made|set){AFTER}"
         ),
         // "The reminder is set for Monday.", "It's on your calendar."
         format!(
-            r"(?:\b{BE}|\b(?:it|that|everything)'s|\b(?:they|you|both)'re) {ADVERBS}(?:{VERBS}|set|done|in place|on (?:your|the) (?:calendar|list))\b"
+            r"(?:\b{BE}|\b(?:it|that|everything)'s|\b(?:they|you|both)'re) {ADVERBS}(?:{VERBS}|made|set|done|in place|on (?:your|the) (?:calendar|list))\b"
         ),
     ];
     regex(&ways.join("|"))
@@ -55,7 +63,7 @@ static DONE: LazyLock<Regex> = LazyLock::new(|| {
 /// "Dentist added for Monday.": the words that may be a change's title.
 static NAMED: LazyLock<Regex> = LazyLock::new(|| {
     regex(&format!(
-        r"^(.+?) (?:{BE} )?{ADVERBS}(?:{VERBS}|set)(?: (?:for|to|on|at|in|from|until|as|with)\b|\W*$)"
+        r"^(.+?) (?:{BE} )?{ADVERBS}(?:{VERBS}|made|set){AFTER}"
     ))
 });
 
@@ -74,12 +82,12 @@ static NOT_DONE: LazyLock<Regex> = LazyLock::new(|| {
         r"\bwaits? for (?:you|your|approval)\b".to_string(),
         // "Nothing is saved", but not "Added it; nothing else changed".
         format!(
-            r"^(?:nothing|none(?: of (?:it|them|these))?) {BE} {ADVERBS}(?:{VERBS}|set|done)\b"
+            r"^(?:nothing|none(?: of (?:it|them|these))?) {BE} {ADVERBS}(?:{VERBS}|made|set|done)\b"
         ),
-        format!(r"\b(?:i|we)(?:'ve| have)? (?:{VERBS}) nothing\b"),
+        format!(r"\b(?:i|we)(?:'ve| have)? (?:{VERBS}|made) nothing\b"),
         // "I added the notes last week", but not "last week's review".
         format!(
-            r"\b(?:(?:i|we) {ADVERBS}(?:{VERBS})|(?:was|were|has been|have been)) .*\b(?:last (?:week|month|year|night|(?:mon|tues|wednes|thurs|fri|satur|sun)day)|yesterday|ago)(?:[^'\w]|$)"
+            r"\b(?:(?:i|we) {ADVERBS}(?:{VERBS}|made)|(?:was|were|has been|have been)) .*\b{PAST}"
         ),
         // "Completed tasks this week" and "Planned for Friday: gym".
         format!(r"^(?:{STATES}) (?:{THINGS})s\b"),
@@ -476,6 +484,9 @@ mod tests {
             "Moved last week's review to Friday.",
             "Added it; the venue is not booked yet",
             "I've added it but the venue is not booked yet",
+            "I've made the changes you asked for",
+            "Made two tasks for Friday.",
+            "Here is what I've made:",
         ] {
             assert!(wrong("add it", reply, &did).is_some(), "{reply}");
             assert_eq!(wrong("add it", reply, &Did::default()), None, "{reply}");
@@ -498,6 +509,7 @@ mod tests {
             "**Planned for Friday:** gym, dentist",
             "I added the notes you asked about last week",
             "I've put together a plan",
+            "I've made two suggestions",
             "Here are three tasks due Friday",
             "One task has a guessed day, so review it",
         ] {
