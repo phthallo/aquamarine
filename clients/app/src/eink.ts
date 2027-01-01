@@ -183,6 +183,8 @@ ${E} :is(.btn, .btn-primary, .ui-key):active { background: #000 !important; colo
 ${E}:not([data-phone="on"]) :is(.workspace .leaf, .side.rail .side-panel) { border-color: #000; }
 /* Joined panes: one outline round them all, and one line between two. */
 ${E}[data-panels="flush"]:not([data-phone="on"]) .tiles { box-sizing: border-box; border: 1px solid #000; background: #000; }
+/* In the field's height, which is less than a button's. */
+${E} .search-field > .icon-btn { align-self: stretch; min-width: 48px !important; min-height: 0 !important; }
 /* Fields on the case and the floating pill are white elsewhere, which would
    leave them no edge on a white page. */
 ${E} :is(.head-field, .ai-pill-ask .composer-box) { background: var(--field-fill); }
