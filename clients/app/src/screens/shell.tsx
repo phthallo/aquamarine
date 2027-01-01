@@ -55,7 +55,7 @@ import { takeNotificationPath } from "../web_boot";
 import { calendarScreen, pageScreen, preloadRoutes, screenFor, tagRoute, viewRoute, viewsScreen } from "./routes";
 import { currentRoute } from "../merged_routes";
 import { menuAt, menuTarget, offeredMenu, type MenuAt } from "../menu_target";
-import { focusScreen, forgetFocus, watchFocus } from "../focus_return";
+import { focusScreen, forgetFocus, holdAsked, watchFocus } from "../focus_return";
 import { taskSheet } from "./tasks";
 import { deleteWorkspace } from "./takedown";
 import { workspace } from "./workspace";
@@ -856,6 +856,7 @@ export function Shell(props: { store: Store }) {
     if (key === "ask") {
       e.preventDefault();
       if (searchWords()) return searchShown()!.ask();
+      holdAsked();
       // It asks about the records picked, selected or under the pointer, if
       // any: beside them on a wide window, from the composer on a narrow one.
       // A frame relays its keys from its iframe.
