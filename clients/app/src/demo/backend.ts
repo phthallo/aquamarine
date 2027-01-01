@@ -51,6 +51,8 @@ interface DemoState {
   pages: Page[];
   events: CalendarEvent[];
   focus: FocusSession[];
+  // Groups of handwriting.
+  ink?: { id: string; target_kind: string; target_id: string; field: string; data: unknown; extension_id?: string }[];
   // The extensions' records, made when one is first asked for.
   records?: StoredRecord[];
   workflows: Workflow[];
@@ -645,7 +647,12 @@ export class DemoBackend extends EventTarget {
         const found = s.pages.find((p) => p.id === page[1]);
         return found ? json(found) : refuse(404, "Not found");
       }
-      if (/^\/pages\/[^/]+\/(suggestion_decisions|ai_comments|versions)$/.test(path) || path === "/ink") return json([]);
+      if (/^\/pages\/[^/]+\/(suggestion_decisions|ai_comments|versions)$/.test(path)) return json([]);
+      if (path === "/ink") {
+        const is = (key: "target_kind" | "target_id" | "extension_id", g: Record<string, unknown>) => !q.get(key) || g[key] === q.get(key);
+        return json((s.ink ?? []).filter((g) => is("target_kind", g) && is("target_id", g) && is("extension_id", g) && g.id > (q.get("after") ?? ""))
+          .sort((a, b) => (a.id < b.id ? -1 : 1)).slice(0, Number(q.get("limit")) || 50));
+      }
       const task = path.match(/^\/tasks\/([^/]+)$/);
       if (task) {
         const found = s.tasks.find((t) => t.id === task[1]);
@@ -804,6 +811,16 @@ export class DemoBackend extends EventTarget {
         return json(null, 204);
       }
       return json(this.write("CalendarEvent", { ...found, ...body, id: found.id, updated_at: now() }, "updated"));
+    }
+    if (path === "/ink" && method === "POST") {
+      const field = { page: "body", task: "notes", event: "block" }[body.target_kind as string] ?? "record";
+      const group = { field, ...body, id: body.id || id(), user_id: DEMO_USER, updated_at: now() };
+      s.ink = [...(s.ink ?? []).filter((g) => g.id !== group.id), group];
+      return json(group, 201);
+    }
+    if (path.startsWith("/ink/") && method === "DELETE") {
+      s.ink = (s.ink ?? []).filter((g) => g.id !== path.slice("/ink/".length));
+      return json(null, 204);
     }
     // Reports that a note is on screen or was read, for other members and
     // agents; the demo has neither, so there is nothing to keep.
