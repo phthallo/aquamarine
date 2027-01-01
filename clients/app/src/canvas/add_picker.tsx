@@ -41,7 +41,7 @@ const PLACEHOLDER: Record<Exclude<AddKind, "link">, string> = {
 };
 
 const pageRow = (store: Store, p: Page): Found => ({
-  key: `page:${p.id}`, label: noteTitle(p), kind: p.kind === "canvas" ? "Canvas" : "Note", of: "note", hint: () => fmtRelative(editedAt(p), "short"),
+  key: `page:${p.id}`, label: noteTitle(p), kind: p.kind === "canvas" ? "Canvas" : "Note", of: "note", hint: () => fmtRelative(editedAt(p)),
   glyph: p.icon || (p.kind === "canvas" ? LayoutDashboard : FileText), card: (at) => pageCard(p, store.pages, at)
 });
 const taskRow = (store: Store, t: Task): Found => ({ key: `task:${t.id}`, label: t.title, kind: "Task", of: "task", hint: () => taskDetail(store, t), glyph: taskGlyph(t), card: (at) => recordCard("task", t.id, t.title, at) });
