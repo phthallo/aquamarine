@@ -237,7 +237,7 @@
 .sg-title::placeholder { color: var(--ink-3); font-weight: 400; }
 .sg-body, .sg-actions, .sg-more-list { padding-left: 24px; }
 .sg-body { display: grid; gap: 8px; min-width: 0; }
-.sg-subhead { padding: 4px 0 2px; color: var(--ink-3); font-size: var(--text-xs); }
+.sg-subhead { padding: 4px 0 2px; color: var(--ink-3); font-size: var(--text-xs); font-weight: 600; }
 .sg-note { color: var(--ink-2); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .sg-answer { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; }
 .sg-answer[data-waiting] { color: var(--ink-2); }
@@ -257,7 +257,7 @@ button.sg-chip { cursor: pointer; }
 }
 .sg-btn:not(.sg-quiet) { background: var(--accent); color: var(--accent-ink); }
 .sg-quiet.sg-quiet { padding: 4px 10px; background: none; color: var(--ink-2); }
-@media (hover: hover) and (pointer: fine) { .sg-quiet:hover { background: var(--surface-2); color: var(--ink); } }
+@media (hover: hover) and (pointer: fine) { .sg-quiet:hover { background: var(--state-hover); color: var(--ink); } }
 .sg-btn[data-active] { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* With no filled button before it, its label lines up with the rows. */
 .sg-actions > .sg-quiet:first-child:not(.sg-more) { margin-left: -10px; }
@@ -270,7 +270,7 @@ button.sg-chip { cursor: pointer; }
 .sg-ask:focus { outline: none; border-color: var(--accent); }
 .sg-batch { display: grid; gap: 2px; max-height: 240px; margin: 0; padding: 0; overflow-y: auto; list-style: none; font-size: var(--text-xs); }
 .sg-batch label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; padding: 3px 6px; margin-left: -6px; border-radius: var(--radius-sm); cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .sg-batch label:hover { background: var(--surface-2); } }
+@media (hover: hover) and (pointer: fine) { .sg-batch label:hover { background: var(--state-hover); } }
 .sg-batch input { margin: 0; accent-color: var(--accent); }
 .sg-batch-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sg-batch-when { color: var(--ink-3); white-space: nowrap; }
@@ -362,7 +362,7 @@ button.sg-chip { cursor: pointer; }
    in notes.css, so the home page's note copies get it too. */
 .note-links { margin-top: 32px; container-type: inline-size; }
 .note-links > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.note-links h3 { font-size: var(--text-xs); font-weight: 400; color: var(--ink-3); }
+.note-links h3 { font-size: var(--text-xs); color: var(--ink-3); }
 .note-links-lists { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 28px; }
 @container (width < 600px) { .note-links-lists { grid-template-columns: 1fr; } }
 .note-links ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
