@@ -912,7 +912,6 @@ dialog { border: 1px solid transparent; border-radius: var(--radius-xl); backgro
   /* Chips sit 6px apart, so the remove button's area reaches back over its own chip's name. */
   :root :is(.chip-remove, .ext-chip-remove) { position: relative; }
   :root .chip-remove::after { content: ""; position: absolute; inset: -15px -6px -15px -24px; }
-  :root .search-box { min-height: 44px; }
   :root .tl-pick { min-height: 44px; align-items: center; }
   /* Small controls that keep their drawn size: an invisible area takes the
      tap, grown only along the sides shorter than 44px. */
