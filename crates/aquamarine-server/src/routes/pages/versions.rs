@@ -5,9 +5,10 @@
 //! whatever the time, and so does one by a member after a run or another app
 //! wrote, or the other way round: `facts` tells their lines apart by that. A
 //! page keeps its newest `KEPT` versions, as many again that came within
-//! `PAUSE` of the one before, and up to `NAMED` more that have a name. POST
-//! names the text the page holds now; PATCH names a version, renames it or
-//! removes its name.
+//! `PAUSE` of the one before, and up to `NAMED` more that have a name. The
+//! version that a save restores (`restored_version`) is not the one deleted
+//! to make room. POST names the text the page holds now; PATCH names a
+//! version, renames it or removes its name.
 //!
 //! A version of a sealed page keeps the page's ciphertext, sealed for the
 //! page's id under its key version; it is answered opened only to a request
@@ -57,8 +58,34 @@ fn blank(page: &PageRow) -> bool {
     page.title.is_empty() && page.body.is_empty() && page.ciphertext.is_none()
 }
 
+/// What a save asks of the page's history.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Asked {
+    /// `keep_version=`: the replaced text becomes a version even when one
+    /// was kept a moment ago.
+    keep: bool,
+    /// `restored_version=`: the version whose text this save puts back. The
+    /// server can't tell it by its text where pages are sealed.
+    restored: Option<Uuid>,
+}
+
+impl Asked {
+    pub(super) fn of(params: &Params) -> Self {
+        Self {
+            keep: params
+                .get("keep_version")
+                .and_then(params::boolean)
+                .unwrap_or(false),
+            restored: params
+                .get("restored_version")
+                .and_then(Value::as_str)
+                .and_then(|id| Uuid::parse_str(id).ok()),
+        }
+    }
+}
+
 /// Keeps `before`, the page's columns as they were, when its text changed
-/// and the page has no version from the last `PAUSE` (which `always` skips, as
+/// and the page has no version from the last `PAUSE` (which `asked.keep` skips, as
 /// does a member who writes after something else did, or the reverse) and no
 /// named version of the same text.
 pub(super) async fn keep(
@@ -67,7 +94,7 @@ pub(super) async fn keep(
     before: &PageRow,
     after: &PageRow,
     stamp: NaiveDateTime,
-    always: bool,
+    asked: Asked,
 ) -> Result<(), ApiError> {
     let changed = (&before.title, &before.body, &before.ciphertext)
         != (&after.title, &after.body, &after.ciphertext);
@@ -75,7 +102,7 @@ pub(super) async fn keep(
         return Ok(());
     }
     let account = changes.account();
-    let mut always = always;
+    let mut always = asked.keep;
     // Nobody reads the lines of an encrypted page.
     if !always && before.ciphertext.is_none() && after.ciphertext.is_none() {
         let others: Option<bool> = sqlx::query_scalar(&format!(
@@ -111,7 +138,8 @@ pub(super) async fn keep(
         // One kept within `PAUSE` of the one before it takes no other's place.
         sqlx::query(
             "DELETE FROM page_versions WHERE id IN (SELECT id FROM \
-             (SELECT id, row_number() OVER (PARTITION BY soon ORDER BY created_at DESC) AS place \
+             (SELECT id, row_number() OVER (PARTITION BY soon \
+                ORDER BY id IS NOT DISTINCT FROM $4 DESC, created_at DESC) AS place \
               FROM (SELECT id, created_at, COALESCE(created_at - lag(created_at) \
                 OVER (ORDER BY created_at) < $3, false) AS soon \
                 FROM page_versions WHERE page_id = $1 AND named_at IS NULL) kept) placed \
@@ -120,6 +148,7 @@ pub(super) async fn keep(
         .bind(before.id)
         .bind(KEPT)
         .bind(PAUSE)
+        .bind(asked.restored)
         .execute(&mut *conn)
         .await?;
     }

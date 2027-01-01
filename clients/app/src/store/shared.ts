@@ -279,8 +279,9 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   // `base_body`: the body the edit started from, for a body edit, and
   // `base_updated_at` the server's updated_at for it, when known.
   // `copy_uid`: the id of the conflict copy being made.
-  // `keep_version`: the server keeps the replaced text in the history.
-  | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string; base_updated_at?: string | undefined; copy_uid?: string; keep_version?: true }
+  // `keep_version`: the version this restores. The server keeps the replaced
+  // text in the history, and that version too. `true` in an outbox from before.
+  | { kind: "page.update"; id: string; attrs: Partial<Page>; base_body?: string; base_updated_at?: string | undefined; copy_uid?: string; keep_version?: string | true }
   | { kind: "page.archive"; id: string; confirm_takedown?: boolean }
   // `publish`: whether its public page comes back online; without it, it does
   // unless a restore with `false` left it offline. `unless` as for task.delete.

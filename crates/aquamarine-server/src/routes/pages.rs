@@ -519,9 +519,8 @@ struct Save {
     unstorable: bool,
     /// A device sent the title and body sealed (`assign_ciphertext`).
     client_sealed: bool,
-    /// `keep_version=`: the replaced text becomes a version even when one
-    /// was kept a moment ago.
-    keep_version: bool,
+    /// `keep_version=` and `restored_version=`.
+    asked: versions::Asked,
 }
 
 impl Save {
@@ -532,7 +531,7 @@ impl Save {
             tag_names: None,
             unstorable: false,
             client_sealed: false,
-            keep_version: false,
+            asked: versions::Asked::default(),
         }
     }
 
@@ -543,7 +542,7 @@ impl Save {
             tag_names: None,
             unstorable: false,
             client_sealed: false,
-            keep_version: false,
+            asked: versions::Asked::default(),
         }
     }
 
@@ -788,8 +787,7 @@ impl Save {
                         row.edited_at = stamp;
                         mark_editor(conn, account, row.id).await?;
                     }
-                    let keep = self.keep_version;
-                    versions::keep(conn, changes, before, &row, stamp, keep).await?;
+                    versions::keep(conn, changes, before, &row, stamp, self.asked).await?;
                     update_row(conn, &row).await?;
                     changes.updated("Page", row.id);
                 }
@@ -1608,10 +1606,7 @@ async fn update_once(
     let mut save = Save::update(page);
     save.assign(&mut tx, account, params, false).await?;
     save.assign_sealed(params)?;
-    save.keep_version = params
-        .get("keep_version")
-        .and_then(params::boolean)
-        .unwrap_or(false);
+    save.asked = versions::Asked::of(params);
     let page = save
         .run(&mut tx, account, &mut changes, keys.as_ref())
         .await?;
