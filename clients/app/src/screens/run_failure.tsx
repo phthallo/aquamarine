@@ -6,7 +6,7 @@ import type { Store } from "../store";
 import { useStore } from "../solid";
 import { fmtFullDate, fmtTime, localDay } from "../format";
 import { dayOf } from "../zone";
-import { fixOf, mayRetry, withoutOutputs, withoutPage } from "../run_result";
+import { fixOf, mayRetry, needsEdit, withoutOutputs, withoutPage } from "../run_result";
 import { attempt, notice } from "../notify";
 import { Button } from "~/ui/button";
 
@@ -16,11 +16,13 @@ interface Row { label: string; value: string; href?: string | undefined }
 
 // `retry` runs it again; it is offered only where that can help and repeats
 // no change. `chat`: the run answers a message in a chat. `workflow` is the
-// id of the workflow the run is of.
-export function RunFailure(props: { run: AiRun; store?: Store | undefined; retry?: (() => void) | undefined; chat?: boolean; workflow?: string | undefined }) {
+// id of the workflow the run is of. `edit` goes to its form where that is on
+// the screen.
+export function RunFailure(props: { run: AiRun; store?: Store | undefined; retry?: (() => void) | undefined; edit?: (() => void) | undefined; chat?: boolean; workflow?: string | undefined }) {
   const session = props.store && useStore(props.store);
   const failure = () => props.run.failure;
-  const error = () => { const said = withoutOutputs(props.run.error ?? ""); return fixOf(props.run) ? withoutPage(said) : said; };
+  const fix = () => fixOf(props.run, props.workflow);
+  const error = () => { const said = withoutOutputs(props.run.error ?? ""); return fix() ? withoutPage(said) : said; };
   const actions = () => props.run.actions.map((a) => session?.().ai.latest(a) ?? a);
   const retry = () => (mayRetry(props.run, actions(), props.chat) ? props.retry : undefined);
 
@@ -55,11 +57,11 @@ export function RunFailure(props: { run: AiRun; store?: Store | undefined; retry
   return (
     <div class="run-failure">
       {/* The error is left out where one of the run's changes shows it. */}
-      <Show when={error() || fixOf(props.run) || retry()}>
+      <Show when={error() || fix() || retry()}>
         <p class={error() ? "ai-error" : "ai-fix"} role={error() ? "alert" : undefined}>
           {error()}
-          <Show when={fixOf(props.run)}>{(page) => <>{error() && " "}<a class="link ai-link" href={page().href}>{page().label}</a></>}</Show>
-          <Show when={retry()}>{(again) => <>{(error() || fixOf(props.run)) && " "}<button type="button" class="link ai-link" onClick={() => again()()}>Try again</button></>}</Show>
+          <Show when={fix()}>{(page) => <>{error() && " "}<Show when={needsEdit(props.run) && props.edit} fallback={<a class="link ai-link" href={page().href}>{page().label}</a>}>{(edit) => <button type="button" class="link ai-link" onClick={() => edit()()}>{page().label}</button>}</Show></>}</Show>
+          <Show when={retry()}>{(again) => <>{(error() || fix()) && " "}<button type="button" class="link ai-link" onClick={() => again()()}>Try again</button></>}</Show>
         </p>
       </Show>
       <Show when={!props.run.retry_of && props.run.went_on_from}>{(step) => <p class="hint">A later run went on from step {step()}.</p>}</Show>

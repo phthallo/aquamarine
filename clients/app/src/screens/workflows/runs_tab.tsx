@@ -1,12 +1,12 @@
 // Every run of the member's workflows, newest first, each with the one
-// thing to do about it: Stop, Review, Try again or Undo.
+// thing to do about it: Stop, Review, Try again, Edit workflow or Undo.
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { AiRun, Workflow } from "../../types";
 import { useStore } from "../../solid";
 import { proseDates } from "../../note_dates";
 import { attempt, notice, partly } from "../../notify";
-import { asSentence, causeOf, mayRetry, runState } from "../../run_result";
+import { asSentence, causeOf, mayRetry, needsEdit, runState } from "../../run_result";
 import { startWorkflowRun } from "../../device_workflows";
 import { noticeWhenDone } from "../../background_notices";
 import { Button } from "~/ui/button";
@@ -26,8 +26,8 @@ const WAIT_POLL_MS = 30_000;
 const RESULTS = [["review", "To review"], ["running", "Running"], ["done", "Done"], ["failed", "Failed"], ["cancelled", "Stopped"]] as const;
 const DATES = [["1", "Last 24 hours"], ["7", "Last 7 days"], ["30", "Last 30 days"]] as const;
 
-// `onOpen`: opens a workflow at `run`.
-export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (workflow: string, run: string) => void; onChanged: () => void }) {
+// `onOpen`: opens a workflow at `run`, or else at its form.
+export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (workflow: string, run?: string) => void; onChanged: () => void }) {
   const store = useStore(props.store);
   const [typed, setTyped] = createSignal("");
   const [q, setQ] = createSignal("");
@@ -129,7 +129,8 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
     if (r.status === "running") return { label: "Stop", run: () => act(r, () => props.store.api.cancelAiRun(r.id)) };
     if (w && r.actions.some((a) => { const now = store().ai.latest(a); return now.status === "proposed" && !now.auto_apply; })) return { label: "Review", run: () => props.onOpen(w.id, r.id) };
     if (w && mayRetry(r, r.actions.map((a) => store().ai.latest(a)))) return { label: "Try again", run: () => retry(r, w) };
-    return undoable(r).length ? { label: "Undo", run: () => undo(r) } : null;
+    if (undoable(r).length) return { label: "Undo", run: () => undo(r) };
+    return w && r.status === "failed" && needsEdit(r) ? { label: "Edit workflow", run: () => props.onOpen(w.id) } : null;
   };
 
   return (

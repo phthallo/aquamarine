@@ -172,6 +172,8 @@ function ranOnText(on: RanOn | null | undefined, thisSession: string | null) {
   return on.device_name ? `On ${on.device_name}` : "On a device";
 }
 
+const STEP_FIELD = "textarea, select, .wf-empty button";
+
 // The member's own workflows: jobs that start at a time, on an interval, on
 // a change or by hand, and run with nobody watching. `focus`: the workflow
 // that opens at its runs once the list has loaded. `triggers`: the kinds of
@@ -184,7 +186,7 @@ function ranOnText(on: RanOn | null | undefined, thisSession: string | null) {
 // changes that wait in `run` when it is given.
 export function Workflows(props: {
   store: Store; workflows: Loaded<Workflow[]>; agents: Agent[]; defaultModel?: string | undefined; bindAdd: (add: () => void) => void; bindOpen: (open: (id: string, run?: string) => void) => void; onNewAgent?: (() => void) | undefined;
-  enabled: boolean; servers: AiServer[]; webSearch: AiWebSearch | null; triggers?: WorkflowTrigger[] | undefined; blocks?: WorkflowBlocks | undefined; focus?: string | undefined; focusRun?: string | undefined; automate?: string | undefined; draft?: string | undefined;
+  enabled: boolean; servers: AiServer[]; webSearch: AiWebSearch | null; triggers?: WorkflowTrigger[] | undefined; blocks?: WorkflowBlocks | undefined; focus?: string | undefined; focusRun?: string | undefined; focusForm?: boolean | undefined; automate?: string | undefined; draft?: string | undefined;
 }) {
   const api = () => props.store.api;
   const store = useStore(props.store);
@@ -323,8 +325,9 @@ export function Workflows(props: {
     const id = props.focus;
     if (focused || !id || !byId(id)) return;
     focused = true;
-    // A link to a workflow is about its runs; a proposal has none.
-    void untrack(() => edit(byId(id)!)).then(() => landOnRuns(props.focusRun));
+    // A link to a workflow is about its runs, unless it asks for the form; a
+    // proposal has none.
+    void untrack(() => edit(byId(id)!)).then(() => { if (props.focusForm) focusStep(); else void landOnRuns(props.focusRun); });
   });
   // Scrolls to the open workflow's runs and opens `run`, else the newest whose
   // changes wait, with focus on it. Loads older runs until that one shows.
@@ -606,13 +609,20 @@ export function Workflows(props: {
   const focusName = () => requestAnimationFrame(() => document.getElementById("workflow-name")?.focus());
   // The heading, so a phone doesn't open its keyboard over the workflow.
   const focusTitle = () => requestAnimationFrame(() => document.getElementById("workflow-pane-title")?.focus());
+  // The step of the form that a run stopped at, for "Edit workflow".
+  const focusStep = (step = 1) => void requestAnimationFrame(() => {
+    const field = group.querySelectorAll(".workflow-step")[step - 1]?.querySelector<HTMLElement>(STEP_FIELD);
+    if (!field) return focusTitle();
+    field.scrollIntoView?.({ block: "center" });
+    field.focus({ preventScroll: true });
+  });
   // What the last save refused, shown under its card until the next edit.
   const [invalid, setInvalid] = createSignal<BlocksProblem | null>(null);
   const [refused, setRefused] = createSignal<StepProblem | null>(null);
   const clearRefusal = () => batch(() => { setInvalid(null); setRefused(null); });
   // A source's card takes focus itself (workflow_sources.tsx).
   createEffect(on(refused, (at) => {
-    if (at && !at.at) group.querySelectorAll(".workflow-step")[at.step - 1]?.querySelector<HTMLElement>("textarea, select, .wf-empty button")?.focus();
+    if (at && !at.at) group.querySelectorAll(".workflow-step")[at.step - 1]?.querySelector<HTMLElement>(STEP_FIELD)?.focus();
   }, { defer: true }));
   function reset() { forget(); close(); }
   // Keeps the edits, and puts focus back where the form was opened from.
@@ -1297,6 +1307,7 @@ export function Workflows(props: {
               <span class="run-state" data-tone={state().tone}>{state().text}<Show when={r.status === "failed" && unrepeated(r).error}>{(error) => <span class="run-cause">{state().also ? ". " : ": "}{causeOf(error())}</span>}</Show></span>
             </summary>
             <AiRunView run={unrepeated(r)} store={props.store} bare detail={limits(r, w)} workflow={w.id}
+              edit={() => focusStep(r.failure?.step)}
               retry={running(w) || needsSave(w).disabled ? undefined : () => void run(w, r.id)} />
           </details>
         );

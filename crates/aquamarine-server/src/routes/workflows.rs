@@ -8461,11 +8461,14 @@ async fn retry_or_count(pool: &PgPool, failed: Uuid, lost: bool) -> Result<(), s
 /// What a notice, which may reach a phone's lock screen, says of a failed
 /// run's `error`: the cause without the step outputs. A tool may quote its
 /// arguments, and from the second step on those can hold text that a model
-/// wrote, so an unknown cause there only names the step.
+/// wrote, so a cause of the step's own there only names the step.
 fn told_cause(error: &str, failure: Option<&Value>) -> String {
     let failure = failure.unwrap_or(&Value::Null);
+    let cause = &failure["cause"];
     match failure["step"].as_u64() {
-        Some(step) if step > 1 && failure["cause"].is_null() => format!("Step {step} stopped."),
+        Some(step) if step > 1 && (cause.is_null() || *cause == json!("step")) => {
+            format!("Step {step} stopped.")
+        }
         _ => workflow_steps::cause(error).to_string(),
     }
 }

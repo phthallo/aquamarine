@@ -5,6 +5,7 @@
 //! run all resolve a tool here, so they agree on what may be chosen.
 use aquamarine_core::api::tasks::TaskSource;
 use aquamarine_core::labels::{Kind, Rule};
+use aquamarine_core::provider_error::Cause;
 use serde_json::{Map, Value, json};
 use sqlx::{Connection, PgConnection, PgPool, Row};
 use uuid::Uuid;
@@ -614,6 +615,59 @@ impl Step {
     }
 }
 
+/// Why a fixed step failed. Without a cause, the same step may work later.
+pub(super) struct Failed {
+    pub(super) message: String,
+    pub(super) cause: Option<Cause>,
+}
+
+impl From<String> for Failed {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            cause: None,
+        }
+    }
+}
+
+impl Failed {
+    /// The step fails again until it is changed.
+    fn as_saved(message: String) -> Self {
+        Self {
+            message,
+            cause: Some(Cause::Step),
+        }
+    }
+
+    /// From the error `message` of `tool`. Another service's counts as
+    /// passing unless the service itself refused the call, and not for
+    /// trouble of its own.
+    fn of(tool: &Tool, message: String) -> Self {
+        const PASSES: &[&str] = &[
+            "again",
+            "internal",
+            "limit",
+            "overload",
+            "quota",
+            "temporar",
+            "timed out",
+            "timeout",
+            "too many",
+            "unavailable",
+        ];
+        let refused = tool.server.as_ref().is_none_or(|server| {
+            let said = message.strip_prefix(server.name()).unwrap_or_default();
+            let words = said.to_lowercase();
+            (said.starts_with(" answered with an error") || said.starts_with(" refused this"))
+                && !PASSES.iter().any(|word| words.contains(word))
+        });
+        match refused {
+            true => Self::as_saved(message),
+            false => message.into(),
+        }
+    }
+}
+
 const NO_LONGER_A_STEP: &str =
     "This workflow was changed to follow instructions before the run began. Run it again.";
 
@@ -664,18 +718,18 @@ pub(super) async fn run(
     pool: &PgPool,
     by: (Uuid, Uuid, Uuid),
     step: Step,
-) -> Result<Result<String, String>, ApiError> {
+) -> Result<Result<String, Failed>, ApiError> {
     let (_, user, account) = by;
     let mut conn = pool.acquire().await?;
     let tool = match resolve(&mut conn, account, user, &step.tool, &step.servers).await? {
         Ok(tool) => tool,
-        Err(message) => return Ok(Err(format!("{message}."))),
+        Err(message) => return Ok(Err(Failed::as_saved(format!("{message}.")))),
     };
     let sent = step.arguments.as_object().cloned().unwrap_or_default();
     if let Some(problem) = arguments_problem(&tool, &sent) {
-        return Ok(Err(format!(
+        return Ok(Err(Failed::as_saved(format!(
             "{problem}. The tool changed since this step was saved."
-        )));
+        ))));
     }
     let mut saves = step.saves;
     let mut held = None;
@@ -685,7 +739,7 @@ pub(super) async fn run(
         match verdict.rule {
             Rule::Block => {
                 let why = why.unwrap_or_else(|| "This run can't send anything out.".into());
-                return Ok(Err(format!("Not done. {why}")));
+                return Ok(Err(Failed::as_saved(format!("Not done. {why}"))));
             }
             Rule::Ask => {
                 saves = false;
@@ -708,7 +762,9 @@ pub(super) async fn run(
     let name = tool.name.as_str();
     if super::rule_passes::is_pass(name) {
         drop(conn);
-        return boxed(|| super::rule_passes::run(pool, by, name, saves)).await;
+        return Ok(boxed(|| super::rule_passes::run(pool, by, name, saves))
+            .await?
+            .map_err(Failed::from));
     }
     let workspace = agent::account(&mut conn, account).await?;
     let ws = Ws::new(&workspace, time::zone_of(&workspace.preferences));
@@ -716,36 +772,62 @@ pub(super) async fn run(
     // each one as this step would, so the pass never waits for the member.
     if super::workspace::task_agents::SCANS.contains(&name) {
         drop(conn);
-        return boxed(|| super::workspace::task_agents::scan(pool, by, name, saves, &ws)).await;
+        return Ok(
+            boxed(|| super::workspace::task_agents::scan(pool, by, name, saves, &ws))
+                .await?
+                .map_err(Failed::from),
+        );
     }
     if super::workspace::resurfacing::SCANS.contains(&name) {
         drop(conn);
-        return boxed(|| super::workspace::resurfacing::scan(pool, by, name, saves, &ws)).await;
+        return Ok(
+            boxed(|| super::workspace::resurfacing::scan(pool, by, name, saves, &ws))
+                .await?
+                .map_err(Failed::from),
+        );
     }
     if super::workspace::people_pages::SCANS.contains(&name) {
         drop(conn);
-        return boxed(|| super::workspace::people_pages::scan(pool, by, name, saves, &ws)).await;
+        return Ok(
+            boxed(|| super::workspace::people_pages::scan(pool, by, name, saves, &ws))
+                .await?
+                .map_err(Failed::from),
+        );
     }
     if super::workspace::study_agents::SCANS.contains(&name) {
         drop(conn);
-        return boxed(|| super::workspace::study_agents::scan(pool, by, name, saves, &ws)).await;
+        return Ok(
+            boxed(|| super::workspace::study_agents::scan(pool, by, name, saves, &ws))
+                .await?
+                .map_err(Failed::from),
+        );
     }
     if super::workspace::studio_agents::SCANS.contains(&name) {
         drop(conn);
-        return boxed(|| super::workspace::studio_agents::scan(pool, by, name, saves, &ws)).await;
+        return Ok(
+            boxed(|| super::workspace::studio_agents::scan(pool, by, name, saves, &ws))
+                .await?
+                .map_err(Failed::from),
+        );
     }
     if super::workspace::dev_agents::SCANS.contains(&name) {
         drop(conn);
-        return boxed(|| super::workspace::dev_agents::scan(pool, by, name, saves, &ws)).await;
+        return Ok(
+            boxed(|| super::workspace::dev_agents::scan(pool, by, name, saves, &ws))
+                .await?
+                .map_err(Failed::from),
+        );
     }
     let mut args = tool.sent_args(&Value::Object(sent));
     if let Err(message) = agent::keep_day(&tool, &mut args, ws.zone) {
-        return Ok(Err(format!("The step could not be run: {message}.")));
+        return Ok(Err(Failed::as_saved(format!(
+            "The step could not be run: {message}."
+        ))));
     }
     if step.filled {
         toolbox::whole_days(&tool, &mut args, ws.zone);
         if let Some(refused) = clock_words::refused(&mut conn, &ws, user, &tool, &args).await? {
-            return Ok(Err(refused));
+            return Ok(Err(refused.into()));
         }
     }
     let older = if tool.server.is_none() {
@@ -770,7 +852,7 @@ pub(super) async fn run(
     if done.is_ok() && !older.is_empty() {
         replace(pool, account, name, &older).await?;
     }
-    Ok(done)
+    Ok(done.map_err(|message| Failed::of(&tool, message)))
 }
 
 /// Takes back waiting changes to a section of a note that a new one of the

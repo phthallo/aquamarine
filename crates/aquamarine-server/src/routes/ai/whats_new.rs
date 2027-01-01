@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::sync::LazyLock;
 
+use aquamarine_core::provider_error::Cause;
 use aquamarine_core::untrusted;
 use chrono::{DateTime, NaiveDateTime, SecondsFormat, TimeDelta, Timelike, Utc};
 use regex::Regex;
@@ -417,7 +418,8 @@ impl Feed {
 struct Unread {
     service: &'static Service,
     message: String,
-    sign_in: bool,
+    /// What has to change before it can be, unless it may pass.
+    cause: Option<Cause>,
 }
 
 /// What the step gives a run.
@@ -426,10 +428,11 @@ pub(super) enum Read {
     New(Given),
     /// The run ends well here, with this reply.
     Ended(String),
-    /// No source could be read. `sign_in`: the service that needs it.
+    /// No source could be read. `cause`: what has to change first, and for
+    /// which service.
     Failed {
         message: String,
-        sign_in: Option<&'static str>,
+        cause: Option<(Cause, &'static str)>,
     },
 }
 
@@ -568,9 +571,13 @@ pub(super) async fn read(
     }
     if feeds.is_empty() {
         keep(pool, by.run, json!({ "ended": ENDED_UNREAD })).await?;
+        let mut causes = unread
+            .iter()
+            .filter_map(|u| Some((u.cause?, u.service.key)));
+        let first = causes.clone().next();
         return Ok(Read::Failed {
             message: told_unread(&unread),
-            sign_in: unread.iter().find(|u| u.sign_in).map(|u| u.service.key),
+            cause: causes.find(|(cause, _)| *cause == Cause::SignIn).or(first),
         });
     }
 
@@ -677,21 +684,21 @@ fn connection<'a>(
     source: &Source,
 ) -> Result<&'a servers::Stored, Unread> {
     let service = source.service;
-    let unread = |message: String, sign_in: bool| Unread {
+    let unread = |message: String, cause: Cause| Unread {
         service,
         message,
-        sign_in,
+        cause: Some(cause),
     };
     let name = service.name;
     let server = connected
         .iter()
         .find(|server| server.service().is_some_and(|s| s.key == service.key))
-        .ok_or_else(|| unread(format!("{name} is not connected."), false))?;
+        .ok_or_else(|| unread(format!("{name} is not connected."), Cause::Service))?;
     if !server.enabled {
-        return Err(unread(format!("{name} is turned off."), false));
+        return Err(unread(format!("{name} is turned off."), Cause::Service));
     }
     if !server.authorized() {
-        return Err(unread(format!("Sign in to {name} first."), true));
+        return Err(unread(format!("Sign in to {name} first."), Cause::SignIn));
     }
     for news in &source.reads {
         if !server.allowed_tool(&json!(news.tool)) {
@@ -701,7 +708,7 @@ fn connection<'a>(
                     "Turn on “{switch}” under “Allowed without asking” in Settings › \
                      Integrations › {name}."
                 ),
-                false,
+                Cause::Service,
             ));
         }
     }
@@ -789,11 +796,11 @@ async fn request(
     now: NaiveDateTime,
 ) -> Result<Result<Page, (mail::Problem, Unread)>, Stop> {
     let service = source.service;
-    let unread = |problem, message, sign_in| {
+    let unread = |problem, message, cause| {
         let unread = Unread {
             service,
             message,
-            sign_in,
+            cause,
         };
         Ok(Err((problem, unread)))
     };
@@ -837,7 +844,8 @@ async fn request(
         Err(failed) => {
             let sign_in =
                 server.signed_out(&failed.message) || failed.problem == mail::Problem::Permission;
-            return unread(failed.problem, failed.message, sign_in);
+            let cause = sign_in.then_some(Cause::SignIn);
+            return unread(failed.problem, failed.message, cause);
         }
     };
     let page = match gmail {
@@ -856,7 +864,7 @@ async fn request(
         None => unread(
             mail::Problem::Unreachable,
             format!("{} answered in a form that can’t be read.", service.name),
-            false,
+            None,
         ),
     }
 }
