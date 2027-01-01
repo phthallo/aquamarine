@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, untrack, For, Show, type Accessor } from "solid-js";
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown, referenceOver } from "../references";
-import { BLANK, contextDay, dayGone, dayInContext, daysNamed, lineAt, MASK, maskText, noteStructure, plainLine, refKey, saysEnough, taskAt, TASK_AT, timeLabel, typedText, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
+import { BLANK, contextDay, dayGone, dayInContext, daysNamed, lineAt, MASK, maskText, noteStructure, onlyPeople, plainLine, refKey, saysEnough, taskAt, TASK_AT, timeLabel, typedText, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { addDays } from "../calendar";
 import { fmtDate, fmtDay, fmtDayMonth, fmtFullDate, fmtWeekday, isoDate, localDay, noteTitle, workspaceToday, workspaceZone } from "../format";
 import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
@@ -1579,6 +1579,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       // Inline code names no note, person or entry.
       if (sug.kind !== "task" && sug.kind !== "event" && !/[\p{L}\p{N}]/u.test(maskedText(item))) continue;
       if ((sug.kind === "task" || sug.kind === "event") && lines.wasRead(item.block, item.from, () => aiPlan(item))) continue;
+      if (sug.kind === "task" && !item.block.box && onlyPeople(lineAt(typedText(item.block), item.from - item.block.from))) continue;
       // A line already made into a task or event, by the device or an
       // earlier answer, gets no second one.
       const repeated = (a: Accepted) => repeats(s, a, fieldsDay(taskFields(item)));

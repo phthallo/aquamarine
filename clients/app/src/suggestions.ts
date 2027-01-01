@@ -527,8 +527,16 @@ export function isTodo(text: string) {
   const line = plainLine(text).toLowerCase().replace(/['’]/g, "");
   if (!line || unsure(line)) return false;
   if (INTENT.test(line) && !NOT_INTENT.test(line)) return true;
+  if (onlyPeople(text)) return false;
   return line.split(/\s+-\s+|:\s+|;\s*/).some((clause) => ERRAND.has(clause.match(/^[a-z/]+/)?.[0] ?? "")) && !datePhrases(text).some((p) => p.time);
 }
+
+const NAME = String.raw`(?!(?:${[...ERRAND].join("|")}|then|maybe)\b)\p{L}[\p{L}'’.-]*(?:\s+(?:van|von|de[rnl]?|la|di|da|bin|al))*(?:\s+(?!(?:about|re|for|to|on|at|in|before|after|if|when|now|soon|later|again|first)\b)\p{L}[\p{L}'’.-]*)?`;
+const WHO = new RegExp(String.raw`^(?:(?:phone|video|zoom|team|group|quick)\s+)?(?:call|meeting|mtg|sync|chat|catch[\s-]?up|stand-?up|1:1|zoom|lunch|dinner|coffee|drinks)\s+(?:with\s+|w\/\s*|w\s+)${NAME}(?:(?:\s*[,&+]\s*(?:and\s+)?|\s+and\s+)${NAME})+[\s.]*$`, "iu");
+
+// Whether a line only says who was there: "call w nora, piet h, ines b". A
+// line with a checkbox or a day is a plan.
+export const onlyPeople = (text: string) => !/^\s*(?:(?:[-*+]|\d+[.)])\s*)?\[[ xX]?\]\s/.test(text) && WHO.test(plainLine(text)) && !datePhrases(text).length;
 
 const PAST = new Set(["met", "went", "had", "did", "sent", "paid", "spoke", "told", "saw", "took", "gave", "made", "bought", "rang", "wrote", "left", "came", "ate", "drank", "was", "were", "already", "finally"]);
 // Past forms that state a plan: "booked dentist fri".
