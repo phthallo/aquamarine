@@ -3100,8 +3100,8 @@ mod tests {
             (
                 "every friday at half past 8, list my tasks",
                 "FR",
-                None,
-                "half past 8, list my tasks",
+                Some("08:30"),
+                "list my tasks",
             ),
             (
                 "every friday evening at quarter past 8, list my tasks",

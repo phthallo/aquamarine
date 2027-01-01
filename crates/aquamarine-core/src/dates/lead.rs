@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::phrases::{DatePhrase, DayKind};
+use super::phrases::{DatePhrase, DayKind, OTHER_CLOCK};
 
 /// What to cut out of `text` for `phrase`: the phrase, the words that only
 /// lead to it, and the brackets, comma or dash that would be left behind.
@@ -16,9 +16,9 @@ pub(super) fn span(text: &str, phrase: &DatePhrase) -> Range<usize> {
         Regex::new(r"(?i)^(?:(?:on|by|due|before|b4|until|till)[\t ]+)+").expect("a valid pattern")
     });
     static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r"(?i)^(?:at[\t ]|@|\d{1,2}(?::\d{2})?[\t ]?(?:am|pm|a|p)\b|\d{1,2}:\d{2}|noon|midday|midnight)",
-        )
+        Regex::new(&format!(
+            r"(?i)^(?:at[\t ]|@|\d{{1,2}}(?::\d{{2}})?[\t ]?(?:am|pm|a|p)\b|\d{{1,2}}:\d{{2}}|noon|midday|midnight|(?:{OTHER_CLOCK})\b)"
+        ))
         .expect("a valid pattern")
     });
     let (from, mut to) = (phrase.from, phrase.to);
