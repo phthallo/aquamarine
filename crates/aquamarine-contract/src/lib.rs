@@ -134,6 +134,9 @@ impl Env {
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(60)))
+            // The server closes a connection whose request body it refused
+            // unread, and a request that reuses it fails with "Broken pipe".
+            .max_idle_connections(0)
             .build()
             .into();
         Ok(Some(Env {
