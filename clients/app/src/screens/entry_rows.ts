@@ -165,9 +165,10 @@ export function waitingWords(store: Store, action: AiAction, { mixed, leaveOut =
   const icon = iconOf({ key: "", kind: targetOf(action)?.kind ?? null, id: "", actions: [action] });
   const { text, name, said } = nameOf(store, action);
   if (action.moves) {
-    const { from, to, at, all_day, until } = action.moves, day = (ymd: string) => fmtDay(ymd, store.today?.date || undefined);
-    const times = at ? at.map((time) => workspaceTimeOfDay(time)).join(" – ") : all_day ? "all day" : "";
-    return { icon, name, state: joined([day(to), times, until ? `until ${day(until)}` : ""]), was: from === to ? [] : [capital(day(from))] };
+    const { from, to, at, was, all_day, until } = action.moves, day = (ymd: string) => fmtDay(ymd, store.today?.date || undefined);
+    const span = (times: string[]) => times.map((time) => workspaceTimeOfDay(time)).join(" – ") || "all day";
+    const times = at ? span(at) : all_day ? "all day" : "";
+    return { icon, name, state: joined([day(to), times, until ? `until ${day(until)}` : ""]), was: from === to && !was ? [] : [joined([day(from), was ? span(was) : ""])] };
   }
   const [{ verb, noun }] = kindsOf([action]) as [ReturnType<typeof kindsOf>[number]];
   const own = without(text, text.includes(`“${name}”`) ? name : said ?? name);
