@@ -16,6 +16,7 @@ pub const CASES: &[Case] = &[
     case("pages/edited-by", edited_by),
     case("pages/versions", versions),
     case("pages/named-versions", named_versions),
+    case("pages/restored-version", restored_version),
     case("pages/update-frontmatter", update_frontmatter),
     case("pages/links-and-changes", links_and_changes),
     case("pages/duplicate", duplicate),
@@ -807,6 +808,45 @@ fn named_versions(env: &Env) -> Outcome {
         .same("/name", Value::Null)?;
     ws.patch(&newest, json!({ "name": "Final" }))?
         .same("/name", json!("Final"))
+}
+
+/// The version a save puts back stays, also as the oldest of the 50 and in a
+/// page whose text the server can't compare; the next oldest one makes room.
+fn restored_version(env: &Env) -> Outcome {
+    let (plain, sealed) = (env.workspace()?, env.workspace()?);
+    keys::encrypt_pages(env, &sealed)?;
+    let note = Uuid::new_v4().to_string();
+    let made = json!({ "id": note, "ciphertext": keys::blob()?, "key_version": 1 });
+    sealed.post("/pages", made)?.status(201)?;
+    let text = json!({ "ciphertext": keys::blob()?, "key_version": 1 });
+    for (ws, id, mut save) in [
+        (&plain, ideas(&plain)?, json!({ "body": "Older" })),
+        (&sealed, note, text),
+    ] {
+        env.exec(
+            sqlx::query(
+                "INSERT INTO page_versions (account_id, page_id, body, saved_at, created_at) \
+                 SELECT $1, $2::uuid, 'Older', now() - n * interval '1 day', now() - n * interval '1 day' \
+                 FROM generate_series(1, 50) n",
+            )
+            .bind(ws.account_id)
+            .bind(id.clone()),
+        )?;
+        let page = format!("/pages/{id}");
+        let list = || {
+            ws.get(&format!("{page}/versions"))
+                .map(|l| l.pluck("", "id"))
+        };
+        let before = list()?;
+        save["keep_version"] = json!(true);
+        save["restored_version"] = before[49].clone();
+        ws.patch(&page, save)?.status(200)?;
+        let after = list()?;
+        if after.len() != 50 || after[49] != before[49] || after.contains(&before[48]) {
+            return Err(format!("the 50 kept with the restored one: {after:?}"));
+        }
+    }
+    Ok(())
 }
 
 fn update_frontmatter(env: &Env) -> Outcome {

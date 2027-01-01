@@ -85,7 +85,7 @@ export function openNoteHistory(store: Store, pageId: string) {
     const version = () => versions()?.find((v) => v.id === picked());
     const chosen = () => (picked() === CURRENT ? CURRENT : version()?.id ?? versions()?.[0]?.id ?? CURRENT);
     const shown = () => versions()?.find((v) => v.id === chosen());
-    const [text] = createResource(() => (versions.error || !versions() || chosen() === CURRENT ? null : chosen()), (id) => store.pageVersion(pageId, id));
+    const [text] = createResource(() => (versions.error || !versions() || chosen() === CURRENT ? null : chosen()), async (id) => ({ id, ...(await store.pageVersion(pageId, id)) }));
     // The text on screen, which "Save version" names.
     const [current, setCurrent] = createSignal(store.pages.get(pageId));
     const showLatest = () => { const page = store.pages.get(pageId); if (page?.body != null) setCurrent(page); };
@@ -128,8 +128,9 @@ export function openNoteHistory(store: Store, pageId: string) {
     };
     const [restoring, setRestoring] = createSignal(false);
     const restore = async () => {
-      const version = text();
-      if (!version) return;
+      const picked = text();
+      if (!picked) return;
+      const { id: restored, ...version } = picked;
       setRestoring(true);
       await attempt(async () => {
         let page = store.pages.get(pageId);
@@ -141,7 +142,7 @@ export function openNoteHistory(store: Store, pageId: string) {
           showLatest();
           throw new ApiError(409, "Not restored: this note changed on another device. Check the comparison, then restore again.");
         }
-        await store.updatePage(pageId, version, { keepVersion: true });
+        await store.updatePage(pageId, version, { restored });
         close();
         let saved: Partial<Page> = version;
         const back = (verb: "undo" | "redo", next: Partial<Page>) => async () => {
