@@ -8,7 +8,7 @@ import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import { Switch as Toggle, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
-import { attempt, notice, undoNote } from "../../notify";
+import { attempt, EditedSince, notice, undoNote } from "../../notify";
 import { confirm } from "../confirm";
 import { ownMenu } from "../../menu_target";
 import "../../styles/later/settings_screen.css";
@@ -50,9 +50,18 @@ export function AddForm(props: { label: string; open: boolean; onOpen: () => voi
   );
 }
 
-// After an add: a note with Undo, which takes the new entry out again.
-export function undoAdd(text: string, remove: () => Promise<unknown>) {
-  undoNote(text, () => attempt(remove));
+// After an add: a note with Undo, which takes the new entry out again, but not
+// once one of its `keys` was edited since, here or on another device: `read`
+// asks the server for the entries.
+export function undoAdd<T extends { id: string }>(text: string, remove: () => Promise<unknown>, edits?: { made: T; keys: (keyof T)[]; read: () => Promise<T[]> }) {
+  const parts = (entry: T) => JSON.stringify(edits!.keys.map((key) => entry[key] ?? null));
+  // Read now: a row can change its entry in place.
+  const made = edits && parts(edits.made);
+  undoNote(text, async () => {
+    const now = edits && (await edits.read()).find((entry) => entry.id === edits.made.id);
+    if (now && parts(now) !== made) throw new EditedSince("undo");
+    await attempt(remove);
+  });
 }
 
 // Shown on controls that stay disabled while "Use AI" is off.
