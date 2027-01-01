@@ -143,8 +143,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    drawn on the body. */
 :is(.main, .widget-body.screen) > .page:has(> .today-timeline[data-low]) { display: flex; flex-direction: column; min-height: 100%; padding-bottom: 12px; }
 .page > .today-timeline[data-low] { flex: 1 0 auto; }
-/* The tray's own line and padding part it from a past day's rows. */
-.today-timeline[data-low][data-past] { gap: 0; }
+/* The tray's own line and padding part it from another day's rows. */
+.today-timeline[data-low][data-other] { gap: 0; }
 .today-timeline[data-low] > .today-tray { gap: 4px; margin: auto 0 -12px; padding: 8px 0 calc(12px + var(--tray-foot, 4px) + var(--kb-inset)); }
 .today-timeline[data-low] > .today-tray:not(:focus-within, :has(.tray-check[aria-expanded="true"])) > :is(.tray-head, .tray-log, .tray-more) { display: none; }
 .today-timeline[data-low] > .today-tray > .tray-log { max-height: calc((100cqh - var(--kb-inset)) * 0.3); margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
@@ -214,11 +214,12 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl[data-clock="12h"] { --tl-time: calc(64px * var(--text-scale)); }
 /* The track: a 2px fill centred on the dot column, never a border. */
 .tl::before { content: ""; position: absolute; left: calc(var(--tl-time) + 9px); top: 12px; bottom: 12px; width: 2px; border-radius: 1px; background: var(--line); }
+.day-hours ~ .tl::before { display: none; }
 .tl-row { display: grid; grid-template-columns: var(--tl-time) 20px minmax(0, 1fr) auto; align-items: baseline; padding: 6px 0; position: relative; }
 .tl-row time { color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tl-row > i { justify-self: center; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; background: var(--bg); border: 2px solid var(--ink-3); position: relative; top: 1px; z-index: var(--z-raised); }
 .tl-row > small { color: var(--ink-3); font-size: var(--text-xs); padding-left: 8px; }
-/* A past day: rows at their time beside even hour marks. The track is out of
+/* A past or later day: rows at their time beside even hour marks. The track is out of
    the flow, as its hours are sized from the room this box has. */
 .today-timeline > .tl-main:has(> .day-hours) { flex: 1 0 auto; }
 .day-hours { flex: 1 0 auto; position: relative; }
@@ -237,6 +238,11 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .day-rows .tl-title::after { content: ""; position: absolute; inset: 0; }
 .day-rows .tl-row > small { flex: none; margin-left: auto; padding-right: 8px; }
 .day-rows .missed > small { color: var(--warn); }
+/* Under the title, in an event tall enough for a second line. Only its words are over the title's button. */
+.day-rows .tl-place { position: absolute; top: calc(20px * var(--text-scale)); left: 0; max-width: 100%; }
+.day-rows .beside > .tl-place { left: 16px; max-width: calc(100% - 16px); }
+.day-rows .draft-error { position: relative; flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; margin-left: auto; padding: 0 8px; }
+.day-rows .draft-error > span { flex: 0 100 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Where a task came from, on the title's line, in a row with room for it. As a
    size container the line would have no width of its own. */
 .day-rows .task-source { container-type: normal; position: relative; flex: 0 1 auto; max-width: 50%; margin: 1px 0 0 4px; }

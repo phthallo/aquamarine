@@ -6,10 +6,13 @@ import type { Nav } from "./shell";
 import { instant, wallClock } from "../zone";
 import type { More, Placed, Timed } from "../calendar";
 import { textScale } from "../text_size";
-import { blockStyle, fitLanes, lanesThatFit, MORE_STRIP, visibleHours } from "../calendar_grid";
-import type { PastRow } from "../today_timeline";
-import type { CalendarEvent } from "../types";
-import { AllDayRows, clock, openEvent, workWindow } from "./today_timeline";
+import { blockStyle, fitLanes, hourRows, lanesThatFit, MORE_STRIP, visibleHours } from "../calendar_grid";
+import { minutesOf, type DayRow } from "../today_timeline";
+import { draggable } from "../dnd";
+import { timeId } from "../task_times";
+import type { CalendarEvent, Task } from "../types";
+import { AllDayRows, clock, defaultMinutes, lengthAndBlockers, openEvent, Place, workWindow } from "./today_timeline";
+import { DraftNotice } from "./tasks";
 import { IconButton } from "../ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { COARSE, useMedia } from "../ui/responsive";
@@ -17,18 +20,21 @@ import { SourceLine } from "../ui/source-line";
 
 // The least height of an hour; below it the day scrolls.
 const LEAST_HOUR = 24;
+// The least space between two hour marks; below it they stand every 2 or more hours.
+const LEAST_MARK = 40;
 const ROW = 24;
 const TOUCH_ROW = 44;
 // Today's rows have this much space above their text (.tl-row).
 const TOP = 6;
 const ZOOMS = [1, 2, 4];
 
-const titleOf = (row: PastRow) => (row.kind === "event" ? row.event.title : row.task.title) || "Untitled";
+const titleOf = (row: DayRow) => (row.kind === "event" ? row.event.title : row.task.title) || "Untitled";
 
-// A day that is over, with Today's rows on an even scale: every hour has the
+// A past or later day, with Today's rows on an even scale: every hour has the
 // same height, a row is at its time, and an event is as tall as it is long.
-// The hours share the pane's height.
-export function PastDay(props: { store: Store; nav: Nav; date: string; rows: PastRow[]; events: CalendarEvent[]; loading: boolean }) {
+// The hours share the pane's height. `none` is what screen readers hear of a
+// day without rows.
+export function DayHours(props: { store: Store; nav: Nav; date: string; rows: DayRow[]; events: CalendarEvent[]; loading: boolean; none: string }) {
   const store = useStore(props.store);
   const tz = () => store().pref("timezone") || undefined;
   const at = (ms: number) => clock(ms, store().timeFormat, tz());
@@ -40,7 +46,7 @@ export function PastDay(props: { store: Store; nav: Nav; date: string; rows: Pas
   const allDay = () => props.events.some((e) => e.all_day);
 
   // An event may run into the day from the one before, or out of it.
-  const timed = createMemo<Timed<PastRow>[]>(() => {
+  const timed = createMemo<Timed<DayRow>[]>(() => {
     const first = instant(props.date, 0, 0, tz()).getTime(), last = instant(props.date, 23, 59, tz()).getTime();
     const within = (ms: number) => new Date(Math.min(Math.max(ms, first), last));
     return props.rows.map((row) => {
@@ -81,6 +87,7 @@ export function PastDay(props: { store: Store; nav: Nav; date: string; rows: Pas
   });
   onCleanup(() => observer.disconnect());
   const hourHeight = createMemo(() => Math.max(LEAST_HOUR, Math.floor(((room().height - tail()) / hours().length) * 4) / 4) * zoomed());
+  const marks = createMemo(() => hourRows(hours(), hourHeight(), LEAST_MARK * textScale()));
   const boxHeight = () => (zoomed() === 1 ? LEAST_HOUR : hourHeight()) * hours().length + tail();
 
   const fits = () => lanesThatFit(room().width - aside());
@@ -92,11 +99,12 @@ export function PastDay(props: { store: Store; nav: Nav; date: string; rows: Pas
     const lane = `(100% - ${p.capped ? MORE_STRIP : 0}px) / ${p.lanes}`;
     return { top, height, left: `calc(${lane} * ${p.lane})`, width: `calc(${lane} - ${p.lanes > 1 ? 8 : 0}px)` };
   };
-  const open = (row: PastRow) => { if (row.kind === "event") openEvent(props.store, props.nav, row.event); else props.nav.task(row.task.id); };
-  const when = (p: Timed<PastRow>) => {
+  const open = (row: DayRow) => { if (row.kind === "event") openEvent(props.store, props.nav, row.event); else props.nav.task(row.task.id); };
+  const when = (p: Timed<DayRow>) => {
     const row = p.item;
     if (row.kind === "missed") return `${at(row.at)}, not done`;
     if (row.kind === "done") return at(row.at);
+    if (row.kind === "planned") return `${at(row.at)}, ${lengthAndBlockers(store(), row.task, minutesOf(row.task, defaultMinutes(store())))}`;
     if (store().eventNotSent(row.event.id)) return `${at(row.at)}, Not saved yet`;
     return p.end > p.start ? `${at(row.at)} – ${at(Date.parse(row.event.ends_at!))}` : at(row.at);
   };
@@ -114,8 +122,8 @@ export function PastDay(props: { store: Store; nav: Nav; date: string; rows: Pas
       </Show>
       <div class="day-hours" style={{ "min-height": `${boxHeight()}px` }} ref={(el) => { observer.observe(el); el.addEventListener("wheel", onWheel, { passive: false }); }}>
         <div class="tl" data-clock={store().timeFormat}>
-          <For each={hours()}>{(hour) => <div class="tl-row day-mark" style={{ height: `${hourHeight()}px` }} aria-hidden="true"><time>{at(instant(props.date, hour, 0, tz()).getTime())}</time><i /></div>}</For>
-          <Show when={!empty()} fallback={<Show when={!allDay()}><p class="sr-only">Nothing was planned this day.</p></Show>}>
+          <For each={marks()}>{({ hour, height }) => <div class="tl-row day-mark" style={{ height: `${height}px` }}aria-hidden="true"><time>{at(instant(props.date, hour, 0, tz()).getTime())}</time><i /></div>}</For>
+          <Show when={!empty()} fallback={<Show when={!allDay()}><p class="sr-only">{props.none}</p></Show>}>
             <div class="day-rows">
               <ol>
                 <For each={props.rows}>{(row) => (
@@ -123,12 +131,18 @@ export function PastDay(props: { store: Store; nav: Nav; date: string; rows: Pas
                     <li class={`tl-row ${row.kind === "event" ? "tl-event" : row.kind}${row.kind === "event" && row.event.feed ? ` from-feed c-${row.event.feed.colour}` : ""}`} classList={{ beside: p().lane > 0 }}
                       style={box(p())} title={`${titleOf(row)}, ${when(p())}`} data-ref={row.kind === "event" ? `event:${row.event.id}` : `task:${row.task.id}`}>
                       <i />
-                      <button type="button" class="tl-title" onClick={() => open(row)}>{titleOf(row)}</button>
+                      <button type="button" class="tl-title" onClick={() => open(row)}
+                        {...(row.kind === "planned" ? draggable(() => ({ type: "task", task_id: row.task.id, time_id: timeId(row.task) }), () => titleOf(row)) : {})}>{titleOf(row)}</button>
                       <Show when={row.kind === "done"}><span class="sr-only">done</span></Show>
-                      <Show when={row.kind !== "event" && row.task.source}>{(source) => <SourceLine store={props.store} source={source()} open />}</Show>
-                      <Show when={row.kind === "event" && store().eventNotSent(row.event.id)} fallback={<small>{when(p())}</small>}>
-                        {(why) => <small class="tl-not-sent" title={`Not saved yet: ${why()}`}>Not saved yet</small>}
+                      <Show when={row.kind === "planned" && store().draftError(row.task.id)} fallback={<>
+                        <Show when={row.kind !== "event" && row.task.source}>{(source) => <SourceLine store={props.store} source={source()} open />}</Show>
+                        <Show when={row.kind === "event" && store().eventNotSent(row.event.id)} fallback={<small>{when(p())}</small>}>
+                          {(why) => <small class="tl-not-sent" title={`Not saved yet: ${why()}`}>Not saved yet</small>}
+                        </Show>
+                      </>}>
+                        <DraftNotice store={props.store} id={(row as { task: Task }).task.id} />
                       </Show>
+                      <Show when={row.kind === "event" && parseFloat(box(p()).height) >= 2 * least() && row}>{(r) => <Place event={r().event} />}</Show>
                     </li>
                   )}</Show>
                 )}</For>
@@ -143,7 +157,7 @@ export function PastDay(props: { store: Store; nav: Nav; date: string; rows: Pas
 }
 
 // The rows that don't fit side by side.
-function MoreRows(props: { more: More<PastRow>; top: string; narrow: boolean; time: (row: PastRow) => string; open: (row: PastRow) => void }) {
+function MoreRows(props: { more: More<DayRow>; top: string; narrow: boolean; time: (row: DayRow) => string; open: (row: DayRow) => void }) {
   const [opened, setOpened] = createSignal(false);
   const label = () => `${props.more.hidden.length} more at ${props.time(props.more.hidden[0]!.item)}`;
   return (
