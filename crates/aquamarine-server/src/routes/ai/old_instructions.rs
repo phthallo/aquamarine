@@ -24,6 +24,7 @@ use super::actions::Action;
 use super::line_changes::{self, kept, key_of};
 use super::member_questions::sensitive;
 use super::workspace::versions::version_of;
+use crate::time::micros;
 use crate::{ApiError, params, time};
 
 pub(crate) const TOOL: &str = "instructions_remove_line";
@@ -66,10 +67,6 @@ struct Since {
     /// The notes it was kept against.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     kept: Vec<Uuid>,
-}
-
-fn micros(at: NaiveDateTime) -> i64 {
-    at.and_utc().timestamp_micros()
 }
 
 /// What `line` says, without its list mark.

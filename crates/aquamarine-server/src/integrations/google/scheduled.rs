@@ -7,7 +7,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::events::{DESCRIPTION, STATUS, TASK, TIME, TITLE};
-use super::{iso8601, text};
+use super::text;
 use crate::changes::Changes;
 use crate::integrations::{Connection, Error, Link, mark_outside, wrote};
 use crate::params;
@@ -164,7 +164,7 @@ fn merged(
         }
         return after;
     }
-    if iso8601(starts) != iso8601(at) {
+    if time::utc_text(starts) != time::utc_text(at) {
         after.f.scheduled_at = Some(starts);
     }
     let minutes = ((ends - starts).num_seconds() as f64 / 60.0).round() as i64;
