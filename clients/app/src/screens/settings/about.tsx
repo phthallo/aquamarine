@@ -19,10 +19,10 @@ import { unencrypted, UNENCRYPTED } from "../../api";
 // release tags.
 const changelogUrl = (server: string) => `${server}/changelog#v${CLIENT_VERSION.version}`;
 
-const time = (at: Date) => at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-
-function FailureLine(props: { failure: Failure }) {
+function FailureLine(props: { failure: Failure; timeFormat: string }) {
   const f = props.failure;
+  // With seconds, which fmtTime leaves out.
+  const time = (at: Date) => at.toLocaleTimeString("en-AU", { timeStyle: "medium", hour12: props.timeFormat === "12h" });
   return f.kind === "request" ? (
     <li>
       <span class="at">{time(f.at)}</span> {f.method} {f.path} <strong>{f.status || "no answer"}</strong> {f.ms} ms
@@ -171,7 +171,7 @@ export function Diagnostics(props: { store: Store }) {
         </Row>
         <Show when={failures().length}>
           <ol class="failure-log">
-            <For each={[...failures()].reverse()}>{(f) => <FailureLine failure={f} />}</For>
+            <For each={[...failures()].reverse()}>{(f) => <FailureLine failure={f} timeFormat={props.store.timeFormat} />}</For>
           </ol>
         </Show>
       </div>

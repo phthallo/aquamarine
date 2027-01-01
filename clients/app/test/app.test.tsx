@@ -335,7 +335,7 @@ describe("app", () => {
     fireEvent.click(button(container, "12-hour"));
     expect(button(container, "12-hour").getAttribute("aria-pressed")).toBe("true");
     // The hour choices switch to the new clock.
-    expect(container.textContent).toContain("Weekdays9:00 am–5:00 pm");
+    expect(container.textContent).toContain("Weekdays9:00 am – 5:00 pm");
 
     fireEvent.click(button(container, "Next"));
     await wait();
