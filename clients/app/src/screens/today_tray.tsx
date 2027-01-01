@@ -22,6 +22,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { addedEvent, addedTasks, attempt, errorText, notice, silentUndo, taskEditedSince, together } from "../notify";
 import { CaptureConsent, LinksConsent } from "./capture_consent";
 import { Button } from "../ui/button";
+import { Chip } from "../ui/chip";
 import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
 import { createHoverPopover, Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -38,14 +39,14 @@ import { composerReadings, eventAttrs, readTasks, taskAttrs, tasksFor, workflowD
 import type { Landed } from "./landed";
 import { hostFor } from "../extensions/hosts";
 import type { ExtensionReading } from "../extensions/host";
-import { anchoredAsk, askMode, setAskMode } from "../ask_mode";
+import { anchoredAsk, askMode, setAskMode, sheetAnswer } from "../ask_mode";
 import { screenContext } from "../screen_context";
 import { sealedNotes, TextSent } from "./text_sent";
 import { foundNotes } from "../found_notes";
 import { personKey } from "../suggest_setting";
 import { laterDismissed, laterKey, setCardToShow } from "../needs";
 import { CARD, holderOf, PAST, questionKey } from "../one_place";
-import { replyInTray, restoreReplies, sendAnswer, sendReply, stopReplying, trayReplying } from "../unsent_replies";
+import { boxEmptied, replyInTray, restoreReplies, sendAnswer, sendReply, stopReplying, trayReplying } from "../unsent_replies";
 import { joinDraft, newTrayDraft, trayFor, type TrayDraft } from "../tray_draft";
 import { Facts } from "~/ui/facts";
 
@@ -69,8 +70,9 @@ export const shows = (b: AiBlock) => !/^(not_journal|filing|workflow|journal|cov
 const readingId = (r: ExtensionReading) => `ext:${r.extensionId}:${r.keyword}` as const;
 
 // `text`: the words typed so far, which stay with their question. `error`:
-// why they weren't sent.
-export interface TrayAnswer { question: JSX.Element; label: string; placeholder: string; text: Signal<string>; error?: () => JSX.Element; send: (text: string) => Promise<boolean>; cancel: () => void }
+// why they weren't sent. `stop`: the name of the button that ends it. `calm`: it
+// leaves the focus where it is. `note`: what to know before answering.
+export interface TrayAnswer { stop?: string; calm?: true; question: string; note?: string; label: string; placeholder: string; text: Signal<string>; error?: () => JSX.Element; send: (text: string) => Promise<boolean>; cancel: () => void }
 
 // Whether today's tray is open as a phone's sheet. Another day's tray on the
 // page is hidden while it is, so only one write box shows.
@@ -333,11 +335,12 @@ export function DayTray(props: {
       cancel: () => stopReplying(props.store)
     } : null;
   });
-  const answering = () => props.answer ?? replying();
+  const answering = (): TrayAnswer | null => props.answer ?? replying() ?? toSheet();
   // How the box's words will be read: the person's pick, else the one
   // composerReadings picks. A pick holds until the box is emptied.
   const own = newTrayDraft();
   const box = () => props.draft ?? own;
+  const toSheet = createMemo(() => (isToday() && sheetAnswer()?.(store(), box())) || null);
   const draft = () => box().text[0]();
   const picked = () => box().picked[0]();
   const setPicked = (id: ReadingId | null) => box().picked[1](id);
@@ -483,6 +486,7 @@ export function DayTray(props: {
   // had is kept as it empties. A question's answer leaves the draft alone.
   let sending: { text: string; id: ReadingId; picked: ReadingId | null; read: Readings | null; length: number | null } | null = null;
   const change = (text: string) => {
+    if (!text.trim()) boxEmptied(props.store);
     if (answering() || text.trim()) return;
     sending = { text: draft(), id: reading(), picked: picked(), read: read(), length: useLength() };
     setPicked(null);
@@ -499,7 +503,7 @@ export function DayTray(props: {
   };
   // Focus moves within the Answer press, or a phone keeps its keyboard closed.
   // Under a card, the box turns by itself.
-  createEffect(on(answering, (a) => { if (a && !props.bare) input?.focus(); }, { defer: true }));
+  createEffect(on(answering, (a) => { if (a && !a.calm && !props.bare) input?.focus(); }, { defer: true }));
   const landed = () => { const l = box().landed[0](); return l?.tray === me ? l.made : null; };
   // Named, only that record's line closes: an undo can end after a newer one came.
   const closeLanded = (made = landed()) => box().landed[1]((l) => (l?.tray === me && l.made === made ? null : l));
@@ -843,11 +847,11 @@ export function DayTray(props: {
           onEscape={props.bare ? () => tray.closest(".today-timeline")?.querySelector<HTMLElement>(".needs-open [data-need]")?.focus() : landed() ? () => closeLanded() : answering()?.cancel ?? (asking() || answerShown() ? leaveAsk : undefined)}
           pieces={pieces()} onAdd={answering() ? undefined : addPieces} onRemove={removePiece}
           links={links()} onLink={answering() ? undefined : addLink} savedOn={(url) => import("../saved").then((m) => m.savedBefore(props.store, url))}
-          context={props.bare ? answering()?.error?.() && <p class="tray-unsent" role="alert">{answering()?.error?.()}</p> : answering() && (<>
-            <p>{answering()!.question}<Show when={answering()!.error?.()}>{(error) => <span class="tray-unsent" role="alert">{error()}</span>}</Show></p>
-            <IconButton label="Stop answering" size="sm" onClick={() => { answering()?.cancel(); input.focus(); }}><X size={16} /></IconButton>
-          </>)}
+          context={(answering()?.error?.() || (!props.bare && answering()?.note)) && <p>{!props.bare && answering()?.note}<Show when={answering()?.error?.()}>{(error) => <span class="tray-unsent" role="alert">{error()}</span>}</Show></p>}
           tools={<>
+            <Show when={!props.bare && answering()}>{(to) => (
+              <Chip size="md" class={to().calm ? "tray-to short" : "tray-to"} title={to().question} removable removeLabel={to().stop ?? "Stop answering"} onRemove={() => { to().cancel(); input.focus(); }}>{to().question}</Chip>
+            )}</Show>
             <Show when={!answering()}><Suspense fallback={<IconButton label="Attach" class="composer-tool" disabled><Plus size={16} aria-hidden="true" /></IconButton>}>
               <FileTools box={box()} focusBox={() => input.focus()} />
             </Suspense></Show>

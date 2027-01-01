@@ -1,15 +1,21 @@
 // A sheet: an answer to a plan as up to four parts that the member fills with a
 // press (answer_sheet.ts). It is the same part in the day's note, the answer
 // card, the AI chat widget and Needs you, and in the history with `past`, where
-// nothing can be pressed. All words in it but the app's own are the model's, so
+// nothing can be pressed. Each thing can be asked about, in a field under it
+// (sheet_box.ts). All words in it but the app's own are the model's, so
 // they are only ever text nodes.
 import { batch, createEffect, createMemo, createResource, createSignal, createUniqueId, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { Button } from "~/ui/button";
-import { addTasks, axisOf, busyOn, chosen, CHOICE, fits, follow, followReply, isAdded, openQuestions, passed, pickedName, press, readSheet, refetch, SLIDER, sheetNow, sliderAt, spanOf, takeBackTasks, toAdd, whoIs, whoOf, wordsOf, type Named, type ReadSheet } from "../answer_sheet";
+import { Composer } from "~/ui/composer";
+import { COARSE } from "~/ui/responsive";
+import { addTasks, axisOf, busyOn, chosen, CHOICE, fits, follow, followReply, isAdded, openQuestions, passed, pickedName, press, readSheet, refetch, SLIDER, sheetKey, sheetNow, sliderAt, spanOf, takeBackTasks, toAdd, whoIs, whoOf, wordsOf, type Named, type ReadSheet } from "../answer_sheet";
 import { fmtDate, fmtTimeOfDay, localDay } from "../format";
+import { plainText } from "../markdown";
 import { change, type SheetNeed } from "../needs";
+import { proseDates } from "../note_dates";
 import { attempt } from "../notify";
 import { createPlace, PAST } from "../one_place";
+import { askedOf, askThing, draftFor, justAsked, stopAsking, writeTo } from "../sheet_box";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { AiRun, AnswerSheet, SheetItem, SheetOption } from "../types";
@@ -19,12 +25,21 @@ import { ProjectLine } from "./needs_run";
 import type { Nav } from "./shell";
 import "../styles/answer_sheet.css";
 
-export const sheetKey = (run: string) => `sheet:${run}`;
 const KEPT = 7 * 864e5;
 const hour = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
+const tasks = (n: number) => `${n} ${n === 1 ? "task" : "tasks"}`;
+
+// From the sheet's row in Needs you to the sheet `el`: the write box writes to
+// it, and with the keyboard the focus goes to its first open part.
+const drawn = new WeakMap<Element, () => void>();
+export function comeTo(el: HTMLElement, keyboard: boolean) {
+  drawn.get(el)?.();
+  if (keyboard) focusOpen(el);
+}
+
 // The focus goes to the first part that is open.
-export function focusOpen(el: HTMLElement) {
+function focusOpen(el: HTMLElement) {
   const group = el.querySelector<HTMLElement>("[role=radiogroup][data-open]");
   (group?.querySelector<HTMLElement>("[tabindex='0']") ?? el.querySelector<HTMLElement>("button:enabled"))?.focus({ preventScroll: true });
 }
@@ -49,6 +64,7 @@ export function Sheet(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; 
   const read = createMemo(() => { const now = sheet(); return now && readSheet(now); });
   const [el, setEl] = createSignal<HTMLElement>();
   const can = () => !props.past;
+  const used = () => untrack(() => writeTo(props.store, props.run));
   // What the arrow keys are on is sent once the focus leaves the group, as Needs
   // you gives way to its next card when the last part is filled.
   const [arrowed, setArrowed] = createSignal<{ store: Store; generation: number; run: AiRun; part: string; value: string } | null>(null);
@@ -74,12 +90,17 @@ export function Sheet(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; 
     if (arrow) return void setArrowed({ store: to, generation: to.generation, run, part, value: String(value) });
     setArrowed(null);
     send(to, run, part, value, filled);
+    used();
   };
-  const left = () => settle(props.filled);
+  const left = () => {
+    if (arrowed()) used();
+    settle(props.filled);
+  };
   const undo = (id: string) => {
     const { store: to, run } = props, before = sheetNow(to, run)!;
     press(to, run.id, { undo: id });
     void attempt(() => follow(to, run, before));
+    used();
   };
   if (untrack(can)) {
     createPlace(PAST, el, () => [sheetKey(props.run.id)]);
@@ -88,6 +109,9 @@ export function Sheet(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; 
     onCleanup(() => props.store.sheetWatch.delete(again));
     onMount(() => { if (props.store.sheets.has(props.run.id)) again(); });
     onCleanup(() => settle());
+    createEffect(() => { const at = el(); if (at) drawn.set(at, used); });
+    // The next line goes on with what was just asked.
+    createEffect(() => { if (store() && read() && props.run.status === "done" && justAsked(props.store, props.run)) used(); });
     createEffect(on(() => store() && props.run, (run) => void attempt(() => followReply(props.store, run))));
     const now = useNow();
     // The run's own question comes first in Needs you.
@@ -122,7 +146,7 @@ export function Sheet(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; 
         </div>
         <ProjectLine name={store().projects.get(sheet()!.project_id ?? "")?.name} />
         <Show when={plan().choice}>{(choice) => <Days store={props.store} choice={choice()} sheet={shown()!} read={plan()} can={can()} pick={(value, arrow) => pick(CHOICE, value, arrow)} left={left} />}</Show>
-        <Parts {...props} can={can()} sheet={shown()!} read={plan()} pick={pick} left={left} />
+        <Parts {...props} can={can()} sheet={shown()!} read={plan()} pick={pick} left={left} used={used} />
       </section>
     )}</Show>
   );
@@ -189,7 +213,8 @@ function Days(props: { store: Store; choice: Choice; sheet: AnswerSheet; read: R
 
 // The list and the graph side by side, and the button. The slider moves what
 // both show, and is kept once it is let go.
-function Parts(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; run: AiRun; sheet: AnswerSheet; read: ReadSheet; can: boolean; pick: Picks; left: () => void }) {
+function Parts(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; run: AiRun; sheet: AnswerSheet; read: ReadSheet; can: boolean; pick: Picks; left: () => void; used: () => void }) {
+  const store = useStore(props.store);
   const [moving, setMoving] = createSignal<number | null>(null);
   const x = () => moving() ?? sliderAt(props.sheet, props.read);
   // Drawn anew only when it is another one, so that the slider keeps the focus.
@@ -201,19 +226,50 @@ function Parts(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; run: Ai
   const run = async (what: (store: Store, run: AiRun) => Promise<void>) => {
     if (busy()) return;
     setBusy(true);
+    props.used();
     try { await attempt(() => what(props.store, props.run)); } finally { setBusy(false); }
     // The button that was pressed went, and the app's focus watcher can have
     // chosen the page's heading.
     if (!document.activeElement || document.activeElement.matches("body, h1")) foot?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
   };
-  const tasks = (n: number) => `${n} ${n === 1 ? "task" : "tasks"}`;
+  // The things that are open, by id, and the last one pressed, which has the field.
+  const [open, setOpen] = createSignal<ReadonlySet<string>>(new Set());
+  const [asking, setAsking] = createSignal<string | null>(null);
+  const show = (id: string, on: boolean) => batch(() => {
+    const next = new Set(open());
+    if (on) next.add(id); else next.delete(id);
+    setOpen(next);
+    setAsking(on ? id : asking() === id ? null : asking());
+  });
+  // Words that weren't sent, or are being read, are in sight again after a reload.
+  const found = new Set<string>();
+  createEffect(() => {
+    store();
+    for (const { id } of props.can ? props.read.list?.items ?? [] : []) {
+      const draft = askedOf(props.store, props.run, id);
+      if (found.has(id) || !draft || !(untrack(draft.words[0]).trim() || draft.sent.length)) continue;
+      found.add(id);
+      untrack(() => show(id, true));
+    }
+  });
+  let list: HTMLUListElement | undefined;
+  // An answer can take its own thing off the list, and the field goes with it.
+  createEffect(on(() => (props.read.list?.items ?? []).map((i) => i.id), (ids, before) => {
+    const at = before?.indexOf(untrack(asking) ?? "") ?? -1;
+    if (at < 0 || ids.includes(before![at]!)) return;
+    setAsking(null);
+    queueMicrotask(() => { if (!document.activeElement || document.activeElement.matches("body, h1")) list?.children[Math.min(at, ids.length - 1)]?.querySelector<HTMLElement>(".asheet-thing")?.focus({ preventScroll: true }); });
+  }));
+  const ask = (id: string): Ask | undefined => (props.can && store().aiEnabled ? {
+    run: props.run, open: open().has(id), field: asking() === id, show: (on) => { found.add(id); show(id, on); if (on) props.used(); }
+  } : undefined);
   return (
     <>
       <div class="asheet-parts">
-        <Show when={props.read.list}>{(list) => (
+        <Show when={props.read.list}>{(things) => (
           <div class="asheet-list">
-            <p class="asheet-question" dir="auto">{list().title}</p>
-            <ul><Index each={list().items}>{(item) => <Thing {...props} item={item()} x={x()} pick={(value, arrow) => props.pick(item().id, value, arrow)} />}</Index></ul>
+            <p class="asheet-question" dir="auto">{things().title}</p>
+            <ul ref={list}><Index each={things().items}>{(item) => <Thing {...props} item={item()} x={x()} ask={ask(item().id)} pick={(value, arrow) => props.pick(item().id, value, arrow)} />}</Index></ul>
           </div>
         )}</Show>
         <Show when={graph()} keyed>{(graph) => (
@@ -237,9 +293,13 @@ function Parts(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; run: Ai
   );
 }
 
+// Asking about a thing. `field`: it is the last one that was pressed.
+interface Ask { run: AiRun; open: boolean; field: boolean; show: (on: boolean) => void }
+
 // A thing and who does it. An open one has the names to press. Pressing the
 // name that was picked shows them again.
-function Thing(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; sheet: AnswerSheet; item: SheetItem; x: number; can: boolean; pick: (id: string, arrow: boolean) => void; left: () => void }) {
+function Thing(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; sheet: AnswerSheet; item: SheetItem; x: number; can: boolean; ask: Ask | undefined; pick: (id: string, arrow: boolean) => void; left: () => void }) {
+  const store = useStore(props.store);
   const [changing, setChanging] = createSignal(false);
   const picked = () => pickedName(props.sheet, props.item);
   const words = () => wordsOf(props.item, props.x);
@@ -255,9 +315,24 @@ function Thing(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; sheet: 
     setChanging(false);
     focus(".asheet-who");
   };
+  const answer = () => props.sheet.asked?.[props.item.id]?.text;
+  const draft = createMemo(() => { const id = props.item.id, { run, open } = props.ask ?? {}; return run && open ? untrack(() => draftFor(props.store, run, id, words())) : undefined; });
+  const writing = () => (store(), !!draft()?.sent.length);
+  const field = () => !!props.ask?.field || !!draft()?.words[0]().trim();
+  const open = () => !!draft() && (field() || writing() || !!answer());
+  const press = () => {
+    const on = !open() || !props.ask!.field;
+    props.ask!.show(on);
+    // An answer is read without the keyboard of a phone.
+    if (on && !(answer() && matchMedia(COARSE).matches)) focus(".asheet-ask textarea");
+  };
+  const why = () => (store().offline ? "Needs a connection" : draft()?.error[0]());
   return (
-    <li ref={row} data-added={isAdded(props.sheet, props.item.id) ? "" : undefined}>
-      <span class="asheet-thing" dir="auto">{words()}</span>
+    <li ref={row} data-added={isAdded(props.sheet, props.item.id) ? "" : undefined}
+      onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing && !e.defaultPrevented && open()) { e.preventDefault(); e.stopPropagation(); props.ask!.show(false); focus("button.asheet-thing"); } }}>
+      <Show when={props.ask} fallback={<span class="asheet-thing" dir="auto">{words()}</span>}>
+        <button type="button" class="asheet-thing" dir="auto" aria-expanded={open()} onClick={press}>{words()}</button>
+      </Show>
       <Show when={names()} fallback={
         <Show when={who()} fallback={<Show when={props.item.names}>{(all) => <span class="asheet-name" dir="auto">{all().map((n) => n.name).join(" or ")}</span>}</Show>}>{(name) => (
           <Show when={props.can && props.item.names} fallback={
@@ -268,6 +343,19 @@ function Thing(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; sheet: 
         <span class="asheet-names" role="radiogroup" aria-label={props.item.question} data-open={picked() ? undefined : ""} onKeyDown={(e) => { if (e.key === "Escape" && changing()) { e.stopPropagation(); props.left(); setChanging(false); focus(".asheet-who"); } else radioKeys(e); }} onFocusOut={(e) => { if (leaves(e)) { props.left(); setChanging(false); } }}>
           <Index each={list()}>{(one, n) => <Button variant="outline" size="sm" role="radio" aria-checked={picked()?.id === one().id} tabIndex={(picked() ? picked()!.id === one().id : n === 0) ? 0 : -1} onClick={(e: MouseEvent) => pick(one().id, !e.isTrusted)}>{one().name}</Button>}</Index>
         </span>
+      )}</Show>
+      <Show when={open() && draft()}>{(draft) => (
+        <div class="asheet-ask">
+          <div class="asheet-answer" role="status">
+            <Show when={writing()} fallback={<Show when={answer()}>{(text) => <p dir="auto">{plainText(proseDates(text()))}</p>}</Show>}>Working…</Show>
+          </div>
+          <Show when={writing()}><Button variant="ghost" size="sm" onClick={() => { void attempt(() => stopAsking(props.store, draft())); focus(".asheet-ask textarea"); }}>Stop</Button></Show>
+          <Show when={field()}>
+            <Composer placeholder="Ask or change this" label={`Ask or change: ${words()}`} text={draft().words}
+              context={why() && <p class="tray-unsent" role="alert">{why()}</p>}
+              onSend={async (text) => { if (store().offline) return false; void askThing(props.store, draft(), text); return true; }} />
+          </Show>
+        </div>
       )}</Show>
     </li>
   );

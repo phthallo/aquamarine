@@ -308,7 +308,7 @@ export class AiSession {
     const held = this.holding(conversation);
     if (held) return held;
     try {
-      const runs = await this.store.api.aiConversation(conversation);
+      const runs = await this.messagesOf(conversation);
       return runs.length ? newThread({ runs, earlier: runs[0].earlier ?? 0, ...from }) : null;
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) return null;
@@ -316,13 +316,25 @@ export class AiSession {
     }
   }
 
+  // The latest messages of a conversation, or those before `before`. One about a
+  // thing of a sheet shows there (answer_sheet.tsx).
+  private async messagesOf(conversation: string, before?: string): Promise<AiRun[]> {
+    const all = await this.store.api.aiConversation(conversation, ...(before ? [before] as const : []));
+    const runs = all.filter((r) => !r.thing), earlier = all[0]?.earlier;
+    if (!runs.length && earlier) return this.messagesOf(conversation, all[0].id);
+    return runs.length && earlier ? [{ ...runs[0], earlier }, ...runs.slice(1)] : runs;
+  }
+
+  // Whether the message of `run` was sent from this page.
+  sentHere(run: AiRun) { return this.sentWith.has(run.id); }
+
   // Puts the messages before those a thread holds in front of them.
   async loadEarlier(id: string) {
     const thread = this.find(id);
     const [first] = thread?.runs ?? [];
     if (!thread?.earlier || !first) return;
     const generation = this.store.generation;
-    const runs = await this.store.api.aiConversation(first.conversation_id, first.id);
+    const runs = await this.messagesOf(first.conversation_id, first.id);
     if (this.store.stale(generation) || thread.runs[0]?.id !== first.id) return;
     for (const action of runs.flatMap((r) => r.actions)) if (!this.actions.has(action.id)) this.keepAction(action);
     thread.runs = [...runs, ...thread.runs];
@@ -773,7 +785,7 @@ export class AiSession {
     const known = new Set(thread.runs.map((r) => r.id));
     const runs = await this.store.api.aiConversation(conversationOf(thread)!).catch(() => []);
     if (this.stops !== stops) return true;
-    const added = runs.filter((r) => !known.has(r.id));
+    const added = runs.filter((r) => !known.has(r.id) && !r.thing);
     if (this.store.stale(generation) || !added.length) return false;
     for (const run of added) this.put(thread, run);
     void this.poll(thread, added.at(-1)!, generation);

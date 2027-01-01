@@ -17,6 +17,8 @@ import { isClosed } from "./task_status";
 import { dayOf, instant } from "./zone";
 
 export const CHOICE = "choice", SLIDER = "x";
+// What the places that draw the sheet of a run are known by (one_place.ts).
+export const sheetKey = (run: string) => `sheet:${run}`;
 
 // What a sheet says, checked once more before it is drawn. A part that a later
 // version stored otherwise, or that fails, is left out.
@@ -113,8 +115,8 @@ export function pressed(sheet: AnswerSheet, press: SheetPress, at: number): Answ
   if ("undo" in press) {
     const { last, ...rest } = sheet;
     if (last?.id !== press.undo) return sheet;
-    const whole = "title" in last.was;
-    const back: AnswerSheet = { ...rest, ...last.was, v, picks: whole ? { ...last.was.picks } : { ...sheet.picks, ...last.was.picks } };
+    const whole = "title" in last.was, { asked: answers, ...was } = last.was;
+    const back: AnswerSheet = { ...rest, ...was, v, picks: whole ? { ...last.was.picks } : { ...sheet.picks, ...last.was.picks } };
     // A new thing that has a task stays.
     const kept = whole ? (sheet.list?.items ?? []).filter((i) => isAdded(sheet, i.id) && !onList(back, i.id)) : [];
     if (kept.length) {
@@ -124,6 +126,8 @@ export function pressed(sheet: AnswerSheet, press: SheetPress, at: number): Answ
     }
     back.picks = Object.fromEntries(Object.entries(back.picks ?? {}).filter(([part, pick]) => pick && fits(back, part, pick.value))) as SheetPicks;
     back.added = (back.added ?? []).map((batch) => batch.filter((id) => onList(back, id))).filter((batch) => batch.length);
+    // An answer that says what it changed goes along. The server gives the one before it.
+    back.asked = Object.fromEntries(Object.entries(back.asked ?? {}).filter(([id, a]) => !(answers && id in answers && a.run === last.id)));
     return back;
   }
   if ("add" in press) {
@@ -291,7 +295,10 @@ export async function followReply(store: Store, run: AiRun) {
   if (!sheet || (before && before.v >= sheet.v)) return;
   seen.set(store, runs.set(run.id, sheet));
   const { last } = sheet;
-  if (before && last && last.id !== before.last?.id && "title" in last.was) await follow(store, run, { ...sheet, ...last.was, picks: last.was.picks ?? {} });
+  if (before && last && last.id !== before.last?.id && "title" in last.was) {
+    const { asked: _, ...was } = last.was;
+    await follow(store, run, { ...sheet, ...was, picks: was.picks ?? {} });
+  }
 }
 
 // Takes back the tasks of the last press. One that was edited since, or that
