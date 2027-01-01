@@ -86,11 +86,6 @@ pub(crate) fn holder_from_fallback() -> bool {
         .is_none_or(|value| value.is_empty())
 }
 
-/// `expires_at` as the AAD of a workflow key copy writes it.
-pub(crate) fn expiry_text(at: NaiveDateTime) -> String {
-    at.format("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
-
 /// One stored workflow key copy, as `workflow_keys` holds it.
 pub(crate) struct StoredCopy<'a> {
     pub(crate) account: Uuid,
@@ -116,7 +111,7 @@ fn open_copy(holder: &SecretKey, copy: &StoredCopy<'_>) -> Option<Vec<u8>> {
         copy.extension_id,
         copy.collection,
         u32::try_from(copy.version).ok()?,
-        &expiry_text(copy.expires_at),
+        &time::utc_text(copy.expires_at),
         copy.provider_host,
         copy.search_host,
         copy.web_search,

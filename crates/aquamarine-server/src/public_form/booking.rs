@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::auth::Account;
 use crate::params::{self, Params};
 use crate::routes::tasks::{self, Busy, Ws};
+use crate::time::{micros, micros_of};
 use crate::{ApiError, preferences, time};
 
 pub(crate) const KIND: &str = "booking";
@@ -240,14 +241,6 @@ fn aligned(at: i64, step: i64, zone: Tz) -> i64 {
         .unwrap_or(local)
         - TimeDelta::minutes(past);
     micros(time::local(zone, floor + TimeDelta::minutes(step)))
-}
-
-fn micros(at: NaiveDateTime) -> i64 {
-    at.and_utc().timestamp_micros()
-}
-
-fn micros_of(length: TimeDelta) -> i64 {
-    length.num_microseconds().unwrap_or(i64::MAX)
 }
 
 fn from_micros(at: i64) -> Option<NaiveDateTime> {

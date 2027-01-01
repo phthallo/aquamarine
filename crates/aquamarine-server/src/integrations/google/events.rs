@@ -29,8 +29,8 @@ use url::Url;
 use uuid::Uuid;
 
 use super::{
-    KEY, Reply, TASK_PROPERTY, apply_remote, calendar_id, events_url, expire, failure, iso8601,
-    message, reply, scheduled, send_if_match, text,
+    KEY, Reply, TASK_PROPERTY, apply_remote, calendar_id, events_url, expire, failure, message,
+    reply, scheduled, send_if_match, text,
 };
 use crate::integrations::{Answer, Body, Connection, Error, Link};
 use crate::queue::{self, Job};
@@ -610,7 +610,7 @@ impl Row {
 fn time_part(at: NaiveDateTime, day: Option<chrono::NaiveDate>, zone: Tz, patch: bool) -> Value {
     let mut part = match day {
         Some(day) => json!({ "date": day.to_string() }),
-        None => json!({ "dateTime": iso8601(at), "timeZone": zone.name() }),
+        None => json!({ "dateTime": time::utc_text(at), "timeZone": zone.name() }),
     };
     if patch {
         for key in ["date", "dateTime", "timeZone"] {
@@ -2859,7 +2859,7 @@ pub(super) mod tests {
     fn time(from: u32, to: u32) -> Value {
         let part = |minutes: u32| {
             let at = at("2030-01-08T09:00:00") + TimeDelta::minutes(minutes.into());
-            json!({ "dateTime": iso8601(at), "timeZone": "Etc/UTC", "date": null })
+            json!({ "dateTime": time::utc_text(at), "timeZone": "Etc/UTC", "date": null })
         };
         json!({ "start": part(from), "end": part(to) })
     }

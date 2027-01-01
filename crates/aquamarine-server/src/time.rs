@@ -32,6 +32,27 @@ pub fn json(at: NaiveDateTime, zone: Tz) -> String {
     }
 }
 
+/// A UTC time as ISO 8601 text, to the second. The seal of a workflow key copy
+/// holds this text, so its form must stay.
+pub(crate) fn utc_text(at: NaiveDateTime) -> String {
+    at.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+/// A UTC time as ISO 8601 text, to the microsecond, as Postgres keeps it.
+pub(crate) fn utc_micros_text(at: NaiveDateTime) -> String {
+    at.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
+}
+
+/// A UTC time in microseconds, as Postgres keeps it.
+pub(crate) fn micros(at: NaiveDateTime) -> i64 {
+    at.and_utc().timestamp_micros()
+}
+
+/// A length in microseconds.
+pub(crate) fn micros_of(length: TimeDelta) -> i64 {
+    length.num_microseconds().unwrap_or(i64::MAX)
+}
+
 /// The current time as Rails stores it: UTC, to the microsecond.
 pub fn now() -> NaiveDateTime {
     let now = chrono::Utc::now().naive_utc();

@@ -34,6 +34,7 @@ use crate::auth::{Account, Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params, Patch};
 use crate::recurrence::{self, Span};
+use crate::time::{micros, micros_of};
 use crate::{ApiError, AppState, preferences, reminders, tags, task_source, time};
 
 pub(crate) mod times;
@@ -2928,20 +2929,10 @@ fn next_work_day(preferences: &Value, from: NaiveDate, to: NaiveDate) -> Option<
 /// `Planner::GAP`.
 const GAP: TimeDelta = TimeDelta::minutes(5);
 
-/// An instant as the scheduler (`aquamarine_core::schedule`) takes it: in
-/// microseconds, as Postgres keeps them.
-fn micros(at: NaiveDateTime) -> i64 {
-    at.and_utc().timestamp_micros()
-}
-
 fn from_micros(at: i64) -> NaiveDateTime {
     chrono::DateTime::from_timestamp_micros(at)
         .map(|at| at.naive_utc())
         .unwrap_or_default()
-}
-
-fn span(length: TimeDelta) -> i64 {
-    length.num_microseconds().unwrap_or(i64::MAX)
 }
 
 /// A date as the scheduler labels days.
@@ -3254,13 +3245,13 @@ async fn plan_with(
     });
     let input = schedule::Input {
         today: day_label(today),
-        gap: span(GAP),
+        gap: micros_of(GAP),
         days,
         tasks: tasks
             .iter()
             .map(|task| schedule::Task {
                 id: task.id,
-                length: span(TimeDelta::minutes(proposal.minutes(task, ws))),
+                length: micros_of(TimeDelta::minutes(proposal.minutes(task, ws))),
                 priority: task.f.priority.unwrap_or(0),
                 due: task.f.due_on.map(day_label),
                 position: task.f.position,
@@ -3456,7 +3447,7 @@ pub(crate) fn open_day(
         time::local(ws.zone, date.and_time(clock))
     };
     let (mut start, mut end) = (at("work_start"), at("work_end"));
-    let window = span(end - start);
+    let window = micros_of(end - start);
     // The hours without AI shorten the work day at its ends, and are busy
     // inside it.
     let mut off = Hours::of(preferences).map_or(vec![], |hours| hours.within((start, end)));

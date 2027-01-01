@@ -374,7 +374,7 @@ async fn sealed_before(
         "category": row.try_get::<Option<String>, _>("category")?,
         "date": row.try_get::<Option<String>, _>("note_date")?,
         "tag_names": names.unwrap_or_default(),
-        "updated_at": at_text(row.try_get("updated_at")?),
+        "updated_at": time::utc_micros_text(row.try_get("updated_at")?),
     })))
 }
 
@@ -407,7 +407,7 @@ async fn sealed_undo(
             .bind(page)
             .fetch_optional(&mut *conn)
             .await?;
-    let (Some(page), Some(saved)) = (page, saved.map(at_text)) else {
+    let (Some(page), Some(saved)) = (page, saved.map(time::utc_micros_text)) else {
         return Ok(None);
     };
     // Nothing was written, so what an earlier change keeps still holds.
@@ -808,7 +808,7 @@ async fn apply_sealed_note(
                     "category": was.category,
                     "date": was.date,
                     "tag_names": was.tag_names,
-                    "updated_at": at_text(was.updated_at),
+                    "updated_at": time::utc_micros_text(was.updated_at),
                 }))
             })
         }
@@ -1361,7 +1361,7 @@ async fn snapshot(
                     "keyword": project.keyword,
                     "other_names": project.other_names,
                     "page_id": project.page_id.map(|p| p.to_string()),
-                    "archived_at": project.archived_at.map(at_text),
+                    "archived_at": project.archived_at.map(time::utc_micros_text),
                 },
             })
         }
@@ -1398,8 +1398,8 @@ async fn snapshot(
                     "connection_id": row.try_get::<Uuid, _>("connection_id")?.to_string(),
                     "external_id": row.try_get::<String, _>("external_id")?,
                     "external_version": row.try_get::<Option<String>, _>("external_version")?,
-                    "pushed_at": row.try_get::<Option<NaiveDateTime>, _>("pushed_at")?.map(at_text),
-                    "pulled_at": row.try_get::<Option<NaiveDateTime>, _>("pulled_at")?.map(at_text),
+                    "pushed_at": row.try_get::<Option<NaiveDateTime>, _>("pushed_at")?.map(time::utc_micros_text),
+                    "pulled_at": row.try_get::<Option<NaiveDateTime>, _>("pulled_at")?.map(time::utc_micros_text),
                 }))
             })
             .collect::<Result<Vec<_>, sqlx::Error>>()?;
@@ -1429,11 +1429,6 @@ async fn snapshot(
         }
         _ => return Ok(None),
     }))
-}
-
-/// A stored time, exact to the microsecond, as `parse_time` reads it back.
-fn at_text(at: NaiveDateTime) -> String {
-    at.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
 }
 
 fn read_at(value: &Value) -> Option<NaiveDateTime> {
@@ -1482,21 +1477,21 @@ pub(super) async fn task_attrs(
         "notes": f.notes,
         "priority": f.priority,
         "due_on": f.due_on.map(|d| d.format("%Y-%m-%d").to_string()),
-        "scheduled_at": f.scheduled_at.map(at_text),
+        "scheduled_at": f.scheduled_at.map(time::utc_micros_text),
         "time_id": f.time_id,
         "other_times": Some(&f.other_times).filter(|times| !times.is_empty()),
         "duration_minutes": f.duration_minutes,
         "reminder_minutes": f.reminder_minutes,
         "assignee_id": f.assignee_id.map(|a| a.to_string()),
-        "snoozed_until": f.snoozed_until.map(at_text),
+        "snoozed_until": f.snoozed_until.map(time::utc_micros_text),
         "blocked_by": f.blocked_by.iter().map(Uuid::to_string).collect::<Vec<_>>(),
         "project_id": f.project_id.map(|p| p.to_string()),
         "page_id": f.page_id.map(|p| p.to_string()),
         "source_anchor": f.source_anchor,
         "parent_id": f.parent_id.map(|p| p.to_string()),
         "status": f.status,
-        "completed_at": f.completed_at.map(at_text),
-        "paused_at": f.paused_at.map(at_text),
+        "completed_at": f.completed_at.map(time::utc_micros_text),
+        "paused_at": f.paused_at.map(time::utc_micros_text),
         "board_column": f.board_column,
         "record_refs": f.record_refs,
         "source": f.source,
@@ -1524,8 +1519,8 @@ async fn event_attrs(
     let mut attrs = json!({
         "id": id,
         "title": row.try_get::<String, _>("title")?,
-        "starts_at": at_text(row.try_get("starts_at")?),
-        "ends_at": at_text(row.try_get("ends_at")?),
+        "starts_at": time::utc_micros_text(row.try_get("starts_at")?),
+        "ends_at": time::utc_micros_text(row.try_get("ends_at")?),
         "all_day": row.try_get::<bool, _>("all_day")?,
         "location": row.try_get::<Option<String>, _>("location")?,
         "meeting_url": row.try_get::<Option<String>, _>("meeting_url")?,
@@ -2793,7 +2788,7 @@ mod tests {
             .unwrap()
             .and_hms_micro_opt(9, 30, 5, 123_456)
             .unwrap();
-        assert_eq!(read_at(&json!(at_text(at))), Some(at));
+        assert_eq!(read_at(&json!(time::utc_micros_text(at))), Some(at));
     }
 
     #[test]
