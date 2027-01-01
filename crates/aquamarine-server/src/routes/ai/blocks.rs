@@ -791,7 +791,7 @@ pub(crate) const SEALED_MEANWHILE: &str = "sealed_meanwhile";
 
 /// Removes from the workspace's stored answers what quotes the records of a
 /// collection that was just end-to-end encrypted: the titles of its records
-/// in lists and sources with their quotes, every reason and quote in a list,
+/// in lists and sources with their quotes, the words the model wrote in a list,
 /// and every block with free text, such as buttons and journal links. The ids
 /// stay, so the app still shows the lists. A run still going lets go of what
 /// it read.
@@ -830,15 +830,7 @@ pub(crate) async fn forget_collection(
                     .map(Some)
                     .contains(&b["type"].as_str())
             });
-            for item in blocks
-                .iter_mut()
-                .filter_map(|b| b.get_mut("items")?.as_array_mut())
-                .flatten()
-                .filter_map(Value::as_object_mut)
-            {
-                item.remove("reason");
-                item.remove("quote");
-            }
+            forget_words(blocks);
         }
     }
     sqlx::query("UPDATE ai_runs SET context = context - $2 WHERE account_id = $1 AND context ? $2")
@@ -856,8 +848,8 @@ pub(crate) async fn forget_collection(
 
 /// Removes from the stored answer of `run`, which has ended, the titles of
 /// records that are end-to-end encrypted by now, and the reasons and quotes
-/// beside them, and its drawing and sheet when a collection was encrypted
-/// while it went on.
+/// beside them, and its drawing, its sheet and the words in its lists when a
+/// collection was encrypted while it went on.
 pub(super) async fn forget_sealed_titles(
     conn: &mut PgConnection,
     run: Uuid,
@@ -884,8 +876,23 @@ pub(super) async fn forget_sealed_titles(
     if meanwhile && let Some(blocks) = left[0].1.as_array_mut() {
         let drawn = [drawing::BLOCK, sheet::BLOCK, sheet::CHANGE];
         blocks.retain(|b| !drawn.iter().any(|kind| b["type"] == *kind));
+        forget_words(blocks);
     }
     store(conn, &stored, &left).await
+}
+
+/// Clears what the model wrote in lists of records: the heading, the line of
+/// an empty list, and each record's reason and quote.
+fn forget_words(blocks: &mut [Value]) {
+    for list in blocks.iter_mut().filter(|b| b["type"] == "records") {
+        list["title"] = json!("");
+        list["empty"] = Value::Null;
+        let items = list["items"].as_array_mut().into_iter().flatten();
+        for item in items.filter_map(Value::as_object_mut) {
+            item.remove("reason");
+            item.remove("quote");
+        }
+    }
 }
 
 /// Removes from the workspace's stored answers the quotes of `records`, which
