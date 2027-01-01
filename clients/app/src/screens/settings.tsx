@@ -1,4 +1,5 @@
-import { createEffect, createResource, createSignal, For, lazy, Show, Switch, Match, on, onCleanup, onMount, type JSX } from "solid-js";
+import { createEffect, createResource, createSignal, For, Show, Switch, Match, on, onCleanup, onMount, type JSX } from "solid-js";
+import { lazy } from "../lazy";
 import { ChevronRight } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import { NARROW, TOUCH_PHONE, useMedia, useTileSize } from "~/ui/responsive";

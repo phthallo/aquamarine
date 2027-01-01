@@ -1,4 +1,5 @@
-import { createEffect, createSignal, For, Index, lazy, onCleanup, onMount, Show, Suspense, type JSX } from "solid-js";
+import { createEffect, createSignal, For, Index, onCleanup, onMount, Show, Suspense, type JSX } from "solid-js";
+import { lazy } from "../../lazy";
 import { Dynamic } from "solid-js/web";
 import { ChevronRight } from "lucide-solid";
 import { openExternal } from "../../platform";

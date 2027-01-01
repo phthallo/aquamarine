@@ -1,4 +1,5 @@
-import { createSignal, createMemo, createEffect, createRoot, ErrorBoundary, lazy, onCleanup, untrack, For, Index, Show, type JSX } from "solid-js";
+import { createSignal, createMemo, createEffect, createRoot, ErrorBoundary, onCleanup, untrack, For, Index, Show, type JSX } from "solid-js";
+import { lazy } from "../lazy";
 import { render as mount, Dynamic } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";

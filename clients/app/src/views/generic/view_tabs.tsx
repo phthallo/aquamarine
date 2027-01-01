@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, For, lazy, on, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
+import { lazy } from "../../lazy";
 import { Dynamic } from "solid-js/web";
 import { CalendarPlus, Copy, Ellipsis, PanelTop, Pencil, Plus, Trash2 } from "lucide-solid";
 import "../../styles/view_tabs.css";

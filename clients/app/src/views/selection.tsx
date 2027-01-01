@@ -1,4 +1,5 @@
-import { Show, Suspense, createEffect, createSignal, lazy, on, onCleanup, type Accessor } from "solid-js";
+import { Show, Suspense, createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
+import { lazy } from "../lazy";
 import type { Store } from "../store";
 import type { MenuEntry } from "../actions/action";
 import { createSelection, type RecordRef, type Selection } from "../actions/selection";

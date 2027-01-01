@@ -1,4 +1,5 @@
-import { createMemo, createSignal, lazy, Show, Suspense, useContext } from "solid-js"
+import { createMemo, createSignal, Show, Suspense, useContext } from "solid-js"
+import { lazy } from "~/lazy"
 import { Check, ChevronRight, X } from "lucide-solid"
 
 import type { Store } from "~/store"

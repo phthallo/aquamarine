@@ -1,4 +1,5 @@
-import { createSignal, createEffect, createMemo, ErrorBoundary, lazy, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
+import { createSignal, createEffect, createMemo, ErrorBoundary, on, onCleanup, onMount, For, Show, Suspense, type JSX } from "solid-js";
+import { lazy } from "../lazy";
 import { Dynamic } from "solid-js/web";
 import type { AttachmentSource, KeptEditors, TakesText } from "./page_editor_common";
 import { mergeLines } from "../text_merge";

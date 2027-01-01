@@ -1,4 +1,5 @@
-import { children, createEffect, createMemo, createSignal, ErrorBoundary, lazy, Show, Suspense, type JSX, type Signal } from "solid-js"
+import { children, createEffect, createMemo, createSignal, ErrorBoundary, Show, Suspense, type JSX, type Signal } from "solid-js"
+import { lazy } from "~/lazy"
 import { ArrowUp } from "lucide-solid"
 
 import { pastedFiles } from "~/attachments"

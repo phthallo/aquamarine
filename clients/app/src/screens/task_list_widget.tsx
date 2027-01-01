@@ -1,5 +1,6 @@
 import { NothingMatches } from "~/ui/empty-state";
-import { createMemo, createSignal, For, lazy, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { lazy } from "../lazy";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";

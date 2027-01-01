@@ -1,5 +1,6 @@
 import { kept } from "../kept";
-import { createEffect, createMemo, createSignal, createUniqueId, lazy, onCleanup, onMount, For, Show, untrack, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, For, Show, untrack, type JSX } from "solid-js";
+import { lazy } from "../lazy";
 import { Portal } from "solid-js/web";
 import { einkOn, onDisplayChange } from "../eink";
 import { Button } from "~/ui/button";

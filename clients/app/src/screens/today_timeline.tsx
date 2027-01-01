@@ -1,4 +1,5 @@
-import { batch, createEffect, createMemo, createResource, createSignal, For, Index, type JSX, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, For, Index, type JSX, Match, on, onCleanup, onMount, Show, Suspense, Switch } from "solid-js";
+import { lazy } from "../lazy";
 import { Dynamic } from "solid-js/web";
 import { MOVED_MS, moveToDay, SETTLE_MS, taskDay } from "../views/task_day";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";

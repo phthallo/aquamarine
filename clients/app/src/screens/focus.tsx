@@ -1,4 +1,5 @@
-import { createSignal, createMemo, createEffect, lazy, on, onCleanup, onMount, For, Show, Suspense } from "solid-js";
+import { createSignal, createMemo, createEffect, on, onCleanup, onMount, For, Show, Suspense } from "solid-js";
+import { lazy } from "../lazy";
 import { mountScreen, useStore } from "../solid";
 import { taskBlock, type Store } from "../store";
 import type { Nav, Screen } from "./shell";

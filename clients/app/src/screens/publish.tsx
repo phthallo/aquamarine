@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, createResource, For, lazy, on, Show, Suspense } from "solid-js";
+import { createEffect, createMemo, createSignal, createResource, For, on, Show, Suspense } from "solid-js";
+import { lazy } from "../lazy";
 import { Check, Copy, ExternalLink, Globe } from "lucide-solid";
 import type { Store } from "../store";
 import { useStore } from "../solid";

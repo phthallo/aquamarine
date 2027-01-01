@@ -1,4 +1,5 @@
-import { createSignal, lazy, onCleanup, Show, Suspense, Switch, Match, For, type JSX } from "solid-js";
+import { createSignal, onCleanup, Show, Suspense, Switch, Match, For, type JSX } from "solid-js";
+import { lazy } from "../lazy";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { ApiError, SERVER_ADDRESS_FORMAT, serverAddress, unencrypted, UNENCRYPTED } from "../api";

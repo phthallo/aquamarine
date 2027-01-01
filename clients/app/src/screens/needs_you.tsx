@@ -3,7 +3,8 @@
 // (needs.ts `rankedCards`) and opens one of them; after a decision the next
 // opens. What only needs knowing ends the list: agents held back, paused or
 // stopped at the AI limit, and what AI runs left off, in no count.
-import { batch, createComputed, createContext, createEffect, createMemo, createResource, createSignal, createUniqueId, For, getOwner, lazy, on, onCleanup, onMount, runWithOwner, Show, Suspense, untrack, useContext, type JSX } from "solid-js";
+import { batch, createComputed, createContext, createEffect, createMemo, createResource, createSignal, createUniqueId, For, getOwner, on, onCleanup, onMount, runWithOwner, Show, Suspense, untrack, useContext, type JSX } from "solid-js";
+import { lazy } from "../lazy";
 import { Dynamic } from "solid-js/web";
 import { CalendarDays, ChevronRight, FileText, Folder, Globe, GraduationCap, Mail, MapPin, NotebookPen, Plug, Puzzle, Target, Users, X } from "lucide-solid";
 import { useNow, useStore } from "../solid";

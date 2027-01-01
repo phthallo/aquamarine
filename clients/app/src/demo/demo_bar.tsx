@@ -1,4 +1,5 @@
-import { createSignal, lazy, onCleanup, Show, Suspense, type JSX } from "solid-js"
+import { createSignal, onCleanup, Show, Suspense, type JSX } from "solid-js"
+import { lazy } from "../lazy"
 import { Sparkles } from "lucide-solid"
 
 import type { Store } from "~/store"

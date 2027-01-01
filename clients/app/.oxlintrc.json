@@ -9,6 +9,7 @@
     "eqeqeq": ["error", "always", { "null": "ignore" }],
     "no-debugger": "error",
     "no-fallthrough": "error",
+    "no-restricted-imports": ["error", { "paths": [{ "name": "solid-js", "importNames": ["lazy"], "message": "Use lazy from src/lazy.ts." }] }],
     "aquamarine/no-zero-delay-timer": "error",
     "aquamarine/no-effect-only-sets-signal": "error",
     "typescript/ban-ts-comment": "error",

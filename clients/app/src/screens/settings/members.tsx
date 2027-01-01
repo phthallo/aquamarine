@@ -1,4 +1,5 @@
-import { For, lazy, Show } from "solid-js";
+import { For, Show } from "solid-js";
+import { lazy } from "../../lazy";
 import type { Store } from "../../store";
 import type { Invitation, Member, Members as MemberList } from "../../types";
 import { AddRow } from "~/ui/add-row";

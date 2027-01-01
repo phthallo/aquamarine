@@ -1,4 +1,5 @@
-import { createMemo, createSignal, For, lazy, Show, Suspense } from "solid-js";
+import { createMemo, createSignal, For, Show, Suspense } from "solid-js";
+import { lazy } from "../lazy";
 import { spread } from "solid-js/web";
 import { useStore } from "../solid";
 import type { Store } from "../store";

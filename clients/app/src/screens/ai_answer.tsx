@@ -1,4 +1,5 @@
-import { createEffect, createMemo, createSignal, For, lazy, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
+import { lazy } from "../lazy";
 import { Maximize2, Plus, X } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
