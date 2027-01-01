@@ -1,11 +1,13 @@
-// Runs a rule pass (device_passes.ts) beside the page, which one over some
-// thousand notes would hold up for many seconds.
-import init, { note_pass } from "./wasm_runs/aquamarine_wasm_runs.js";
+// Runs the rules that read every note (device_passes.ts, folder_habits.ts)
+// beside the page, which some thousand notes would hold up for many seconds.
+import init, { filing_places, filing_settled, note_pass } from "./wasm_runs/aquamarine_wasm_runs.js";
 
-self.onmessage = async ({ data }: MessageEvent<{ wasm: string; tool: string; opened: string }>) => {
+const CALLS = { note_pass, filing_places, filing_settled };
+
+self.onmessage = async ({ data }: MessageEvent<{ wasm: string; call: keyof typeof CALLS; args: unknown[] }>) => {
   try {
     await init({ module_or_path: data.wasm });
-    self.postMessage({ found: note_pass(data.tool, data.opened) });
+    self.postMessage({ found: (CALLS[data.call] as (...args: unknown[]) => string)(...data.args) });
   } catch (e) {
     self.postMessage({ error: String(e) });
   }

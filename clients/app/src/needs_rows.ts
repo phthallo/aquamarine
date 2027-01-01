@@ -11,7 +11,7 @@ import { waitingWords } from "./screens/entry_rows";
 import { hostFor } from "./extensions/hosts";
 import { isOffer, isTalk, kindsOf, kindSummary } from "./ai_session";
 import { eventTimes, timePassed } from "./event_times";
-import { pageOf } from "./filing";
+import { filingTitle, pageOf } from "./filing";
 import { fmtDay, noteTitle } from "./format";
 import { conversationOf, titleOf } from "./reply_send";
 import { followUps, stuckTasks } from "./task_agents";
@@ -201,7 +201,7 @@ export function needRows(store: Store): Map<string, NeedRow> {
   if (people.length) rows.set(PEOPLE, { title: "Add to People", why: people[0].question ? `From “${people[0].question}”` : "From your answer", mark: "people" });
   const chat = store.captureChat;
   for (const f of chat.found) rows.set(laterKey.found(f), { title: f.title, why: "From your journal", mark: "journal" });
-  for (const f of chat.toFile) rows.set(laterKey.file(f), { title: `File “${f.block.title}”`, project: f.block.kind === "project" ? projectName(store, f.block.destination_id) : undefined, why: "From your journal", mark: "journal" });
+  for (const f of chat.toFile) rows.set(laterKey.file(f), { title: `File “${f.filed?.title ?? filingTitle(store, f.block)}”`, project: f.block.kind === "project" ? projectName(store, f.block.destination_id) : undefined, why: "From your journal", mark: "journal" });
   for (const a of asksToAnswer(store)) rows.set(laterKey.ask(a), { title: a.label, why: `From ${noteName(store, a.pageId)}`, mark: "note" });
   return rows;
 }

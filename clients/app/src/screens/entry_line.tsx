@@ -4,7 +4,7 @@ import { ApiError } from "../api";
 import { askedWords, followAsked } from "../asked_run";
 import { blocksOf, isDraftAction, isSentNotification, itemLabel, sentText, summaryText } from "../ai_session";
 import type { CaptureMessage } from "../capture";
-import type { Filed } from "../filing";
+import { filingReason, type Filed } from "../filing";
 import { changeText } from "../done_words";
 import { noteTitle } from "../format";
 import { plainText } from "../markdown";
@@ -70,7 +70,7 @@ function filedRow(store: Store, f: Filed, nav: Pick<Nav, "page" | "task">): Row 
   const trail = page ? folderTrail(store, page).join(" / ") : "";
   return {
     key: "filed", icon: f.recipe ? Folder : FileText, name: page ? noteTitle(page) : f.title || "Entry",
-    state: `${f.recipe ? "Filed to Recipes" : trail ? `Filed to ${trail}` : "Filed"}${guess}`, onOpen: page && (() => nav.page(page.id))
+    state: `${f.recipe ? "Filed to Recipes" : trail ? `Filed to ${trail}` : "Filed"}${guess}`, note: (page && filingReason(store, page.parent_id, f)) || undefined, onOpen: page && (() => nav.page(page.id))
   };
 }
 

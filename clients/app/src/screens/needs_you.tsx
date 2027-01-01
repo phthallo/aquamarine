@@ -20,7 +20,7 @@ import { causeOf, fixOf } from "../run_result";
 import { acceptVerb, isOffer, isTalk, kindSummary, summaryText, TOOL_OFFER, type BulkVerb } from "../ai_session";
 import { hideUntilSent } from "../later_dismissed";
 import { noteTitle } from "../format";
-import { pageOf } from "../filing";
+import { filingReason, filingTitle, pageOf } from "../filing";
 import { offerOff, turnOff, type OffOffer } from "../suggest_off";
 import type { PolicyKind } from "../suggest_policy";
 import { askDetail, askTitle, dismissAskLater } from "../ask_later";
@@ -942,7 +942,7 @@ function Waiting(props: NeedsProps) {
         all: { title: "Tasks from your journal", past: "Added", many: "tasks", keyOf: laterKey.found, items: () => (store(), props.store.captureChat.found.filter((f) => !f.added)), made: (f) => props.store.captureChat.found.some((now) => now.key === f.key && now.added) }
       });
       case "file": return small(key, () => props.store.captureChat.toFile.find((f) => laterKey.file(f) === key), "From your journal", {
-        kind: () => "file", label: (f) => `${f.block.title} in ${filingPlace(props.store, f)}`, detail: (f) => f.entry.text, done: (f) => `Filed “${f.block.title}” in ${filingPlace(props.store, f)}`,
+        kind: () => "file", label: (f) => [`${f.filed?.title ?? filingTitle(props.store, f.block)} in ${filingPlace(props.store, f)}`, filingReason(props.store, f.block.destination_id, f.block.habits ?? {})].filter(Boolean).join(", "), detail: (f) => f.entry.text, done: (f) => `Filed “${f.filed?.title ?? f.block.title}” in ${filingPlace(props.store, f)}`,
         add: (f) => props.store.captureChat.addFiling(f.key), dismiss: (f) => props.store.captureChat.dismissFiling(f.key),
         undo: (f) => props.store.captureChat.dismissFiling(f.key, (id) => props.nav.page(id)),
         all: { title: "Entries to file", past: "Filed", many: "entries", keyOf: laterKey.file, items: () => (store(), props.store.captureChat.toFile.filter((f) => !f.filed)), made: (f) => props.store.captureChat.toFile.some((now) => now.key === f.key && now.filed) }
