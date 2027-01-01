@@ -1,4 +1,4 @@
-import { createSignal, Show, splitProps, type JSX } from "solid-js"
+import { createSignal, createUniqueId, Show, splitProps, type JSX } from "solid-js"
 import { Check, ChevronRight, Undo2, X } from "lucide-solid"
 import type { MenuEntry } from "~/actions/action"
 import { ownMenu } from "~/menu_target"
@@ -68,10 +68,11 @@ export function ProposalRow(props: ProposalRowProps) {
   const [local, others] = splitProps(props, ["content", "store", "action", "icons", "before"])
   const [el, setEl] = createSignal<HTMLElement>()
   const place = usePlaced() ?? createPlace(ROW, el)
+  const content = createUniqueId()
   return (
     <div data-status={local.action.status} ref={(row) => { decideMenu(row, place, local); setEl(row) }} {...others}>
-      {local.content}
-      <PlaceProvider value={place}><Decide {...local} /></PlaceProvider>
+      <span id={content} style={{ display: "contents" }}>{local.content}</span>
+      <PlaceProvider value={place}><Decide {...local} describedBy={local.action.status === "proposed" ? content : undefined} /></PlaceProvider>
       <TimePassed store={local.store} action={local.action} />
       <Show when={heldReason(local.action)}>{(reason) => <span class="wait-reason">{reason()}</span>}</Show>
     </div>
