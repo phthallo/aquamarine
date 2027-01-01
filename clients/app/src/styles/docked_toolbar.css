@@ -22,3 +22,6 @@
 :root[data-eink="on"] .format-more { border: 1px solid var(--ink); border-bottom: 0; box-shadow: none; }
 /* Room to scroll the last line above the docked toolbar. */
 .rich-host.docked { padding-bottom: calc(var(--kb-inset) + 64px); }
+/* As the other disabled buttons (eink.ts): half-opaque ink turns to dots. */
+:root[data-eink="on"] .format-menu [aria-disabled="true"] { opacity: 1; }
+:root[data-eink="on"] .format-menu [aria-disabled="true"], :root[data-eink="on"] .format-menu [aria-disabled="true"] svg { color: #888888; }
