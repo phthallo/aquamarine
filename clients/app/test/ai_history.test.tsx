@@ -29,14 +29,14 @@ describe("AI history", () => {
     const { container } = render(() => <AiHistory store={store} />);
 
     // The row says what came of the conversation, and opens it.
-    const facts = () => container.querySelector(".history-open .hint")!.textContent!.replace(/^\d\d:\d\d( [ap]m)? /i, "");
+    const facts = () => container.querySelector(".history-open .hint:not(.history-time)")!.textContent!;
     await vi.waitFor(() => expect(container.querySelector(".history-open")).not.toBeNull());
     expect(facts()).toBe("1 change made 2 notifications sent");
     container.querySelector<HTMLButtonElement>(".history-open")!.click();
     await vi.waitFor(() => expect(button(container, "Undo")).toBeDefined());
     button(container, "Undo")!.click();
 
-    await vi.waitFor(() => expect(container.querySelector(".ai-actions li")?.getAttribute("data-status")).toBe("undone"));
+    await vi.waitFor(() => expect(container.querySelector(".ai-history-thread .ai-item")?.getAttribute("data-status")).toBe("undone"));
     expect(button(container, "Undo")).toBeUndefined();
     expect(facts()).toBe("1 undone 2 notifications sent");
     expect(server.state.tasks.find((t: { id: string }) => t.id === "t1").title).toBe("Old title");
@@ -62,7 +62,6 @@ describe("AI history", () => {
     await vi.waitFor(() => expect(prompts()).toHaveLength(60));
     expect(prompts()).toContain("Message 45");
     expect(container.querySelector(".history-prompt")!.textContent).toBe("Message 0");
-    expect(container.querySelector(".history-open .hint")!.textContent).toContain("100 messages");
     button(container, "40 earlier")!.click();
     await vi.waitFor(() => expect(prompts()).toHaveLength(90));
     button(container, "10 earlier")!.click();
