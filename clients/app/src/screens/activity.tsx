@@ -12,6 +12,7 @@ import { Button } from "~/ui/button";
 import { Chip } from "~/ui/chip";
 import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { MoreButton } from "~/ui/more-list";
+import { SearchField } from "~/ui/search-field";
 import { Sheet } from "~/ui/sheet";
 import { LoadState } from "./load_state";
 import { ReceiptLine, itemTitle, opener, undoReceipt, writerName } from "./receipts";
@@ -93,8 +94,7 @@ export function Activity(props: { store: Store; nav: Nav; record?: { type: strin
       </header>
       <Show when={!props.record && filterable()}>
         <div class="activity-filters">
-          <input type="search" class="search-box" placeholder="Search" aria-label="Search activity" autocomplete="off" maxlength="200"
-            value={typed()} onInput={(e) => setTyped(e.currentTarget.value)} />
+          <SearchField label="Search activity" placeholder="Search" autocomplete="off" maxlength="200" value={typed()} onValue={setTyped} />
           <div class="activity-chips" role="group" aria-label="Changes by">
             <For each={FILTERS}>{([id, label]) => <Chip pressed={writer() === id} onClick={() => setWriter(id)}>{label}</Chip>}</For>
           </div>

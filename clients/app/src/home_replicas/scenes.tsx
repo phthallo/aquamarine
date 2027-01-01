@@ -23,6 +23,7 @@ import { Chip } from "../ui/chip";
 import { EmptyState } from "../ui/empty-state";
 import { MarkDot } from "../ui/mark-dot";
 import { ReceiptRow } from "../ui/receipt-row";
+import { SearchField } from "../ui/search-field";
 import { Stepper } from "../ui/stepper";
 import { HOME_CSS, type Mount } from "./frame";
 
@@ -219,7 +220,7 @@ function Brief() {
     <div class="activity-screen" aria-hidden="true" inert>
       <header class="activity-head"><h1 class="repeats-bar">Activity</h1></header>
       <div class="activity-filters">
-        <input type="search" class="search-box" placeholder="Search" aria-label="Search activity" />
+        <SearchField label="Search activity" placeholder="Search" value="" onValue={() => {}} />
         <div class="activity-chips" role="group" aria-label="Changes by">
           <For each={["Everyone", "You", "AI", "Workflows", "Agents", "Clients", "Extensions"]}>{(name, i) => <Chip pressed={i() === 0}>{name}</Chip>}</For>
         </div>

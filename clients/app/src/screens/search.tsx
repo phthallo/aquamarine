@@ -13,6 +13,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSub, D
 import { FAMILIES, UPDATED, anyFilter, familyWords, filterWords, flipped, updatedWords, type FilterKey, type SearchFilters } from "../search_filters";
 import { IconButton } from "~/ui/icon-button";
 import { RecordRow } from "~/ui/record-row";
+import { SearchField } from "~/ui/search-field";
 import { NothingMatches } from "~/ui/empty-state";
 import { Snippet, snippetOf } from "~/ui/snippet";
 import { TaskRow } from "./task_row";
@@ -269,17 +270,14 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
         <h1>Search</h1>
       </header>
       <form class="ask-form" onSubmit={(e) => { e.preventDefault(); if (canAsk() && !asking()) ask(query().trim()); }}>
-        <input
-          type="search"
-          class="search-box"
-          enterkeyhint="search"
+        <SearchField
+          label="Search"
           placeholder="Search"
-          aria-label="Search"
           autocomplete="off"
           maxlength="1000"
           dir="auto"
           value={query()}
-          onInput={(e) => setQuery(e.currentTarget.value)}
+          onValue={setQuery}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); enter(e.repeat); } }}
           ref={(el) => { box = el; queueMicrotask(() => el.focus()); }}
         />
