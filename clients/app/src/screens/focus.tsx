@@ -23,6 +23,7 @@ import { finishTime } from "../task_time_edits";
 import { fmtClock, fmtMinutes, fmtRelative, fmtTime, fmtTimeSpan } from "../format";
 import { screenKey } from "../keys";
 import { Section } from "./today";
+import { ProjectName } from "../views/task_meta_line";
 import { pickRecord } from "./widgets";
 import { taskEditor, withCompletion } from "./task_editor";
 import { Facts } from "~/ui/facts";
@@ -360,7 +361,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
             >
               <div class="focus-card" onContextMenu={(e) => { e.preventDefault(); setActionsOpen(true); }}>
                 <div class="chips">
-                  <Show when={project()}>{(p) => <span class={p().color ? `chip proj c-${p().color}` : "chip"}>{p().name}</span>}</Show>
+                  <Show when={project()}>{(p) => <ProjectName project={p()} />}</Show>
                   <span class="chip">{fmtMinutes(timing()!.total)}</span>
                 </div>
                 <div class="title-row">

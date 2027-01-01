@@ -68,7 +68,7 @@ The offer card (no session running) shows the task scheduled now, or "Focus with
 
 The running card shows:
 
-- Chips: the task's project name, if it has one, and the total length of the session.
+- The task's project as a dot and its name, if it has one, and the total length of the session.
 - The task title (or "Focus"), and a round check button (title "Done (E)") in front of it when there is a task.
 - The time range, such as "09:30 – 10:30". When the session began inside the task's calendar block, the range begins at the block's start.
 - A bar, "Time used", and the time left: "24:59 remaining" under a minute, "35 min remaining" otherwise, "5 min over" once past zero.
@@ -118,7 +118,7 @@ If the server refuses a write, the session or task goes back to the server's ver
 
 | Variant | Set at the start | Changed while extended |
 |---|---|---|
-| With or without a task | With: project chip, subtasks, Done, Pause, Edit task. Without: "Focus", Stop. | No effect. |
+| With or without a task | With: project, subtasks, Done, Pause, Edit task. Without: "Focus", Stop. | No effect. |
 | Task with a calendar block under way | Planned length is the block's time left; extending resizes the block. | Same. |
 | Task paused | Starting clears the pause. | Pause sets it again. |
 | Auto-extend on or off | Off at the start, unless the "Auto-extend" length was picked. | Toggle with the switch or A. |
