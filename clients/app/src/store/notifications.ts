@@ -8,7 +8,7 @@ import { StoreFocus } from "./focus";
 export abstract class StoreNotifications extends StoreFocus {
   // The crash report question, asked on this device as one notification
   // until it is answered here, on another device or in Settings. It is kept
-  // out of onboarding and a joining member's steps, which ask it themselves.
+  // out of onboarding, whose screens have no notifications.
   protected crashNotice(): Notification | null {
     const user = this._me?.user?.id;
     if (!user || !this.signedIn || !this.hasWorkspace || this.diagnosticsConsent != null) return null;

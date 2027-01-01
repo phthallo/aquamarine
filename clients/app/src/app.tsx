@@ -9,6 +9,7 @@ const Setup = lazy(() => import("./screens/gate").then((m) => ({ default: m.Setu
 const SignIn = lazy(() => import("./screens/gate").then((m) => ({ default: m.SignIn })));
 const Profile = lazy(() => import("./screens/gate").then((m) => ({ default: m.Profile })));
 const Workspaces = lazy(() => import("./screens/gate").then((m) => ({ default: m.Workspaces })));
+const AiQuestions = lazy(() => import("./screens/ai_questions").then((m) => ({ default: m.AiQuestions })));
 const Onboarding = lazy(() => import("./screens/onboarding").then((m) => ({ default: m.Onboarding })));
 const WorkspaceFolder = lazy(() => import("./screens/onboarding").then((m) => ({ default: m.WorkspaceFolder })));
 const Loading = () => <main class="app-loading" aria-busy="true" aria-label="Loading" />;
@@ -51,6 +52,7 @@ export function screenFor(store: Store) {
   if (store.vault?.needsFolder) return "folder";
   if (store.workspacePending) return "loading";
   if (store.needsOnboarding || store.needsMemberSetup) return "onboarding";
+  if (store.needsQuestions) return "questions";
   return "shell";
 }
 
@@ -103,6 +105,7 @@ export function App(props: { store: Store }) {
       <Match when={screen() === "workspaces"}><Suspense fallback={<Loading />}><Workspaces store={props.store} /></Suspense></Match>
       <Match when={screen() === "folder"}><Suspense fallback={<Loading />}><WorkspaceFolder store={props.store} /></Suspense></Match>
       <Match when={screen() === "onboarding"}><Suspense fallback={<Loading />}><Onboarding store={props.store} /></Suspense></Match>
+      <Match when={screen() === "questions"}><Suspense fallback={<Loading />}><AiQuestions store={props.store} /></Suspense></Match>
       <Match when={screen() === "loading"}><Loading /></Match>
       <Match when={screen() === "shell"}><Shell store={props.store} /></Match>
     </Switch>

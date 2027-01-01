@@ -1,5 +1,5 @@
-// What onboarding suggests from the answers: the hours to start the workday
-// with and the first projects. The server keeps the answers and makes the
+// The answers setup takes, and what it makes of them: the hours to start the
+// workday with and the first projects. The server keeps the answers and makes the
 // sample content.
 
 import type { Onboarding, OnboardingAnswers } from "./types";
@@ -17,7 +17,7 @@ export interface SetupState extends Omit<Onboarding, "step"> {
 export interface SetupUpdate {
   preferences?: Record<string, unknown>;
   projects?: string[];
-  starter?: boolean;
+  ask_later?: boolean;
   skip?: boolean;
   tasks?: DraftTask[];
   at?: SetupStep;
@@ -62,6 +62,8 @@ export interface MemberSetup {
   // Left out while the projects follow the answers.
   projects?: string[];
   done: boolean;
+  // The questions left for when a model is connected.
+  owed?: Question[];
 }
 
 export interface DraftTask {
@@ -70,6 +72,10 @@ export interface DraftTask {
   project: string | null;
 }
 
+export const PROJECTS_MAX = 50;
+export const PROJECT_NAME_MAX = 80;
+// How many projects the picture beside setup shows.
+export const PICTURED = 5;
 export const ANSWER_MAX = 2000;
 export const FACTS_MAX = 40;
 
@@ -157,7 +163,17 @@ export function mergeFacts(facts: Fact[], question: Question, fresh: Fact[]): Fa
   return uniqueFacts([...facts.filter((f) => f.question !== question), ...fresh]).slice(0, FACTS_MAX);
 }
 
-// Without a model: each line of the first answer is a project. A one-line
+// Each line of the text a project, without empty lines and repeats.
+export function projectLines(text: string): string[] {
+  const byName = new Map<string, string>();
+  for (const line of text.split("\n")) {
+    const name = line.trim();
+    if (name && !byName.has(name.toLowerCase())) byName.set(name.toLowerCase(), name);
+  }
+  return [...byName.values()];
+}
+
+// A first answer given to an older app without a model. A one-line
 // answer is a sentence, split at commas, semicolons and " and "; lines
 // written separately may hold commas of their own ("Thesis, due May").
 export function answerProjects(text: string | null): string[] {
@@ -176,10 +192,10 @@ const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday"];
 const EVERY_DAY = [...WEEKDAYS, "saturday", "sunday"];
 
 export const USES = [
-  { id: "work", label: "Work", projects: ["Work"] },
-  { id: "study", label: "Study", projects: ["Study"] },
-  { id: "personal", label: "Personal life", projects: ["Home", "Health"] },
-  { id: "writing", label: "Writing and notes", projects: ["Writing"] }
+  { id: "work", label: "Work" },
+  { id: "study", label: "Study" },
+  { id: "personal", label: "Personal life" },
+  { id: "writing", label: "Writing and notes" }
 ] as const;
 
 export type Use = (typeof USES)[number]["id"];
@@ -192,10 +208,6 @@ export const HOURS = [
 ] as const;
 
 export type Hours = (typeof HOURS)[number]["id"];
-
-export function suggestedProjects(uses: Use[]): string[] {
-  return [...new Set(USES.filter((u) => uses.includes(u.id)).flatMap((u) => u.projects))].slice(0, 5);
-}
 
 export function hoursPreset(id: Hours | null) {
   return HOURS.find((h) => h.id === id) || null;

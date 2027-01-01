@@ -2,9 +2,14 @@
 //! preferences, then the first projects and optional starter content, which
 //! mark the workspace onboarded. `at` records the step the person is on and
 //! `answers` the first step's answers, which the client pre-fills from.
-//! `member` holds the asking member's answers to the questions step
+//! `member` holds the asking member's answers to the questions
 //! (`memberships.setup`) until they finish, when the answers go to the
-//! "memory" note or their "About me".
+//! "memory" note or their "About me". The questions setup leaves for when
+//! the member connects an AI model are `owed`, and the step `questions` ends
+//! them.
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
 use aquamarine_core::api::tasks::Status;
 use aquamarine_core::api::workspace::{
     DraftTask, Fact, FactValue, FollowUp, MemberAnswers, MemberSetup, Onboarding, OnboardingAnswers,
@@ -76,6 +81,8 @@ pub(crate) const WEEKDAYS: [&str; 7] = [
     "sunday",
 ];
 pub(crate) const TASKS_MAX: usize = 5;
+/// The most projects the last step makes.
+const PROJECTS_MAX: usize = 50;
 const TASK_TITLE_MAX: usize = 200;
 const TASK_MINUTES: std::ops::RangeInclusive<i64> = 1..=480;
 
@@ -490,12 +497,12 @@ fn read_drafts(given: &Value, errors: &mut Vec<String>) -> Vec<DraftTask> {
     drafts
 }
 
-/// A member's edited project names: at most five, each non-blank and at
+/// A member's edited project names: at most [`PROJECTS_MAX`], each non-blank and at
 /// most the fact text limit; null is none.
 fn read_member_projects(given: &Value, errors: &mut Vec<String>) -> Option<Vec<String>> {
     let names = match given {
         Value::Null => return None,
-        Value::Array(items) if items.len() <= 5 => items
+        Value::Array(items) if items.len() <= PROJECTS_MAX => items
             .iter()
             .map(|item| item.as_str().map(params::strip))
             .collect::<Option<Vec<_>>>()
@@ -766,13 +773,33 @@ async fn load_setup(
     Ok(serde_json::from_value(stored).unwrap_or_default())
 }
 
-/// What `memberships.setup` keeps: everything until the member finishes,
-/// then only `{"done": true}`.
+/// The questions of this setup that were not asked before it finished: all
+/// but the first, which setup asks, except those answered or passed in the
+/// setup of older apps (`at`, and at the last question a later step).
+fn unasked(setup: &MemberSetup, step: Option<&str>) -> Vec<String> {
+    if usize::from(setup.at) == QUESTIONS.len() - 1 && matches!(step, Some("look" | "first")) {
+        return Vec::new();
+    }
+    QUESTIONS
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(i, (question, _))| {
+            *i >= usize::from(setup.at) && answer(&setup.answers, question).is_none()
+        })
+        .map(|(_, (question, _))| question.to_string())
+        .collect()
+}
+
+/// What `memberships.setup` keeps: everything until the member finishes and
+/// has been asked what is `owed`, then only `{"done": true}`.
 fn stored_setup(setup: &MemberSetup) -> Value {
-    if setup.done {
-        json!({ "done": true })
-    } else {
+    if !setup.done || !setup.owed.is_empty() {
         serde_json::to_value(setup).expect("setup serializes")
+    } else if setup.asked {
+        json!({ "done": true, "asked": true })
+    } else {
+        json!({ "done": true })
     }
 }
 
@@ -866,8 +893,11 @@ async fn update(
     }
     let setup_before = load_setup(&mut tx, account, ctx.user.id).await?;
     let mut setup = setup_before.clone();
-    // Once finished, the answers stay removed.
-    if let Some(given) = params.get("member").filter(|_| !setup.done) {
+    // Once finished with nothing owed, the answers stay removed.
+    if let Some(given) = params
+        .get("member")
+        .filter(|_| !setup.done || !setup.owed.is_empty())
+    {
         write_member(&mut setup, given)?;
     }
     // `account.update!` always validates; `save! if changed?` only when
@@ -919,11 +949,20 @@ async fn update(
                 } else {
                     first_tasks(&params, &names)?
                 };
-                let mut made = Vec::new();
+                // By lowercase name: a name sent twice, or of a project that
+                // came in during setup, makes no second one.
+                let mut made = if names.is_empty() {
+                    HashMap::new()
+                } else {
+                    open_projects(&mut tx, account).await?
+                };
                 for (i, name) in names.iter().enumerate() {
-                    let id = projects::create_named(&mut tx, &mut changes, account, name, i as i32)
-                        .await?;
-                    made.push((name, id));
+                    if let Entry::Vacant(new) = made.entry(name.to_lowercase()) {
+                        new.insert(
+                            projects::create_named(&mut tx, &mut changes, account, name, i as i32)
+                                .await?,
+                        );
+                    }
                 }
                 let seeded = auth::Account {
                     id: account,
@@ -932,10 +971,10 @@ async fn update(
                     onboarded_at: state.onboarded_at,
                 };
                 for task in &first {
-                    let project = made
-                        .iter()
-                        .find(|(name, _)| Some(*name) == task.project.as_ref())
-                        .map(|(_, id)| *id);
+                    let project = task
+                        .project
+                        .as_ref()
+                        .and_then(|name| made.get(&name.to_lowercase()).copied());
                     let minutes = i64::from(task.minutes);
                     tasks::create_task(
                         &mut tx,
@@ -991,11 +1030,26 @@ async fn update(
                     }
                     remember(&mut tx, &mut changes, &ctx, &setup).await?;
                 }
+                // Apps from before this asked every question themselves.
+                let owed = if params.get("ask_later").is_some_and(preferences::boolean) {
+                    unasked(&setup, before.onboarding_step.as_deref())
+                } else {
+                    Vec::new()
+                };
                 setup = MemberSetup {
                     done: true,
+                    owed,
                     ..MemberSetup::default()
                 };
             }
+        }
+        Some("questions") if setup.done && !setup.owed.is_empty() => {
+            remember(&mut tx, &mut changes, &ctx, &setup).await?;
+            setup = MemberSetup {
+                done: true,
+                asked: true,
+                ..MemberSetup::default()
+            };
         }
         Some("sample") if state.onboarded_at.is_some() => {
             add_sample(&mut tx, &mut changes, &state, account).await?;
@@ -1028,7 +1082,8 @@ pub(super) fn scalar(value: &Value) -> bool {
     !matches!(value, Value::Array(_) | Value::Object(_))
 }
 
-/// `Array(params[:projects]).map { _1.to_s.strip }.reject(&:blank?).first(5)`.
+/// `Array(params[:projects]).map { _1.to_s.strip }.reject(&:blank?)`, at most
+/// [`PROJECTS_MAX`].
 fn project_names(params: &Params) -> Vec<String> {
     let items = match params.get("projects") {
         None | Some(Value::Null) | Some(Value::Object(_)) => Vec::new(),
@@ -1039,8 +1094,26 @@ fn project_names(params: &Params) -> Vec<String> {
         .iter()
         .map(|item| params::strip(&params::to_s(item)).to_string())
         .filter(|name| !params::blank(name))
-        .take(5)
+        .take(PROJECTS_MAX)
         .collect()
+}
+
+/// The workspace's projects that are not archived, by lowercase name.
+async fn open_projects(
+    conn: &mut PgConnection,
+    account: Uuid,
+) -> Result<HashMap<String, Uuid>, ApiError> {
+    let rows: Vec<(Option<String>, Uuid)> = sqlx::query_as(&format!(
+        "SELECT name, id FROM projects WHERE account_id = $1 AND archived_at IS NULL \
+         AND {PROJECT_SHOWN} ORDER BY position DESC, created_at DESC"
+    ))
+    .bind(account)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(name, id)| Some((name?.trim().to_lowercase(), id)))
+        .collect())
 }
 
 /// Settings adds the sample content that fits what the workspace is for.

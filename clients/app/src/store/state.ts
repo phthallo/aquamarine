@@ -373,8 +373,11 @@ export abstract class StoreState extends EventTarget {
 
   // The workspace has not been through onboarding. Unknown until `me` loaded.
   get needsOnboarding() { return this.me?.account?.onboarded === false; }
-  // Joined an onboarded workspace: the model and questions steps are theirs to do.
+  // Joined an onboarded workspace: light or dark is theirs to choose.
   get needsMemberSetup() { return !!this.me?.account?.onboarded && !!this.me.account.setup_pending; }
+  // This person connected their first model on this device, and setup left
+  // questions for it. Another device they use keeps what it shows.
+  get needsQuestions() { return !!this.me?.account.questions_pending && this.read("asking") === this.me.user.id; }
   // The open workspace is known by its id alone (no copy on this device and
   // `me` not back yet), so whether it needs onboarding is not known either.
   get workspacePending() { return this.me?.account?.onboarded === undefined && !this.offline && !this.error; }

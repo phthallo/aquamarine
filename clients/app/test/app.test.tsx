@@ -9,9 +9,8 @@ import { navigateTo } from "../src/platform";
 
 vi.mock("../src/platform", async (original) => ({ ...(await original<object>()), navigateTo: vi.fn() }));
 import { SidebarNav } from "../src/screens/sidebar";
-import { PRESETS } from "../src/theme";
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { ExtensionHost } from "../src/extensions/host";
 import { inlineSandbox } from "../src/extensions/sandbox";
@@ -48,43 +47,21 @@ function type(root: HTMLElement, label: string, value: string) {
   return input;
 }
 
-// The member's AI routes onboarding uses, in front of a fake server:
-// settings, models and their test, and the two onboarding model routes.
-function withAi(server: ReturnType<typeof fakeServer>, routes: { followUp?: (body: any) => Response | object; draft?: (body: any) => object } = {}) {
-  const calls: { method: string; path: string; body: any }[] = [];
-  const settings = { ai_enabled: false, providers: [] as any[] };
-  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+// The AI routes the questions use, in front of a fake server: a model in
+// use, and its follow-up to an answer.
+function withAi(server: ReturnType<typeof fakeServer>, followUp: (body: any) => Response | object) {
+  const calls: { path: string; body: any }[] = [];
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
   const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     const path = new URL(String(url)).pathname.replace(/^\/api\/v1/, "");
-    const method = init.method || "GET";
-    if (!/^\/(ai\/|onboarding\/)/.test(path)) return server.fetch(String(url), init);
+    if (!/^\/(ai\/settings|onboarding\/)/.test(path)) return server.fetch(String(url), init);
     const body = init.body ? JSON.parse(String(init.body)) : null;
-    calls.push({ method, path, body });
-    if (path === "/ai/settings" && method === "GET") return json({ ...settings, servers: [], ai_instructions: "" });
-    if (path === "/ai/settings") {
-      settings.ai_enabled = body.ai_enabled;
-      return json({ ...settings, servers: [], ai_instructions: "" });
-    }
-    if (path === "/ai/providers") {
-      const { api_key: _key, ...attrs } = body;
-      const provider = { id: `ap${settings.providers.length + 1}`, endpoint: "https://api.anthropic.com", key_set: true, key_hint: null, base_url: null, ...attrs };
-      settings.providers.push(provider);
-      return json(provider, 201);
-    }
-    const id = path.match(/^\/ai\/providers\/([^/]+)/)?.[1];
-    if (id && path.endsWith("/test")) return json({ ok: true, reply: "OK" });
-    if (id && method === "DELETE") {
-      settings.providers = settings.providers.filter((p) => p.id !== id);
-      return new Response(null, { status: 204 });
-    }
-    if (path === "/onboarding/follow_up" && routes.followUp) {
-      const answer = routes.followUp(body);
-      return answer instanceof Response ? answer : json(answer);
-    }
-    if (path === "/onboarding/draft_tasks" && routes.draft) return json(routes.draft(body));
-    return json({ error: "Not found" }, 404);
+    calls.push({ path, body });
+    if (path === "/ai/settings") return json({ ai_enabled: true, servers: [], ai_instructions: "", providers: [{ id: "ap1", name: "Claude", kind: "anthropic", model: "claude-sonnet-5-5", endpoint: "https://api.anthropic.com", base_url: null, selected: true }] });
+    const answer = followUp(body);
+    return answer instanceof Response ? answer : json(answer);
   };
-  return { fetch, calls, settings };
+  return { fetch, calls };
 }
 
 afterEach(() => {
@@ -304,30 +281,39 @@ describe("app", () => {
     store.stop();
   });
 
-  it("resumes onboarding at the step another device reached, with its answers", async () => {
+  it.each([
+    { at: "workday", shows: "What will you use Aquamarine for?" },
+    { at: "model", shows: "What are you working on right now?" },
+    { at: "about", shows: "What are you working on right now?" },
+    { at: "look", shows: "Light or dark?" },
+    { at: "first", shows: "Light or dark?" }
+  ])("opens a screen that exists for a setup left at $at in an older app, and finishes with its answers", async ({ at, shows }) => {
     const server = fakeServer({ onboarded: false });
-    server.state.onboardingStep = "look";
+    server.state.onboardingStep = at;
     server.state.onboardingAnswers = { uses: ["study"], hours: "evenings" };
+    server.state.member = {
+      at: 2, answers: { working_on: "thesis and moving flat", days: "lab", dropping: null, people: null }, follow_ups: {}, facts: [], done: false,
+      drafts: [{ title: "Outline the methods", minutes: 45, project: "PhD thesis" }, { title: "Book a van", minutes: 20, project: "Gone" }], added: [0, 1],
+      ...(at === "first" ? { projects: ["PhD thesis"] } : {})
+    };
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
     await store.refresh();
-    await vi.waitFor(() => expect(heading(container)).toBe("Appearance"));
-    fireEvent.click(button(container, "Next"));
     await wait();
-    expect(heading(container)).toBe("Projects");
-    expect([...container.querySelectorAll<HTMLInputElement>("input[aria-label^='Project']")].map((i) => i.value)).toEqual(["Study"]);
-    expect([...container.querySelectorAll(".person-picture .pp-bar")].map((b) => b.textContent)).toEqual(["Study"]);
-    expect(server.state.onboardingStep).toBe("first");
-    expect(store.needsOnboarding).toBe(true);
-    // Projects, Appearance, the first question, the model, Welcome.
-    fireEvent.click(button(container, "Back"));
-    fireEvent.click(button(container, "Back"));
-    expect(heading(container)).toBe("What are you working on right now?");
-    fireEvent.click(button(container, "Back"));
-    fireEvent.click(button(container, "Back"));
-    const checked = (text: string) => [...container.querySelectorAll("label")].find((l) => l.textContent?.trim().startsWith(text))!.querySelector("input")!.checked;
-    expect(checked("Study")).toBe(true);
-    expect(checked("Evenings")).toBe(true);
+    expect(heading(container)).toBe(shows);
+    const bars = at === "first" ? ["PhD thesis"] : ["Thesis", "Moving flat"];
+    expect([...container.querySelectorAll(".person-picture .pp-bar")].map((b) => b.textContent)).toEqual(bars);
+    while (heading(container) !== "Light or dark?") {
+      fireEvent.click(button(container, "Next"));
+      await wait();
+    }
+    fireEvent.click(button(container, "Open Today"));
+    await wait(50);
+    const finish = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
+    expect(finish).toEqual({
+      step: "first", projects: bars, ask_later: true, answers: { uses: ["study"], hours: "evenings" },
+      tasks: [{ title: "Outline the methods", minutes: 45, project: at === "first" ? "PhD thesis" : null }, { title: "Book a van", minutes: 20, project: null }]
+    });
     store.stop();
   });
 
@@ -340,8 +326,8 @@ describe("app", () => {
     expect(container.querySelector(".app")).toBeNull();
     expect(container.querySelector(".app-loading")).not.toBeNull();
     await store.refresh();
-    await vi.waitFor(() => expect(heading(container)).toBe("Welcome, Ada"));
-    await vi.waitFor(() => expect(focusedHeading()).toBe("Welcome, Ada"));
+    await vi.waitFor(() => expect(heading(container)).toBe("What will you use Aquamarine for?"));
+    await vi.waitFor(() => expect(focusedHeading()).toBe("What will you use Aquamarine for?"));
     expect(container.querySelector("input[type=time]")).toBeNull();
     fireEvent.click(button(container, "Change days, time zone or week start"));
     // The button goes; focus moves to the first field it opened.
@@ -358,111 +344,65 @@ describe("app", () => {
     expect(workday.preferences.time_format).toBe("12h");
     // Left alone, the time zone is this device's.
     expect(workday.preferences.timezone).toBe("Australia/Sydney");
-    expect(heading(container)).toBe("AI model (optional)");
-    await vi.waitFor(() => expect(focusedHeading()).toBe("AI model (optional)"));
-    fireEvent.click(button(container, "Next"));
     expect(heading(container)).toBe("What are you working on right now?");
     // A question starts in its answer box, which the heading labels.
     await vi.waitFor(() => expect(document.activeElement).toBe(container.querySelector("textarea.onb-answer")));
-    for (let i = 0; i < 3; i++) fireEvent.click(button(container, "Skip"));
     fireEvent.click([...container.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Bring "))!);
     await vi.waitFor(() => expect(document.querySelector("[role=dialog]")?.contains(document.activeElement)).toBe(true));
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     await wait();
-    fireEvent.click(button(container, "Skip"));
-    expect(heading(container)).toBe("Appearance");
-    await vi.waitFor(() => expect(focusedHeading()).toBe("Appearance"));
+    // Repeats, in any case, and empty lines make nothing; going back and on makes nothing twice.
+    fireEvent.input(container.querySelector("textarea")!, { target: { value: "Work\n\n  Garden \nwork\n" } });
+    expect([...container.querySelectorAll(".pp-bar")].map((b) => b.textContent)).toEqual(["Work", "Garden"]);
+    fireEvent.click(button(container, "Next"));
+    fireEvent.click(button(container, "Back"));
+    expect(container.querySelector("textarea")!.value).toBe("Work\n\n  Garden \nwork\n");
+    fireEvent.click(button(container, "Next"));
+    expect(heading(container)).toBe("Light or dark?");
+    await vi.waitFor(() => expect(focusedHeading()).toBe("Light or dark?"));
 
     expect(container.querySelector(".swatch")).toBeNull();
     fireEvent.click(button(container, "Dark"));
     await wait();
     expect(store.pref("theme")).toBe("dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(button(container, "Default Dark").getAttribute("aria-pressed")).toBe("true");
-
-    fireEvent.click(button(container, "Catppuccin Mocha"));
-    await wait();
-    // Each swatch keeps its own theme's colours, not the scheme in use.
-    expect(button(container, "Default Dark").querySelector<HTMLElement>(".theme-swatch")!.style.getPropertyValue("--sw-accent")).toBe("#c4520f");
-    fireEvent.click(button(container, "Light"));
-    await wait();
+    expect(button(container, "Dark").getAttribute("aria-pressed")).toBe("true");
     const look = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
     // No accent: the look step does not take it.
-    expect(look.preferences).toEqual({ theme: "light", theme_tokens: { light: PRESETS.find((p) => p.id === "catppuccin-latte")!.tokens }, theme_style: "" });
+    expect(look.preferences).toMatchObject({ theme: "dark" });
+    expect(look.preferences).not.toHaveProperty("accent");
 
-    fireEvent.click(button(container, "Next"));
-    fireEvent.click(button(container, "Add project"));
-    const first = container.querySelector<HTMLInputElement>("input[aria-label='Project 1']")!;
-    fireEvent.input(first, { target: { value: "Work" } });
     fireEvent.click(button(container, "Open Today"));
     await wait(50);
     const finish = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
-    const none = { working_on: null, days: null, dropping: null, people: null };
-    expect(finish).toEqual({ step: "first", projects: ["Work"], starter: true, member: { at: 3, answers: none, follow_ups: none, facts: [] }, answers: { uses: [], hours: null } });
+    expect(finish).toEqual({
+      step: "first", projects: ["Work", "Garden"], ask_later: true, answers: { uses: [], hours: null },
+      member: { answers: { working_on: "Work\n\n  Garden \nwork" }, follow_ups: { working_on: null }, projects: ["Work", "Garden"], facts: [] }
+    });
+    // Nobody asked about crash reports, so setup answers nothing.
+    expect(server.state.requests.some((r) => "diagnostics_consent" in (r.body ?? {}))).toBe(false);
     expect(container.querySelector(".app-head .workspace .name")?.textContent).toBe("Personal");
     expect(store.projects.get("pr1")?.name).toBe("Work");
     store.stop();
   });
 
-  it("gives a member who joins a set-up workspace only the model and question steps, leaving the workspace's onboarding alone", async () => {
+  it("gives a member who joins a set-up workspace only light or dark, leaving the workspace's onboarding alone", async () => {
     const server = fakeServer({ setupPending: true, role: "member" });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
     await store.refresh();
-    await vi.waitFor(() => expect(heading(container)).toBe("AI model (optional)"));
-    await vi.waitFor(() => expect(focusedHeading()).toBe("AI model (optional)"));
+    await vi.waitFor(() => expect(heading(container)).toBe("Light or dark?"));
     expect(container.querySelector(".app")).toBeNull();
     expect(() => button(container, "Back")).toThrow();
-    fireEvent.click(button(container, "Next"));
+    fireEvent.click(button(container, "Dark"));
     await wait();
-    expect(heading(container)).toBe("What are you working on right now?");
-    expect(container.textContent).toContain("Saved to About me in Settings");
-    expect(button(container, "Back")).toBeTruthy();
-    fireEvent.input(container.querySelector("textarea.onb-answer")!, { target: { value: "Grant report" } });
-    fireEvent.click(button(container, "Next"));
-    for (let i = 0; i < 3; i++) fireEvent.click(button(container, "Skip"));
+    fireEvent.click(button(container, "Open Today"));
     await vi.waitFor(() => expect(container.querySelector(".app")).not.toBeNull());
     const patches = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").map((r) => r.body);
-    // Neither the workspace's step nor its answers are touched.
-    expect(patches.filter((b) => "at" in b || "answers" in b)).toEqual([]);
-    expect(patches.at(-1)).toMatchObject({ step: "first", member: { answers: { working_on: "Grant report", days: null, dropping: null, people: null } } });
-    expect(store.projects.size).toBe(0);
+    expect(patches.map((b) => b.step)).toEqual(["look", "first"]);
+    // Neither the workspace's step, its answers nor its projects are touched.
+    expect(patches.at(-1)).toEqual({ step: "first", ask_later: true });
     expect(store.needsMemberSetup).toBe(false);
-    store.stop();
-  });
-
-  it.each([
-    { who: "an owner who answered", role: "owner", answer: "Grant report", offered: true },
-    { who: "a member who answered", role: "member", answer: "Grant report", offered: false }
-  ])("offers the Personal tab on the last step to $who: $offered", async ({ role, answer, offered }) => {
-    const server = fakeServer({ onboarded: false, role });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
-    const host = new ExtensionHost(store, { fetch: communityFetch as typeof fetch, sandbox: inlineSandbox });
-    const { container } = render(() => <App store={store} />);
-    await store.refresh();
-    await vi.waitFor(() => expect(heading(container)).toBe("Welcome, Ada"));
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    fireEvent.click(button(container, "Next"));
-    if (answer) {
-      fireEvent.input(container.querySelector("textarea.onb-answer")!, { target: { value: answer } });
-      fireEvent.click(button(container, "Next"));
-    } else fireEvent.click(button(container, "Skip"));
-    for (let i = 0; i < 3; i++) fireEvent.click(button(container, "Skip"));
-    fireEvent.click(button(container, "Next"));
-    expect(heading(container)).toBe("Projects");
-    const toggle = [...container.querySelectorAll("label")].find((l) => l.textContent === "Personal tab");
-    expect(!!toggle).toBe(offered);
-    if (!offered) return store.stop();
-
-    // Turning it on installs Personal and asks as Settings does; cancelling leaves it off.
-    fireEvent.click(toggle!);
-    await vi.waitFor(() => expect(document.body.textContent).toContain("What can Personal reach in your other extensions?"), { timeout: 5000 });
-    expect(host.installed.has("personal")).toBe(true);
-    fireEvent.click(button(document.body, "Cancel"));
-    await wait();
-    expect(host.states().find((s) => s.id === "personal")?.enabled).toBe(false);
-    expect(toggle!.closest(".onb-starter")!.querySelector("input")!.checked).toBe(false);
     store.stop();
   });
 
@@ -483,11 +423,11 @@ describe("app", () => {
     server.me.account = { ...server.me.account, id: "a2", name: "Lab", role: "member", setup_pending: true };
     hold = new Promise((r) => (release = r));
     void store.acceptInvitation("i1");
-    await vi.waitFor(() => expect(heading(container)).toBe("AI model (optional)"));
+    await vi.waitFor(() => expect(heading(container)).toBe("Light or dark?"));
     expect(container.querySelector(".app")).toBeNull();
     release();
     await wait();
-    expect(heading(container)).toBe("AI model (optional)");
+    expect(heading(container)).toBe("Light or dark?");
     store.stop();
   });
 
@@ -496,10 +436,10 @@ describe("app", () => {
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
     await store.refresh();
-    await vi.waitFor(() => expect(heading(container)).toBe("AI model (optional)"));
+    await vi.waitFor(() => expect(heading(container)).toBe("Light or dark?"));
     fireEvent.click(button(container, "Skip setup and go to Today"));
     await vi.waitFor(() => expect(container.querySelector(".app")).not.toBeNull());
-    expect(server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").map((r) => r.body)).toEqual([{ step: "first", skip: true }]);
+    expect(server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").map((r) => r.body)).toEqual([{ step: "first", skip: true, ask_later: true }]);
     store.stop();
   });
 
@@ -524,14 +464,13 @@ describe("app", () => {
     store.stop();
   });
 
-  it("pre-fills onboarding from what the workspace is for and lands on Today with it", async () => {
+  it("saves the uses and hours of the first screen and lands on Today", async () => {
     const server = fakeServer({ onboarded: false });
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
     await store.refresh();
     await wait();
     const choose = (text: string) => fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.trim().startsWith(text))!.querySelector("input")!);
-    const projectNames = () => [...container.querySelectorAll<HTMLInputElement>("input[aria-label^='Project']")].map((i) => i.value);
 
     choose("Study");
     choose("Writing and notes");
@@ -545,40 +484,11 @@ describe("app", () => {
     expect(server.state.onboardingAnswers).toEqual({ uses: ["study", "personal", "writing"], hours: "evenings" });
     expect(server.state.requests.find((r) => r.path === "/onboarding" && r.body.step === "workday")?.body.preferences)
       .toMatchObject({ work_start: "18:00", work_end: "22:00", work_days: ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] });
-    fireEvent.click(button(container, "Next"));
-    // Without a model each line of the first answer is a project, drawn as
-    // a bar with no month ruler, and the names in the last are people.
-    const answer = (text: string) => fireEvent.input(container.querySelector("textarea")!, { target: { value: text } });
-    answer("Thesis, chapter 4 on tide models, due May\nMoving flat\n");
-    fireEvent.click(button(container, "Next"));
-    const bars = () => [...container.querySelectorAll(".person-picture .pp-bar")].map((b) => b.textContent);
-    expect(bars()).toEqual(["Thesis, chapter 4 on tide models, due May", "Moving flat"]);
-    expect(container.querySelector(".pp-ruler")).toBeNull();
     fireEvent.click(button(container, "Skip"));
-    fireEvent.click(button(container, "Skip"));
-    answer("Dr Okafor, tutees");
-    fireEvent.click(button(container, "Next"));
-    expect([...container.querySelectorAll(".pp-who")].map((p) => p.textContent)).toEqual(["DDr Okafor", "Ttutees"]);
-    fireEvent.click(button(container, "Next"));
-    expect(projectNames()).toEqual(["Thesis, chapter 4 on tide models, due May", "Moving flat"]);
-    expect(container.querySelector<HTMLInputElement>(".onb-starter input")!.checked).toBe(true);
-
-    // Each suggestion can be edited or removed.
-    fireEvent.input(container.querySelector("input[aria-label='Project 1']")!, { target: { value: "Thesis" } });
-    fireEvent.click(container.querySelector("button[aria-label='Remove Moving flat']")!);
-    fireEvent.click(container.querySelector(".onb-starter input")!);
-    expect(bars()).toEqual(["Thesis"]);
     fireEvent.click(button(container, "Open Today"));
     await wait(50);
-
-    const answers = { uses: ["study", "personal", "writing"], hours: "evenings" };
-    const member = {
-      at: 3,
-      answers: { working_on: "Thesis, chapter 4 on tide models, due May\nMoving flat", days: null, dropping: null, people: "Dr Okafor, tutees" },
-      follow_ups: { working_on: null, days: null, dropping: null, people: null },
-      facts: []
-    };
-    expect(server.state.requests.filter((r) => r.path === "/onboarding").at(-1)!.body).toEqual({ step: "first", projects: ["Thesis"], starter: false, member, answers });
+    expect(server.state.requests.filter((r) => r.path === "/onboarding").at(-1)!.body)
+      .toEqual({ step: "first", projects: [], ask_later: true, answers: { uses: ["study", "personal", "writing"], hours: "evenings" } });
     expect(location.hash).toBe("#/today");
     expect(container.querySelector(".today-timeline")).not.toBeNull();
     store.stop();
@@ -595,7 +505,7 @@ describe("app", () => {
     fireEvent.click(button(container, "Skip setup and go to Today"));
     await wait(50);
     expect(server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").map((r) => r.body))
-      .toEqual([{ step: "first", skip: true, answers: { uses: ["work"], hours: null } }]);
+      .toEqual([{ step: "first", skip: true, ask_later: true, answers: { uses: ["work"], hours: null } }]);
     await vi.waitFor(() => expect(server.state.requests.filter((r) => r.path === "/me" && r.method === "PATCH").map((r) => r.body.preferences))
       .toEqual([{ timezone: "Australia/Sydney" }]));
     expect(store.needsOnboarding).toBe(false);
@@ -603,28 +513,10 @@ describe("app", () => {
     store.stop();
   });
 
-  it("resumes at the question another device reached and skips setup from there without keeping the answers", async () => {
-    const server = fakeServer({ onboarded: false });
-    server.state.onboardingStep = "about";
-    server.state.member = { at: 1, answers: { working_on: "Thesis", days: "lab", dropping: null, people: null }, follow_ups: {}, facts: [], done: false };
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
-    const { container } = render(() => <App store={store} />);
-    await store.refresh();
-    await wait();
-    expect(heading(container)).toBe("What does a usual day hold?");
-    expect(container.querySelector("textarea")!.value).toBe("lab");
-    expect([...container.querySelectorAll(".person-picture .pp-bar")].map((b) => b.textContent)).toEqual(["Thesis"]);
-    fireEvent.click(button(container, "Skip setup and go to Today"));
-    await wait(50);
-    expect(server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body).toEqual({ step: "first", skip: true, answers: { uses: [], hours: null } });
-    expect(server.state.member.answers.working_on).toBeNull();
-    store.stop();
-  });
-
   it.each([
     ["owner", true, "Bring a calendar, Todoist or notes"],
     ["member", true, "Bring notes"]
-  ])("offers the ways to bring things in this server has under the last question, as %s with Todoist set up: %s", async (role, todoist, label) => {
+  ])("offers the ways to bring things in this server has under what they work on, as %s with Todoist set up: %s", async (role, todoist, label) => {
     const connections = [
       { provider: "todoist", name: "Todoist", summary: "Tasks and projects", configured: todoist, settings: [], connection: null },
       { provider: "outlook_calendar", name: "Outlook Calendar", summary: "", configured: true, settings: [], connection: null }
@@ -637,9 +529,6 @@ describe("app", () => {
     await store.refresh();
     await wait();
     const link = () => [...container.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Bring "));
-    expect(link()).toBeUndefined();
-    fireEvent.click(button(container, "Skip"));
-    await wait();
     expect(link()?.textContent).toBe(label);
     fireEvent.click(link()!);
     await wait();
@@ -654,7 +543,7 @@ describe("app", () => {
     store.stop();
   });
 
-  it("starts each question in its answer box at the top of the page, and Ctrl+Enter answers it", async () => {
+  it("starts the second screen in its text box at the top of the page, and Ctrl+Enter goes on", async () => {
     const server = fakeServer({ onboarded: false });
     server.state.onboardingStep = "about";
     server.state.member = { at: 0, answers: { working_on: null, days: null, dropping: null, people: null }, follow_ups: {}, facts: [], done: false };
@@ -676,11 +565,13 @@ describe("app", () => {
     expect(heading(container)).toBe("What are you working on right now?");
     fireEvent.keyDown(box(), { key: "Enter", ctrlKey: true });
     await wait();
-    expect(heading(container)).toBe("What does a usual day hold?");
-    expect(document.activeElement).toBe(box());
-    expect(box().getAttribute("aria-labelledby")).toBe("onb-title");
+    expect(heading(container)).toBe("Light or dark?");
+    expect(focusedHeading()).toBe("Light or dark?");
     expect(top).toBe(0);
+    // Saved with the move, so a reload right away keeps it.
+    await wait();
     expect(server.state.member.answers.working_on).toBe("Thesis");
+    expect(server.state.member.projects).toEqual(["Thesis"]);
     store.stop();
   });
 
@@ -695,316 +586,97 @@ describe("app", () => {
     await store.refresh();
     await wait();
     fireEvent.click(button(container, "Next"));
-    expect(heading(container)).toBe("AI model (optional)");
+    expect(heading(container)).toBe("What are you working on right now?");
     await wait();
-    expect(heading(container)).toBe("Welcome, Ada");
+    expect(heading(container)).toBe("What will you use Aquamarine for?");
     expect(container.querySelector(".onboarding [role=alert]")?.textContent).toBe("Work end must be after work start");
     store.stop();
   });
 
-  it("removes the model it connected and turns AI off again when the person picks Skip for now", async () => {
-    const server = fakeServer({ onboarded: false });
-    server.state.onboardingStep = "model";
-    const ai = withAi(server);
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
+  // Finished setup, then connected a first model on this device.
+  function owing() {
+    const server = fakeServer();
+    Object.assign(server.me.account, { questions_pending: true });
+    Object.assign(server.me.user, { ai_enabled: true });
+    server.state.member = { at: 0, answers: { working_on: null, days: null, dropping: null, people: null }, follow_ups: {}, facts: [], done: true, owed: ["days", "dropping", "people"] };
+    return server;
+  }
+  async function questions(server: ReturnType<typeof fakeServer>, followUp: (body: any) => Response | object) {
+    const ai = withAi(server, followUp);
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true", asking: server.me.user.id }), { fetch: ai.fetch });
     const { container } = render(() => <App store={store} />);
     await store.refresh();
-    await wait();
-    expect(heading(container)).toBe("AI model (optional)");
-    expect(container.querySelector<HTMLInputElement>("input[name=onb-model]")!.checked).toBe(true);
+    await vi.waitFor(() => expect(heading(container)).toBe("What does a usual day hold?"));
+    return { ...ai, store, container };
+  }
 
-    fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Connect a model"))!.querySelector("input")!);
-    type(container, "Model", "claude-sonnet-5-5");
-    type(container, "API key", "sk-test");
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    expect(ai.calls.filter((c) => c.method !== "GET").map((c) => `${c.method} ${c.path}`)).toEqual(["PATCH /ai/settings", "POST /ai/providers", "POST /ai/providers/ap1/test"]);
-    expect(store.aiEnabled).toBe(true);
-    expect(heading(container)).not.toBe("AI model (optional)");
-
-    fireEvent.click(button(container, "Back"));
-    fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Skip for now"))!.querySelector("input")!);
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    expect(ai.settings).toEqual({ ai_enabled: false, providers: [] });
-    expect(store.aiEnabled).toBe(false);
-    store.stop();
-  });
-
-  it("asks one follow-up per answer with a model, draws its facts and sends the drafts the person adds", async () => {
-    const server = fakeServer({ onboarded: false });
-    server.state.onboardingStep = "model";
-    const soon = new Date();
-    soon.setMonth(soon.getMonth() + 4);
-    const ends = `${soon.getFullYear()}-${String(soon.getMonth() + 1).padStart(2, "0")}`;
-    const thesis = { question: "working_on", text: "Thesis, due soon", kind: "project", value: { name: "Thesis", ends } };
-    const unwritten = { question: "working_on", text: "Chapter 4 unwritten: methods, figures", kind: "note" };
-    const ai = withAi(server, {
-      followUp: (body) => (body.follow_ups.working_on
-        ? { follow_up: null, facts: [thesis, unwritten] }
-        : { follow_up: "Which parts of chapter 4 are still unwritten?", facts: [thesis] }),
-      draft: () => ({ tasks: [{ title: "Outline the methods section", minutes: 45, project: "Thesis" }, { title: "Book a van", minutes: 20, project: "Moving flat" }] })
-    });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
-    const { container } = render(() => <App store={store} />);
-    await store.refresh();
-    await wait();
-    fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Connect a model"))!.querySelector("input")!);
-    type(container, "Model", "claude-sonnet-5-5");
-    type(container, "API key", "sk-test");
-    fireEvent.click(button(container, "Next"));
-    await wait();
+  it("asks the three questions after a model is connected, one follow-up per answer, and sends them once", async () => {
+    const server = owing();
+    const lab = { question: "days", text: "Lab on Tuesdays", kind: "note" };
+    const { store, container } = await questions(server, (body) => ({ follow_up: body.follow_ups.days ? null : "Which days are you in the lab?", facts: [lab] }));
+    expect(container.querySelectorAll(".onb-dots li")).toHaveLength(3);
     expect(container.textContent).toContain("Answers are sent to api.anthropic.com to write follow-ups.");
-
-    fireEvent.input(container.querySelector("textarea")!, { target: { value: "thesis, chapter 4. due soon" } });
+    fireEvent.input(container.querySelector("textarea")!, { target: { value: "lab" } });
     fireEvent.click(button(container, "Next"));
     await wait();
-    expect(heading(container)).toBe("Which parts of chapter 4 are still unwritten?");
-    expect(container.querySelector(".onb-said")?.textContent).toBe("thesis, chapter 4. due soon");
-    // A project with an end month is a bar on the month ruler.
-    const bar = container.querySelector(".pp-ruler .pp-bar")!;
-    expect(bar.textContent).toBe("Thesis");
-
-    // Back to the question and on to the follow-up again: nothing is drawn twice.
-    fireEvent.click(button(container, "Back"));
-    expect(heading(container)).toBe("What are you working on right now?");
-    expect(container.querySelector("textarea")!.value).toBe("thesis, chapter 4. due soon");
+    expect(heading(container)).toBe("Which days are you in the lab?");
+    expect(container.querySelector(".onb-said")?.textContent).toBe("lab");
+    fireEvent.input(container.querySelector("textarea")!, { target: { value: "Tuesdays" } });
     fireEvent.click(button(container, "Next"));
     await wait();
-    expect(container.querySelector(".pp-ruler .pp-bar")).toBe(bar);
-
-    fireEvent.input(container.querySelector("textarea")!, { target: { value: "methods and figures" } });
-    fireEvent.click(button(container, "Next"));
+    expect(container.querySelector(".pp-memory")?.textContent).toBe("Lab on Tuesdays");
+    fireEvent.click(button(container, "Skip"));
     await wait();
-    expect(heading(container)).toBe("What does a usual day hold?");
-    expect(container.querySelector(".pp-memory")?.textContent).toBe("Chapter 4 unwritten: methods, figures");
-    fireEvent.click(button(container, "Remove Chapter 4 unwritten: methods, figures"));
-    expect(container.querySelector(".pp-memory")).toBeNull();
-    for (let i = 0; i < 3; i++) fireEvent.click(button(container, "Skip"));
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    expect(heading(container)).toBe("Projects");
-    expect(ai.calls.find((c) => c.path === "/onboarding/draft_tasks")?.body.projects).toEqual(["Thesis"]);
-    fireEvent.click(container.querySelectorAll<HTMLButtonElement>(".onb-draft button")[1]);
-    fireEvent.click(button(container, "Open Today"));
-    await wait(50);
+    expect(heading(container)).toBe("Who do you deal with most?");
+    fireEvent.click(button(container, "Skip"));
+    await vi.waitFor(() => expect(container.querySelector(".app")).not.toBeNull());
     const finish = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
-    // A draft whose project is not one being made goes without one.
-    expect(finish.tasks).toEqual([{ title: "Book a van", minutes: 20, project: null }]);
-    expect(finish.member.follow_ups).toEqual({ working_on: { question: "Which parts of chapter 4 are still unwritten?", answer: "methods and figures" }, days: null, dropping: null, people: null });
-    expect(finish.member.facts).toEqual([thesis]);
+    expect(finish).toEqual({ step: "questions", member: {
+      at: 3, answers: { working_on: null, days: "lab", dropping: null, people: null }, facts: [lab],
+      follow_ups: { working_on: null, days: { question: "Which days are you in the lab?", answer: "Tuesdays" }, dropping: null, people: null }
+    } });
+    expect(store.needsQuestions).toBe(false);
     store.stop();
   });
 
-  it("draws a project or fact the model restates under a later question once, and a project can be removed", async () => {
-    const server = fakeServer({ onboarded: false });
-    server.state.onboardingStep = "model";
-    const hours = { question: "working_on", text: "Needs to spend at least 1-2 hours every day answering questions and resolving bugs.", kind: "note" };
-    const projects = [
-      { question: "working_on", text: "Runs Voyage", kind: "project", value: { name: "voyage (ysws program)" } },
-      { question: "working_on", text: "Builds Aquamarine", kind: "project", value: { name: "aquamarine second brain app" } }
-    ];
-    const ai = withAi(server, {
-      followUp: (body) => (body.question === "working_on"
-        ? { follow_up: null, facts: [...projects, hours] }
-        : { follow_up: null, facts: [
-          { question: "days", text: "Voyage", kind: "project", value: { name: "Voyage (YSWS program)" } },
-          { question: "days", text: "Aquamarine", kind: "project", value: { name: "aquamarine second brain app" } },
-          { question: "days", text: "Needs at least 1-2 hours every day to answer questions and resolve bugs.", kind: "note" },
-          { question: "days", text: "Lab on Tuesdays", kind: "note" },
-          { question: "days", text: "Sam runs the lab", kind: "person", value: { name: "Sam", role: "lab lead" } },
-          { question: "days", text: "Sam again", kind: "person", value: { name: "sam" } }
-        ] })
-    });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
+  it("leaves another device of the person on what it shows", async () => {
+    const server = owing();
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: server.fetch });
     const { container } = render(() => <App store={store} />);
     await store.refresh();
-    await wait();
-    fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Connect a model"))!.querySelector("input")!);
-    type(container, "Model", "claude-sonnet-5-5");
-    type(container, "API key", "sk-test");
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    fireEvent.input(container.querySelector("textarea")!, { target: { value: "voyage, aquamarine" } });
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    fireEvent.input(container.querySelector("textarea")!, { target: { value: "bugs and questions, lab on tuesdays" } });
-    fireEvent.click(button(container, "Next"));
-    await wait();
-
-    const days = ai.calls.filter((c) => c.path === "/onboarding/follow_up").at(-1)!;
-    expect(days.body.facts).toEqual([...projects, hours]);
-    const chips = () => [...container.querySelectorAll(".pp-bar")].map((b) => b.textContent);
-    expect(chips()).toEqual(["voyage (ysws program)", "aquamarine second brain app"]);
-    expect([...container.querySelectorAll(".pp-memory span")].map((s) => s.textContent)).toEqual([hours.text, "Lab on Tuesdays"]);
-
-    fireEvent.click(button(container, "Remove voyage (ysws program)"));
-    expect(chips()).toEqual(["aquamarine second brain app"]);
-    fireEvent.click(button(container, "Remove aquamarine second brain app"));
-    // Not the answer's own lines in their place.
-    expect(chips()).toEqual([]);
-    expect([...container.querySelectorAll(".pp-who span")].map((s) => s.textContent)).toEqual(["Samlab lead"]);
-    fireEvent.click(button(container, "Remove Sam"));
-    expect(container.querySelector(".pp-who")).toBeNull();
-    await wait();
-    const saved = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").at(-1)!.body;
-    expect(saved.member.facts.map((f: { text: string }) => f.text)).toEqual([hours.text, "Lab on Tuesdays"]);    store.stop();
-  });
-
-  it("keeps drafted tasks on a renamed or removed project, and keeps the drafts, picks and project names across a reload", async () => {
-    const server = fakeServer({ onboarded: false });
-    server.state.onboardingStep = "model";
-    const ai = withAi(server, {
-      followUp: () => ({ follow_up: null, facts: [
-        { question: "working_on", text: "Thesis", kind: "project", value: { name: "Thesis" } },
-        { question: "working_on", text: "Moving", kind: "project", value: { name: "Moving flat" } }
-      ] }),
-      draft: () => ({ tasks: [{ title: "Outline the methods section", minutes: 45, project: "Thesis" }, { title: "Book a van", minutes: 20, project: "Moving flat" }] })
-    });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
-    const { container, unmount } = render(() => <App store={store} />);
-    await store.refresh();
-    await wait();
-    fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Connect a model"))!.querySelector("input")!);
-    type(container, "Model", "claude-sonnet-5-5");
-    type(container, "API key", "sk-test");
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    fireEvent.input(container.querySelector("textarea")!, { target: { value: "thesis and moving flat" } });
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    for (let i = 0; i < 3; i++) fireEvent.click(button(container, "Skip"));
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    expect(heading(container)).toBe("Projects");
-    const labels = () => [...container.querySelectorAll(".onb-draft small")].map((s) => s.textContent);
-    expect(labels()).toEqual(["Thesis, 45 min", "Moving flat, 20 min"]);
-
-    fireEvent.input(container.querySelector("input[aria-label='Project 1']")!, { target: { value: "PhD thesis" } });
-    fireEvent.click(button(container, "Remove Moving flat"));
-    expect(labels()).toEqual(["PhD thesis, 45 min", "20 min"]);
-    fireEvent.click(container.querySelectorAll<HTMLButtonElement>(".onb-draft button")[0]);
-    await wait();
-    expect(server.state.member.drafts).toEqual([{ title: "Outline the methods section", minutes: 45, project: "PhD thesis" }, { title: "Book a van", minutes: 20, project: null }]);
-    expect(server.state.member.added).toEqual([0]);
-    expect(server.state.member.projects).toEqual(["PhD thesis"]);
-
-    // A reload shows the same drafts and picks without drafting again.
-    unmount();
+    await vi.waitFor(() => expect(container.querySelector(".app")).not.toBeNull());
     store.stop();
-    const again = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
-    const reloaded = render(() => <App store={again} />);
-    await again.refresh();
-    await wait();
-    expect(heading(reloaded.container)).toBe("Projects");
-    expect([...reloaded.container.querySelectorAll(".onb-draft.added > span")].map((s) => s.firstChild?.textContent)).toEqual(["Outline the methods section"]);
-    expect([...reloaded.container.querySelectorAll<HTMLInputElement>("input[aria-label^='Project']")].map((i) => i.value)).toEqual(["PhD thesis"]);
-    expect([...reloaded.container.querySelectorAll(".onb-draft small")].map((s) => s.textContent)).toEqual(["PhD thesis, 45 min", "20 min"]);
-    expect(ai.calls.filter((c) => c.path === "/onboarding/draft_tasks")).toHaveLength(1);
-    again.stop();
   });
 
   it("asks a new follow-up when an answer changes, without the old one's answer", async () => {
-    const server = fakeServer({ onboarded: false });
-    server.state.onboardingStep = "model";
-    const ai = withAi(server, {
-      followUp: (body) => {
-        const said = String(body.answers.working_on);
-        const answered = body.follow_ups.working_on?.answer;
-        return { follow_up: `When is the ${said} due?`, facts: [{ question: "working_on", text: said, kind: "project", value: { name: said, ...(answered && { ends: "2027-05" }) } }] };
-      }
-    });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
-    const { container } = render(() => <App store={store} />);
-    await store.refresh();
-    await wait();
-    fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Connect a model"))!.querySelector("input")!);
-    type(container, "Model", "claude-sonnet-5-5");
-    type(container, "API key", "sk-test");
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    fireEvent.input(container.querySelector("textarea")!, { target: { value: "thesis" } });
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    fireEvent.input(container.querySelector("textarea")!, { target: { value: "in May" } });
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    expect(heading(container)).toBe("What does a usual day hold?");
-
+    const { store, container, calls } = await questions(owing(), (body) => ({ follow_up: `When is the ${body.answers.days}?`, facts: [] }));
+    const say = async (text: string) => {
+      fireEvent.input(container.querySelector("textarea")!, { target: { value: text } });
+      fireEvent.click(button(container, "Next"));
+      await wait();
+    };
+    await say("lab");
+    await say("Tuesday");
+    expect(heading(container)).toBe("What do you keep losing track of?");
     fireEvent.click(button(container, "Back"));
-    expect(heading(container)).toBe("When is the thesis due?");
+    expect(heading(container)).toBe("When is the lab?");
     fireEvent.click(button(container, "Back"));
-    fireEvent.input(container.querySelector("textarea")!, { target: { value: "garden" } });
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    expect(ai.calls.filter((c) => c.path === "/onboarding/follow_up").at(-1)!.body.follow_ups).toEqual({});
-    expect(heading(container)).toBe("When is the garden due?");
-    expect([...container.querySelectorAll(".pp-bar")].map((b) => b.textContent)).toEqual(["garden"]);
-    store.stop();
-  });
-
-  it("offers a joining member with a model their drafted first tasks after the last question, without projects", async () => {
-    const server = fakeServer({ setupPending: true, role: "member" });
-    const ai = withAi(server, {
-      followUp: () => ({ follow_up: null, facts: [] }),
-      draft: () => ({ tasks: [{ title: "Read the grant call", minutes: 30, project: "Grant" }, { title: "Ask Sam for last year's report", minutes: 15, project: null }] })
-    });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
-    const { container } = render(() => <App store={store} />);
-    await store.refresh();
-    await vi.waitFor(() => expect(heading(container)).toBe("AI model (optional)"));
-    fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Connect a model"))!.querySelector("input")!);
-    type(container, "Model", "claude-sonnet-5-5");
-    type(container, "API key", "sk-test");
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    fireEvent.input(container.querySelector("textarea.onb-answer")!, { target: { value: "Grant report" } });
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    for (let i = 0; i < 2; i++) fireEvent.click(button(container, "Skip"));
-    expect(container.textContent).toContain("Next sends your answers to api.anthropic.com to draft first tasks.");
-    fireEvent.click(button(container, "Skip"));
-    await wait();
-    expect(heading(container)).toBe("First tasks");
-    expect(ai.calls.find((c) => c.path === "/onboarding/draft_tasks")?.body.projects).toEqual([]);
-    // Only the drafts: no projects to make and no sample content in a workspace someone else set up.
-    expect(container.querySelector("input[aria-label^='Project']")).toBeNull();
-    expect(container.textContent).not.toContain("Add sample tasks and notes");
-    expect([...container.querySelectorAll(".onb-draft > span")].map((s) => s.firstChild?.textContent)).toEqual(["Read the grant call", "Ask Sam for last year's report"]);
-    fireEvent.click(container.querySelectorAll<HTMLButtonElement>(".onb-draft button")[0]);
-    fireEvent.click(button(container, "Open Today"));
-    await vi.waitFor(() => expect(container.querySelector(".app")).not.toBeNull());
-    const patches = server.state.requests.filter((r) => r.path === "/onboarding" && r.method === "PATCH").map((r) => r.body);
-    expect(patches.filter((b) => "at" in b || "answers" in b)).toEqual([]);
-    const finish = patches.at(-1)!;
-    expect(Object.keys(finish).sort()).toEqual(["member", "step", "tasks"]);
-    expect(finish.tasks).toEqual([{ title: "Read the grant call", minutes: 30, project: null }]);
+    await say("gym");
+    expect(calls.filter((c) => c.path === "/onboarding/follow_up").at(-1)!.body.follow_ups).toEqual({});
+    expect(heading(container)).toBe("When is the gym?");
     store.stop();
   });
 
   it("goes on without the model when it cannot be reached", async () => {
-    const server = fakeServer({ onboarded: false });
-    server.state.onboardingStep = "model";
-    const ai = withAi(server, { followUp: () => new Response(JSON.stringify({ error: "claude-sonnet-5-5 could not be reached" }), { status: 502, headers: { "Content-Type": "application/json" } }) });
-    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1", signin_github: "true" }), { fetch: ai.fetch });
-    const { container } = render(() => <App store={store} />);
-    await store.refresh();
-    await wait();
-    fireEvent.click([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Connect a model"))!.querySelector("input")!);
-    type(container, "Model", "claude-sonnet-5-5");
-    type(container, "API key", "sk-test");
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    fireEvent.input(container.querySelector("textarea")!, { target: { value: "Thesis\nMoving flat" } });
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    expect(heading(container)).toBe("What does a usual day hold?");
-    expect(container.textContent).toContain("claude-sonnet-5-5 could not be reached. Setup continues with your answers.");
-    expect([...container.querySelectorAll(".pp-bar")].map((b) => b.textContent)).toEqual(["Thesis", "Moving flat"]);
-    fireEvent.input(container.querySelector("textarea")!, { target: { value: "lab" } });
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    expect(ai.calls.filter((c) => c.path === "/onboarding/follow_up")).toHaveLength(1);
+    const { store, container, calls } = await questions(owing(), () => new Response(JSON.stringify({ error: "no" }), { status: 502, headers: { "Content-Type": "application/json" } }));
+    for (const text of ["lab", "bills"]) {
+      fireEvent.input(container.querySelector("textarea")!, { target: { value: text } });
+      fireEvent.click(button(container, "Next"));
+      await wait();
+    }
+    expect(heading(container)).toBe("Who do you deal with most?");
+    expect(container.textContent).toContain("Claude could not be reached. Your answers are kept.");
+    expect(calls.filter((c) => c.path === "/onboarding/follow_up")).toHaveLength(1);
     store.stop();
   });
 
@@ -1020,8 +692,8 @@ describe("app", () => {
     await store.createWorkspace("Thesis");
     await wait();
     expect(server.state.requests.find((r) => r.method === "POST" && r.path === "/accounts")?.body).toEqual({ name: "Thesis", timezone: "Australia/Sydney" });
-    expect(heading(container)).toBe("Welcome, Ada");
-    expect(container.querySelector(".setup-steps li[aria-current='step']")?.textContent).toBe("Set up, 1 of 5");
+    expect(heading(container)).toBe("What will you use Aquamarine for?");
+    expect(container.querySelector(".setup-steps li[aria-current='step']")?.textContent).toBe("Set up, 1 of 3");
     expect([...container.querySelectorAll("label")].find((l) => l.textContent?.startsWith("Early weekdays"))!.querySelector("input")!.checked).toBe(true);
     fireEvent.click(button(container, "Change days, time zone or week start"));
     expect([...container.querySelectorAll<HTMLInputElement>("input[type=time]")].map((i) => i.value)).toEqual(["07:00", "15:00"]);
@@ -1029,16 +701,9 @@ describe("app", () => {
     fireEvent.click(button(container, "Next"));
     await wait();
     expect(server.state.requests.find((r) => r.path === "/onboarding" && r.body.step === "workday")?.body.preferences).toMatchObject({ work_start: "07:00", work_end: "15:00", timezone: "Australia/Sydney" });
-    expect(heading(container)).toBe("AI model (optional)");
-    fireEvent.click(button(container, "Next"));
-    for (const q of ["What are you working on right now?", "What does a usual day hold?", "What do you keep losing track of?", "Who do you deal with most?"]) {
-      expect(heading(container)).toBe(q);
-      fireEvent.click(button(container, "Skip"));
-    }
-    expect(heading(container)).toBe("Appearance");
-    fireEvent.click(button(container, "Next"));
-    await wait();
-    expect(heading(container)).toBe("Projects");
+    expect(heading(container)).toBe("What are you working on right now?");
+    fireEvent.click(button(container, "Skip"));
+    expect(heading(container)).toBe("Light or dark?");
 
     server.me.account = { ...server.me.account, id: "a1", name: "Personal", onboarded: true };
     fireEvent.click(button(container, "Back to Personal"));
