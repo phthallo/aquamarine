@@ -3,7 +3,7 @@
 // so that the card in Needs you, in the chat and in a thread are the same one.
 import { batch, createSignal, untrack, type Signal } from "solid-js";
 import { ApiError } from "./api";
-import type { Channels, Finished, Question, TaskChange } from "./channels";
+import { picksOf, type Channels, type Finished, type Question, type TaskChange } from "./channels";
 import { quoteTitle } from "./needs";
 import { errorText } from "./notify";
 import type { Store } from "./store";
@@ -17,7 +17,8 @@ export const workItem = (work: Finished): Item => ({ id: work.id, version: work.
 // Why a row wasn't sent. With `seen`, the changed task that the member can send it
 // for all the same.
 export interface NotSent { why?: string; changes?: TaskChange[]; seen?: string }
-interface Mark { ticked: Signal<boolean>; refused: Signal<NotSent | null>; replying: Signal<boolean>; version: number; listed?: boolean; request?: { of: string; id: string } }
+// `open`: a part of the plan's sheet waits for a press.
+interface Mark { ticked: Signal<boolean>; refused: Signal<NotSent | null>; replying: Signal<boolean>; open: Signal<boolean>; version: number; listed?: boolean; request?: { of: string; id: string } }
 // What was decided last, for the line that has its Undo.
 export interface Done { text: string; undo: () => Promise<unknown>; undoes: () => boolean }
 
@@ -37,7 +38,7 @@ export class Deck {
 
   mark(item: Item, late = false) {
     let mark = this.marks.get(item.id);
-    if (!mark) this.marks.set(item.id, mark = { ticked: createSignal(!late && clean(item)), refused: createSignal<NotSent | null>(null), replying: createSignal(false), version: item.version });
+    if (!mark) this.marks.set(item.id, mark = { ticked: createSignal(!late && clean(item)), refused: createSignal<NotSent | null>(null), replying: createSignal(false), open: createSignal(!!item.plan?.sheet), version: item.version });
     return mark;
   }
 
@@ -72,12 +73,13 @@ export class Deck {
     const { version } = item, text = "text" in answer ? answer.text : undefined;
     // Words are sent for a changed task too, once the row said what changed.
     const seen = anyway || text !== undefined ? untrack(mark.refused[0])?.seen : undefined;
-    this.sent.add(item.id);
-    const body = { version, request_id: this.request(mark, JSON.stringify([version, seen, text])), ...(seen && { task_version: seen }) };
     const { generation } = this.store;
+    const picks = item.plan && text === undefined ? await picksOf(this.channels, item.plan) : undefined;
+    this.sent.add(item.id);
+    const body = { version, request_id: this.request(mark, JSON.stringify([version, seen, text, picks])), ...(seen && { task_version: seen }) };
     let plan: Question | undefined;
     try {
-      if (item.plan) plan = await this.store.api.post<Question>(`/channels/questions/${item.id}/answer`, { ...body, ...(text === undefined ? { choice: 0 } : { text }) });
+      if (item.plan) plan = await this.store.api.post<Question>(`/channels/questions/${item.id}/answer`, { ...body, ...(text === undefined ? { choice: 0, ...(picks && { picks }) } : { text }) });
       else await this.store.api.post(`/channels/checks/${item.id}`, { ...body, ...(text === undefined ? { done: true } : { text }) });
     } catch (e) {
       if (this.store.stale(generation)) return false;

@@ -10,7 +10,7 @@ import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
 import { IconButton } from "~/ui/icon-button";
 import { COARSE } from "~/ui/responsive";
-import { addTasks, axisOf, busyOn, chosen, CHOICE, fits, follow, followReply, isAdded, openQuestions, passed, pickedName, press, readSheet, refetch, SLIDER, sheetKey, sheetNow, sliderAt, spanOf, takeBackTasks, toAdd, whoIs, whoOf, wordsOf, type Named, type ReadSheet } from "../answer_sheet";
+import { addTasks, axisOf, busyOn, chosen, CHOICE, fits, follow, followReply, held, isAdded, openQuestions, passed, pickedName, press, readSheet, refetch, SLIDER, sheetKey, sheetNow, sliderAt, spanOf, takeBackTasks, toAdd, whoIs, whoOf, wordsOf, type Named, type ReadSheet } from "../answer_sheet";
 import { fmtDate, fmtTimeOfDay, localDay } from "../format";
 import { plainText } from "../markdown";
 import { change, type SheetNeed } from "../needs";
@@ -89,7 +89,7 @@ export function Sheet(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; 
   const [el, setEl] = createSignal<HTMLElement>();
   const can = () => !props.past;
   const folded = () => foldedOn(store()).includes(props.run.id);
-  const used = () => untrack(() => writeTo(props.store, props.run));
+  const used = () => untrack(() => { if (!held(props.run)) writeTo(props.store, props.run); });
   // What the arrow keys are on is sent once the focus leaves the group, as Needs
   // you gives way to its next card when the last part is filled.
   const [arrowed, setArrowed] = createSignal<{ store: Store; generation: number; run: AiRun; part: string; value: string } | null>(null);
@@ -101,7 +101,7 @@ export function Sheet(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; 
   const send = (to: Store, run: AiRun, part: string, value: string | number, filled?: (undo: () => void) => void) => {
     const before = sheetNow(to, run);
     if (!before || !fits(before, part, value) || before.picks?.[part]?.value === value) return;
-    const id = press(to, run.id, { part, value }), now = sheetNow(to, run), plan = now && readSheet(now);
+    const id = press(to, run, { part, value }), now = sheetNow(to, run), plan = now && readSheet(now);
     if (plan && !openQuestions(to, now, plan).length) filled?.(() => undo(id));
     void attempt(() => follow(to, run, before));
   };
@@ -123,17 +123,17 @@ export function Sheet(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; 
   };
   const undo = (id: string) => {
     const { store: to, run } = props, before = sheetNow(to, run)!;
-    press(to, run.id, { undo: id });
+    press(to, run, { undo: id });
     void attempt(() => follow(to, run, before));
     used();
   };
-  if (untrack(can)) {
+  onCleanup(() => settle());
+  if (untrack(() => can() && !held(props.run))) {
     createPlace(PAST, el, () => [sheetKey(props.run.id)]);
     const again = () => void refetch(props.store, props.run.id);
     props.store.sheetWatch.add(again);
     onCleanup(() => props.store.sheetWatch.delete(again));
     onMount(() => { if (props.store.sheets.has(props.run.id)) again(); });
-    onCleanup(() => settle());
     createEffect(() => { const at = el(); if (at) drawn.set(at, () => { fold(props.store, props.run.id, false); used(); }); });
     // The next line goes on with what was just asked.
     createEffect(() => { if (store() && read() && props.run.status === "done" && justAsked(props.store, props.run)) used(); });
@@ -270,11 +270,13 @@ function Parts(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; run: Ai
     setOpen(next);
     setAsking(on ? id : asking() === id ? null : asking());
   });
+  // The AI answers about its own sheets only, and an agent's card has "Reply".
+  const asks = () => props.can && !held(props.run);
   // Words that weren't sent, or are being read, are in sight again after a reload.
   const found = new Set<string>();
   createEffect(() => {
     store();
-    for (const { id } of props.can ? props.read.list?.items ?? [] : []) {
+    for (const { id } of asks() ? props.read.list?.items ?? [] : []) {
       const draft = askedOf(props.store, props.run, id);
       if (found.has(id) || !draft || !(untrack(draft.words[0]).trim() || draft.sent.length)) continue;
       found.add(id);
@@ -289,7 +291,7 @@ function Parts(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; run: Ai
     setAsking(null);
     queueMicrotask(() => { if (!document.activeElement || document.activeElement.matches("body, h1")) list?.children[Math.min(at, ids.length - 1)]?.querySelector<HTMLElement>(".asheet-thing")?.focus({ preventScroll: true }); });
   }));
-  const ask = (id: string): Ask | undefined => (props.can && store().aiEnabled ? {
+  const ask = (id: string): Ask | undefined => (asks() && store().aiEnabled ? {
     run: props.run, open: open().has(id), field: asking() === id, show: (on) => { found.add(id); show(id, on); if (on) props.used(); }
   } : undefined);
   return (

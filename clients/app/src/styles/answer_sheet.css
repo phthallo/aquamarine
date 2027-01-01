@@ -76,9 +76,15 @@ button.asheet-thing[aria-expanded="true"] { font-weight: 600; }
 }
 .ai-answer:has(.answer-sheet) { max-height: min(70dvh, 640px); }
 /* In a card that has its own edge, the sheet has none. */
-.needs-card > .answer-sheet { max-width: none; margin: 0; padding: 0; background: none; box-shadow: none; }
+:is(.needs-card, .channel-card, .card-text) > .answer-sheet { max-width: none; margin: 0; padding: 0; background: none; box-shadow: none; }
+.card-text > .answer-sheet { margin-top: 8px; }
+/* Above a channel's writing box it scrolls between the question and the buttons. */
+.ask-above > .answer-sheet { flex-shrink: 1; min-height: 120px; margin: -4px; padding: 4px; overflow-y: auto; overscroll-behavior: contain; background: linear-gradient(var(--surface), var(--surface)) bottom / 100% 1px no-repeat local, linear-gradient(var(--line-strong), var(--line-strong)) bottom / 100% 1px no-repeat; }
+.ask-above:has(> .answer-sheet) > .ask-text { flex-shrink: 0; }
+/* The chat behind it stays in view. */
+.channel-card.ask-above:has(> .answer-sheet) { max-height: 55cqh; }
 :root[data-eink="on"] .answer-sheet { border-color: var(--ink); box-shadow: none; }
-:root[data-eink="on"] .needs-card > .answer-sheet { border-color: transparent; }
+:root[data-eink="on"] :is(.needs-card, .channel-card, .card-text) > .answer-sheet { border-color: transparent; }
 :root[data-eink="on"] .asheet-bar { border-color: #000; background: #fff; color: #000; }
 :root[data-eink="on"] .asheet-busy { border: 1px dashed #000; color: #000; }
 :root[data-eink="on"] .asheet-day[aria-checked="true"] { outline: 2px solid #000; outline-offset: -2px; background: #fff; color: #000; }

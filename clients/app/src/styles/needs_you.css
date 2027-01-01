@@ -34,7 +34,7 @@
 .needs-box > .needs-card + .needs-card { margin-top: 16px; }
 .needs-box .needs-from { font-size: var(--text-sm); color: var(--ink-2); }
 .needs-box :is(.uc-set[data-layout="foot"], .uc-items) { gap: 12px; }
-.needs .needs-box :is(.uc-label, .needs-question, .stuck-title, .reply-title, .asheet-title, .needs-text) { font-size: var(--text-3xl); line-height: calc(28px * var(--text-scale)); font-weight: 600; }
+.needs .needs-box :is(.uc-label, .needs-question, .stuck-title, .reply-title, .needs-text), .needs .needs-box .needs-card:not([data-state]) .asheet-title { font-size: var(--text-3xl); line-height: calc(28px * var(--text-scale)); font-weight: 600; }
 .needs-box .needs-card.needs-small { flex-wrap: wrap; gap: 12px 8px; padding: 0; }
 .needs-box .needs-small > :is(.needs-text, .needs-from) { flex-basis: 100%; }
 .needs-box .needs-small :is(.needs-detail, .needs-open-note) { margin-top: 8px; font-size: var(--text-base); line-height: calc(20px * var(--text-scale)); font-weight: 400; }
