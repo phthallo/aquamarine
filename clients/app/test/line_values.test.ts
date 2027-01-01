@@ -96,11 +96,11 @@ describe("calculator lines", () => {
 
   // On Tuesday 3 November 2026: Sydney is UTC+11, London UTC+0.
   it.each([
-    ["3pm sydney in london", "4:00 AM"],
-    ["11pm london in tokyo", "8:00 AM Wed"],
-    ["15:00 utc in perth", "11:00 PM"],
-    ["8 am san francisco in delhi", "9:30 PM"],
-    ["12am sydney in london", "1:00 PM Mon"]
+    ["3pm sydney in london", "04:00"],
+    ["11pm london in tokyo", "08:00 Wed"],
+    ["15:00 utc in perth", "23:00"],
+    ["8 am san francisco in delhi", "21:30"],
+    ["12am sydney in london", "13:00 Mon"]
   ])("%s gives %s", (line, answer) => {
     expect(shown(line)?.replace(/\s/g, " ")).toBe(answer);
   });

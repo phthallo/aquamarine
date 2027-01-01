@@ -2,6 +2,8 @@
 // the time zones the device's Intl knows. Places are the cities in zone
 // names ("Australia/Perth" is "perth") and a few cities that name none.
 
+import { fmtTime, workspaceTimeOfDay } from "../format";
+
 const ALIASES: Record<string, string> = {
   utc: "UTC", gmt: "UTC",
   "san francisco": "America/Los_Angeles", seattle: "America/Los_Angeles",
@@ -65,7 +67,7 @@ export function convertTime(expr: string, today: string, tag: string): string | 
   let at = wall - offset(from, wall);
   at = wall - offset(from, at);
   try {
-    const time = new Intl.DateTimeFormat(tag, { timeZone: to, hour: "numeric", minute: "2-digit" }).format(at);
+    const time = workspaceTimeOfDay(fmtTime(new Date(at).toISOString(), "24h", to));
     if (localDay(to, at) === localDay(from, at)) return time;
     return `${time} ${new Intl.DateTimeFormat(tag, { timeZone: to, weekday: "short" }).format(at)}`;
   } catch {

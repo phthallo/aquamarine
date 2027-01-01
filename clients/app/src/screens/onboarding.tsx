@@ -114,7 +114,7 @@ function LookButton(props: { preset: Preset; label: string; pressed: boolean; on
       onClick={() => props.onClick()}
     >
       <span class="onb-look-picture" aria-hidden="true"><span><b>Today</b><i /><i /><i /></span></span>
-      <span class="onb-look-name">{props.label}<Show when={props.pressed}><Check size={14} aria-hidden="true" /></Show></span>
+      <span class="onb-look-name">{props.label}<Show when={props.pressed}><Check size={12} aria-hidden="true" /></Show></span>
     </button>
   );
 }
@@ -422,7 +422,7 @@ export function Onboarding(props: { store: Store }) {
                       <input type="radio" name="onb-hours" checked={hours() === h.id} onChange={() => pickHours(h.id)} />
                       <Show when={hours() === h.id}><Check size={12} aria-hidden="true" /></Show>
                       {h.label}
-                      <span class="onb-time">{fmtTimeOfDay(h.work_start, timeFormat())}–{fmtTimeOfDay(h.work_end, timeFormat())}</span>
+                      <span class="onb-time">{fmtTimeOfDay(h.work_start, timeFormat())} – {fmtTimeOfDay(h.work_end, timeFormat())}</span>
                     </label>
                   )}</For>
                 </div>
