@@ -12,6 +12,7 @@ import { ApiError } from "../api";
 import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
 import { NoticeRow, type NoticeSource } from "~/ui/notice-row";
+import { bulkWithUndo } from "~/ui/proposal-item";
 import { Tabs } from "~/ui/tabs";
 import { WorkList } from "~/ui/work-row";
 import { attempt, errorText, notice } from "../notify";
@@ -211,8 +212,9 @@ function OfferRow(props: { store: Store; offer: AiAction }) {
     const { ai } = props.store;
     if (ai.bulks.get(key(offer))?.running) return false;
     const here = ai.fromHere();
-    const failed = await ai.bulk(key(offer), [offer], verb);
+    await bulkWithUndo(props.store, key(offer), [offer], verb);
     if (!here()) return false;
+    const failed = ai.bulks.get(key(offer))?.failed ?? [];
     if (failed.length) notice({ kind: "failed", text: failed[0].error });
     return failed.length === 0;
   };
@@ -221,7 +223,7 @@ function OfferRow(props: { store: Store; offer: AiAction }) {
     const { offer } = props;
     const { name, title } = words();
     const text = tool() ? `Accepted “${title}”` : `${name} saves without asking`;
-    if (await decide(offer, "apply")) notice({ text, undo: { run: () => decide(offer, "undo") } });
+    if (await decide(offer, "apply")) notice({ text, action: { label: "Undo", run: () => void decide(offer, "undo") } });
   };
   const dismiss = async () => {
     const { offer } = props;

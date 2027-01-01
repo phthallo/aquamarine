@@ -17,15 +17,17 @@ export function heldReason(action: AiAction) {
 }
 
 // `store.ai.bulk`, with an accepted set as one entry on the Ctrl+Z list.
-// `before` is awaited first, as in `decideWithUndo`.
-export async function bulkWithUndo(store: Store, key: string, actions: AiAction[], verb: BulkVerb, retry = false, before?: () => Promise<unknown>): Promise<void> {
+// `before` is awaited first, as in `decideWithUndo`. Answers false when the
+// Undo on that list failed, which has said why.
+export async function bulkWithUndo(store: Store, key: string, actions: AiAction[], verb: BulkVerb, retry = false, before?: () => Promise<unknown>): Promise<boolean | void> {
   const here = store.ai.fromHere()
   if (verb === "undo" || retry) await accepting.get(key)?.catch(() => {})
   if (store.ai.bulks.get(key)?.running || accepting.has(key)) return
   const undo = verb === "undo" && undos.get(idsOf(actions))
-  if (undo) return void await undo()
+  if (undo) return undo()
+  // Without `before` it runs at once, so a second press finds it running.
   const run = async () => {
-    await before?.()
+    if (before) await before()
     if (here()) await store.ai.bulk(key, actions, verb, retry)
   }
   if (verb !== "apply") return run()
