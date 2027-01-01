@@ -21,8 +21,8 @@
 .asheet-axis > span:first-child { justify-content: flex-start; }
 .asheet-axis > span:last-child { justify-content: flex-end; }
 .asheet-day { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center; box-sizing: border-box; min-height: 40px; padding: 5px 8px; border: 0; border-radius: var(--radius); background: none; color: var(--ink); font: inherit; text-align: start; cursor: pointer; }
-.asheet-day:hover:enabled { background: var(--state-hover); }
-.asheet-day[aria-checked="true"] { background: var(--selected); color: var(--selected-foreground); font-weight: 600; }
+@media (hover: hover) { .asheet-day:enabled:not([aria-checked="true"]):hover { background: var(--state-hover); } }
+.asheet-day[aria-checked="true"] { font-weight: 600; }
 .asheet-day:disabled { cursor: default; }
 .asheet-day:disabled[aria-checked="false"] { color: var(--ink-3); }
 .asheet-dot { flex: none; box-sizing: border-box; width: 14px; height: 14px; margin-right: 8px; border: 1.5px solid var(--line-strong); border-radius: 50%; }
@@ -52,7 +52,6 @@ button.asheet-thing[aria-expanded="true"] { font-weight: 600; }
 .asheet-names { display: flex; flex: 1 0 100%; flex-direction: column; min-width: 0; overflow: hidden; border-radius: 10px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .asheet-names > button { justify-content: flex-start; width: 100%; min-height: 36px; border: 0; border-radius: 0; background: none; }
 .asheet-names > button + button { border-top: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); }
-.asheet-names > [aria-checked="true"] { background: var(--selected); color: var(--selected-foreground); }
 .asheet-name { color: var(--ink-2); font-size: var(--text-sm); }
 .asheet-who { margin-right: calc(-1px - var(--btn-pad-sm)); }
 .answer-sheet .asheet-number { font-size: var(--text-2xl); line-height: 1.3; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -90,7 +89,5 @@ button.asheet-thing[aria-expanded="true"] { font-weight: 600; }
 :root[data-eink="on"] :is(.needs-card, .channel-card, .card-text) > .answer-sheet { border-color: transparent; }
 :root[data-eink="on"] .asheet-bar { border-color: #000; background: #fff; color: #000; }
 :root[data-eink="on"] .asheet-busy { border: 1px dashed #000; color: #000; }
-:root[data-eink="on"] .asheet-day[aria-checked="true"] { outline: 2px solid #000; outline-offset: -2px; background: #fff; color: #000; }
 :root[data-eink="on"] .asheet-day[aria-checked="true"] .asheet-bar { background: #000; color: #fff; }
-:root[data-eink="on"] .asheet-names > [aria-checked="true"] { outline: 2px solid #000; outline-offset: -2px; background: #fff; color: #000; }
 :root[data-eink="on"] .asheet-day[aria-checked="true"] .asheet-dot { border-color: #000; }

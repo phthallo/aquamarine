@@ -1,7 +1,6 @@
 /* Receipt rows (ui/receipt-row.tsx). A theme can set the --uc-* tokens. */
 .uc-receipt-list {
   --uc-dot: 8px;
-  --uc-selected: var(--surface);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -23,4 +22,3 @@ span.uc-record { color: var(--ink-2); }
    as Undo when empty, so the times line up down the list. */
 .uc-act { flex: none; display: inline-flex; align-items: center; justify-content: flex-end; min-width: calc(4ch + 2 * var(--btn-pad-sm)); margin-block: -5px; }
 @media (pointer: coarse) { .uc-act { margin-block: -11px; } }
-.uc-receipt-item[aria-current="true"] .uc-receipt { background: var(--uc-selected); }

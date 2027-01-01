@@ -761,6 +761,10 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .more-row[aria-current],
 .checks.letters label:has(input:checked),
 .icon-grid button[aria-selected="true"],
+.needs-row[aria-current],
+.asheet-day[aria-checked="true"],
+.asheet-names > [aria-checked="true"],
+.uc-receipt-item[aria-current="true"] .uc-receipt,
 :is(.segment, .ext-toggle) button[aria-pressed="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 /* A tile that is a picture or a colour can't show the fill: a 2px outline. */
 .color-pick button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }

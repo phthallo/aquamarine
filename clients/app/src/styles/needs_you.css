@@ -19,8 +19,7 @@
 .needs-row > .needs-row-project, .needs-project { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); line-height: calc(20px * var(--text-scale)); }
 .needs-project { margin-top: -4px; }
 .needs-row-why { font-size: var(--text-sm); color: var(--ink-2); }
-.needs-row:hover { background: var(--state-hover); }
-.needs-row[aria-current] { background: var(--key-pressed); color: var(--key-pressed-ink); }
+@media (hover: hover) { .needs-row:not([aria-current]):hover { background: var(--state-hover); } }
 .needs-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .needs-open { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .needs-open[hidden], .needs-list[hidden] { display: none; }
