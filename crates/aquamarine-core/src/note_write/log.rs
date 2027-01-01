@@ -1160,7 +1160,7 @@ pub fn append(body: &str, text: &str, cx: &Context) -> Upserted {
                 let at = note.content_end(&sec);
                 let above: Vec<&str> = note.lines[..at].iter().map(String::as_str).collect();
                 let block = match table::rows_after(&above, &paragraph.join("\n")) {
-                    Some(rows) => rows.lines().map(str::to_string).collect(),
+                    Some(rows) => rows,
                     None if at > sec.line + 1 => [&[String::new()], paragraph].concat(),
                     None => paragraph.to_vec(),
                 };

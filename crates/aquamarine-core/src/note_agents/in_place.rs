@@ -4,7 +4,7 @@
 //! (`routes/ai/workspace/in_place.rs`), and the member's app on sealed notes
 //! (in the wasm build).
 use super::passes::{REPLACE_LINE, replace_line};
-use crate::note_write::table::rows_after;
+use crate::note_write::table::{self, rows_after};
 
 /// Adds new text below a line.
 pub const INSERT_AFTER: &str = "notes_insert_after";
@@ -244,22 +244,20 @@ pub fn insert_after(body: &str, after: &str, text: &str) -> Result<String, &'sta
         .into_iter()
         .find(|(s, e)| (*s..=*e).contains(&at))
         .map_or(at, |(_, e)| e);
-    // Rows for a table go right below the row named. Other text with them
-    // would cut the table in two there, so it all goes below the table.
+    // Rows for a table go right below the row named, or below the last row
+    // where that is its header. Other text with them would cut the table in
+    // two there, so it all goes below the table.
     let only_rows = text.lines().all(|l| l.trim_start().starts_with('|'));
-    for place in [Some(at).filter(|_| only_rows), Some(end)]
-        .into_iter()
-        .flatten()
-    {
+    let places = match only_rows {
+        true => vec![at, table::end(&lines, at), end],
+        false => vec![end],
+    };
+    for place in places {
         if let Some(rows) = rows_after(&lines[..=place], text) {
-            let mut out = lines[..=place].join("\n");
-            out.push('\n');
-            out.push_str(&rows);
-            for line in &lines[place + 1..] {
-                out.push('\n');
-                out.push_str(line);
-            }
-            return Ok(out);
+            let mut out: Vec<&str> = lines[..=place].to_vec();
+            out.extend(rows.iter().map(String::as_str));
+            out.extend(&lines[place + 1..]);
+            return Ok(out.join("\n"));
         }
     }
     let mut out: Vec<&str> = lines[..=end].to_vec();
@@ -324,6 +322,21 @@ mod tests {
             insert_after(table, "| A | B |", "| 7 |").as_deref(),
             Ok("| A | B |\n|---|---|\n| 1 | 2 |\n| 5 | 6 |\n| 7 | |\n\nend")
         );
+        let listed = "- Words\n  | A | B |\n  |---|---|\n  | 1 | 2 |\n- Next";
+        for after in ["  | A | B |", "  | 1 | 2 |"] {
+            assert_eq!(
+                insert_after(listed, after, "| A | B |\n| 3 | 4 |").as_deref(),
+                Ok("- Words\n  | A | B |\n  |---|---|\n  | 1 | 2 |\n  | 3 | 4 |\n- Next")
+            );
+        }
+        for code in ["```", "- a\n\n  ~~~"] {
+            let code = format!(
+                "{code}\n  | A |\n  | - |\n  | 1 |\n  {}\n\nend",
+                &code[code.len() - 3..]
+            );
+            let out = insert_after(&code, "  | 1 |", "| 2 |").unwrap();
+            assert_eq!(out, code.replace("\n\nend", "\n\n| 2 |\n\nend"));
+        }
         assert!(insert_after("a\na", "a", "x").is_err());
         assert!(insert_after("a", "b", "x").is_err());
         assert!(insert_after("a", "a", " \n").is_err());

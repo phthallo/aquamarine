@@ -291,6 +291,34 @@
       "text": "| 1 |",
       "out": "|\n|\n\n| 1 |\n",
       "results": []
+    },
+    {
+      "name": "a repeated header doesn't become a row",
+      "body": "| Avoid | Use |\n|---|---|\n| utilise | use |\n",
+      "text": "| Avoid | Use |\n| --- | --- |\n| leverage | use |\n\nMore.",
+      "out": "| Avoid | Use |\n|---|---|\n| utilise | use |\n| leverage | use |\n\nMore.\n",
+      "results": []
+    },
+    {
+      "name": "a header repeated without its line doesn't become a row",
+      "body": "## Words\n| Avoid | Use |\n|---|---|\n| utilise | use |\n",
+      "text": "## Words\n| Avoid | Use |\n| leverage | use |",
+      "out": "## Words\n| Avoid | Use |\n|---|---|\n| utilise | use |\n| leverage | use |\n",
+      "results": []
+    },
+    {
+      "name": "a row joins a table in a list with its indent",
+      "body": "1. Words\n   - Style\n\n     | Avoid | Use |\n     |---|---|\n     | utilise | use |\n",
+      "text": "| leverage | use |",
+      "out": "1. Words\n   - Style\n\n     | Avoid | Use |\n     |---|---|\n     | utilise | use |\n     | leverage | use |\n",
+      "results": []
+    },
+    {
+      "name": "a row after a table in a code block of a list keeps its blank line",
+      "body": "- Words\n\n      | A |\n      | - |\n",
+      "text": "| 1 |",
+      "out": "- Words\n\n      | A |\n      | - |\n\n| 1 |\n",
+      "results": []
     }
   ],
   "tidy": [
