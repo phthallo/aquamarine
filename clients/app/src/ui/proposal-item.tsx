@@ -8,7 +8,7 @@ import type { BulkVerb, Verb } from "~/ai_session"
 import { openNeeds } from "~/needs"
 import { Refused } from "~/notify"
 import { createPlace, PlaceProvider, ROW, usePlaced, type Place } from "~/one_place"
-import { acceptLabel, DISMISS, TimePassed, undos, idsOf, undoably, accepting, decideWithUndo, type DecideProps, Decide } from "./proposal-row"
+import { acceptLabel, DISMISS, TimePassed, undos, sets, idsOf, undoably, accepting, decideWithUndo, type DecideProps, Decide } from "./proposal-row"
 
 // Why a workflow's change that would have been saved at once waits for
 // a decision, while it waits. One that takes values out of sight says which.
@@ -31,13 +31,16 @@ export async function bulkWithUndo(store: Store, key: string, actions: AiAction[
     if (here()) await store.ai.bulk(key, actions, verb, retry)
   }
   if (verb !== "apply") return run()
-  const done = undoably(store, actions, run, async (applied) => {
+  const last = retry ? sets.get(key) : undefined
+  const first = last?.actions.some((a) => actions.some((b) => b.id === a.id)) ? last : undefined
+  const done = undoably(store, first?.actions ?? actions, run, async (applied) => {
     const failed = await store.ai.bulk(key, applied, "undo")
     // One that failed for another reason, such as no connection, can be tried again.
     const again = failed.find((f) => !f.refused)
     if (again) throw new Error(again.error)
     if (failed.length) throw new Refused(failed[0].error)
-  })
+  }, key)
+  first?.forget()
   accepting.set(key, done)
   try {
     await done

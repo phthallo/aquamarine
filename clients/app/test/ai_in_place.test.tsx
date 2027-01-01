@@ -246,6 +246,30 @@ describe("AI changes in place", () => {
     store.stop();
   });
 
+  it("takes a set back whole with one Ctrl+Z after Try again accepted the rest of it", async () => {
+    clearUndo();
+    const fail: Record<string, string> = { a2: "Title is taken" };
+    const { server, store } = await ask("settings", [task("a1", { title: "Call the dentist" }), task("a2", { title: "Post the letter" })], { fail });
+    const older = vi.fn();
+    undoNote("Older change", older);
+    const set = document.querySelector<HTMLElement>(".ai-answer .ai-group")!;
+    fireEvent.click(button(set, "Add 2"), { detail: 1 });
+    await waitFor(() => expect(button(set, "Try again")).toBeTruthy());
+    expect(titles(server)).toEqual(["Buy milk", "Call the dentist"]);
+    delete fail.a2;
+    fireEvent.click(button(set, "Try again"));
+    await waitFor(() => expect(titles(server)).toEqual(["Buy milk", "Call the dentist", "Post the letter"]));
+    await wait(60);
+
+    ctrlZ();
+    await waitFor(() => expect(titles(server)).toEqual(["Buy milk"]));
+    await waitFor(() => expect(said()).toContain("Undone: 2 tasks"));
+    expect(older).not.toHaveBeenCalled();
+    ctrlZ();
+    await waitFor(() => expect(older).toHaveBeenCalledOnce());
+    store.stop();
+  });
+
   it.each(["with its own Undo", "on another device"])("leaves a change undone %s off the Ctrl+Z list, which goes on to the one before", async (where) => {
     clearUndo();
     const { store } = await ask("inbox", [task("a1", { title: "Call the dentist" })]);
