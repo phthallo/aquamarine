@@ -397,7 +397,8 @@ the two end times. Of the entries that wait for one workflow only the newest is
 kept, and of all of a member's the newest 20. Entries older than 7 days are not
 listed and don't count.
 `POST /workflows/:id/run` with the entry's id starts it, and
-`DELETE /journal/:id/workflow` drops it. A failed AI run leaves the line in the
+`DELETE /journal/:id/workflow` drops it, and also a request that still waits to
+start, for every entry that joined it; a run that started goes on. A failed AI run leaves the line in the
 note and is in `GET /working` under `finished`.
 
 An app that holds the same entry calls `PUT /journal/:id/taken` (full session)

@@ -110,15 +110,53 @@ async fn taken(
 }
 
 /// `DELETE /journal/:id/workflow`: the member doesn't want the workflow that
-/// the entry asked for and that waits for Run.
+/// the entry asked for and that waits for Run or to start by itself. A run
+/// that started goes on.
 async fn dismiss(
     ctx: Ctx<JournalEntryController>,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let mut conn = state.pool.acquire().await?;
-    answered(&mut conn, (ctx.account.id, ctx.user.id), entry_id(&id)?).await?;
+    let (owner, entry) = ((ctx.account.id, ctx.user.id), entry_id(&id)?);
+    let mut tx = state.pool.begin().await?;
+    withdraw(&mut tx, owner, entry).await?;
+    answered(&mut tx, owner, entry).await?;
+    tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Takes back the request that the entry made or joined, if it still waits to
+/// start, for every entry that asked for the same run.
+async fn withdraw(
+    conn: &mut PgConnection,
+    (account, user): (Uuid, Uuid),
+    entry: Uuid,
+) -> Result<(), sqlx::Error> {
+    let run: Option<Uuid> = sqlx::query_scalar(
+        "SELECT COALESCE(workflow_run_id, id) FROM journal_entries \
+         WHERE account_id = $1 AND user_id = $2 AND id = $3",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(entry)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some(run) = run else {
+        return Ok(());
+    };
+    if !workflow_requests::withdraw(conn, (account, user), run).await? {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE journal_entries SET workflow_answered = true \
+         WHERE account_id = $1 AND user_id = $2 AND (id = $3 OR workflow_run_id = $3)",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(run)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// Ends the wait of the entry's workflow for Run.

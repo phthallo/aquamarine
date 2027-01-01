@@ -2,6 +2,11 @@
    status, and the reason it was refused goes under it. */
 .tray-asked { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; margin: 0; color: var(--ink-3); font-size: var(--text-sm); }
 .tray-asked-name { min-width: 0; max-width: calc(100% - 8em); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* "Open workflow" and "Stop" stay on its line. */
+.tray-asked:has(> .link + .link) > .tray-asked-name { max-width: calc(100% - 14em); }
 .tray-asked > .error { flex-basis: 100%; color: var(--danger); overflow-wrap: anywhere; }
-@media (pointer: coarse) { .tray-asked-name { line-height: 44px; } }
+@media (pointer: coarse) {
+  .tray-asked-name { line-height: 44px; }
+  .tray-asked > .link { min-width: 44px; min-height: 44px; }
+}
 @container tray-entry (max-width: 520px) { .tray-asked { font-size: var(--text-xs); } }

@@ -543,7 +543,8 @@ describe("capture chat messages that ask for a workflow", () => {
     expect(again.message().workflow!.state).toBe("started");
     expect(starts[1]).toEqual(starts[0]);
     const kept = () => again.store.readKept(again.store.keptKey("capture_to_start")!);
-    await vi.waitFor(async () => expect(await kept()).toBeNull());
+    // While it runs, its line comes back after another reload.
+    await vi.waitFor(async () => expect(JSON.parse((await kept())!)).toMatchObject([{ runId: starts[0].id, started: "w1" }]));
   });
 
   it("says why an answer given outside Today started nothing, with Run", async () => {
