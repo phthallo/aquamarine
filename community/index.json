@@ -13,36 +13,36 @@
     "name": "Recipes",
     "description": "A Recipes tab: photos, steps with their ingredients, scaling by servings, and a table view where each step spans the ingredients it combines. Import a recipe from a web page's address, or have an MCP client import one it read online.",
     "author": "Aquamarine",
-    "version": "1.20.0",
+    "version": "1.20.1",
     "url": "recipes/",
-    "sha256": "7ac996440b7da8a0b52dba52e5d0727e8b6a51535cc47def8b1ae9e59869f72a"
+    "sha256": "71a86834a7c74ac028839b30ec94d81378c55d1da9992e0de4e020c1f953d50e"
   },
   {
     "id": "people",
     "name": "People",
     "description": "A People tab for the people in your life: photos, contacts and other ways to reach them, how you met, what they are to you, relationships, birthdays on your calendar, hangouts, life events, gift ideas, money owed, notes and a timeline of when you last talked.",
     "author": "Aquamarine",
-    "version": "2.23.2",
+    "version": "2.24.0",
     "url": "people/",
-    "sha256": "0fe1ba56d417cc6ea8360681798c7d908a8a59ee2164e64e2d89c139cfc9d695"
+    "sha256": "1e255b9630087c3392a7be4ada2d4de953431fdb5e861eb005bbe9924f812731"
   },
   {
     "id": "personal",
     "name": "Personal",
     "description": "Your notes tagged personal, grouped by their category into themes, years and projects, under the first paragraph of your memory note.",
     "author": "Aquamarine",
-    "version": "2.12.5",
+    "version": "2.13.0",
     "url": "personal/",
-    "sha256": "8a050264b6b61953a6e5c1ecb98f0fd1925c081a47b572b214d75c55597d985a"
+    "sha256": "c216ce14a40b1b807a683cb15f7fe4fb2030d2f5de8b10f3985ca992e23222ce"
   },
   {
     "id": "subscriptions",
     "name": "Subscriptions",
     "description": "A Subscriptions tab with what you pay for, what it comes to a month and a year in each currency, each renewal on your calendar, and a task to cancel or keep it a few days before it renews.",
     "author": "Aquamarine",
-    "version": "1.9.7",
+    "version": "1.10.0",
     "url": "subscriptions/",
-    "sha256": "74ea2d3f622cad7b51634e90eaf448cd382c131161b6d5ba05aef60b59a7ea30"
+    "sha256": "5e33cc77c63d54147f3c6d004576cde210e754f500cc22953a626a8b96710c19"
   },
   {
     "id": "highlights",

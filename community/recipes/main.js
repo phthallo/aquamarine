@@ -4,7 +4,7 @@
 const COLLECTION = "recipes";
 
 aquamarine.ui.style(`
-.recipe-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; margin: 0 0 16px; font-variant-numeric: tabular-nums; }
+.recipe-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; margin: 0 0 16px; font-variant-numeric: tabular-nums; }
 .recipe-bar > .ext-toggle { margin-left: auto; }
 .recipe-fact { white-space: nowrap; }
 .recipe-scaler { display: inline-flex; align-items: center; gap: 4px; }
@@ -20,7 +20,7 @@ aquamarine.ui.style(`
 .recipe-body { display: grid; grid-template-columns: minmax(200px, 1fr) 2fr; gap: 32px; align-items: start; }
 .recipe-lead { align-self: stretch; }
 .recipe-ingredients { position: sticky; top: 16px; }
-.recipe-facts { display: inline-flex; flex-wrap: wrap; gap: 4px 20px; }
+.recipe-facts { display: inline-flex; flex-wrap: wrap; gap: 4px 16px; }
 .recipe-foot { margin-top: 24px; }
 .recipe-uses-line { margin: 2px 0 0 21px; }
 .recipe-use { display: inline-block; max-width: 100%; }
@@ -49,18 +49,18 @@ details.ext-more.recipe-list { position: static; display: block; margin-block: -
 .recipe-ingredients:has(> .recipe-ingredients-head > .recipe-list[open]) { z-index: 1; }
 .recipe-list form { counter-reset: recipe-picked; }
 .recipe-list ul { max-height: 300px; margin: -3px; padding: 3px; overflow-y: auto; }
-.recipe-list .ext-check { display: flex; gap: 10px; min-height: 28px; color: var(--ink); white-space: normal; overflow-wrap: anywhere; }
+.recipe-list .ext-check { display: flex; gap: 8px; min-height: 28px; color: var(--ink); white-space: normal; overflow-wrap: anywhere; }
 .recipe-list .ext-check > span { min-width: 0; }
 .recipe-list li input:checked { counter-increment: recipe-picked; }
 .recipe-list form:has(li input:checked) .recipe-list-add::after { content: counter(recipe-picked); }
 .recipe-list-add { justify-content: center; gap: 4px; }
 :is([data-tile="compact"], [data-tile="medium"]) .recipe-list > .ext-more-items { left: auto; width: min(100%, 360px); }
-.recipe-legend { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--text-xs); color: var(--ink-3); }
+.recipe-legend { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--text-xs); color: var(--ink-3); }
 .recipe-name-row { align-items: flex-end; }
 .recipe-name-row > .ext-field { flex: 1 1 240px; }
 .recipe-name-row > .ext-photo-field { flex: none; margin: 0; }
 .recipe-parsed { margin: -4px 0 0; font-size: var(--text-xs); }
-.recipe-edit-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.recipe-edit-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .recipe-edit-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .recipe-edit-head > .ext-subhead { margin: 0; }
 .recipe-edit-tools { display: flex; gap: 2px; }
@@ -116,33 +116,6 @@ const TIMES = [{ value: "15", label: "15 min or less" }, { value: "30", label: "
 const servingsFor = new Map();
 const drafts = new Map();
 
-// ui.undo came after Aquamarine 0.1.2. On an app without it, a toast's Undo
-// runs through the view's "undo_run" action. Drop this once minAppVersion
-// is past 0.1.2.
-const undoRuns = new Map();
-let undoSeq = 0;
-function undoToast(run) {
-  if (aquamarine.ui.undo) return aquamarine.ui.undo(run);
-  const key = String(++undoSeq);
-  undoRuns.set(key, run);
-  return { action: "undo_run", value: key };
-}
-function runUndo(key) {
-  const run = undoRuns.get(key);
-  undoRuns.delete(key);
-  return run ? run() : undefined;
-}
-// ui.back and ui.empty, drawn by hand on an app older than them.
-function backLink(label, go = "") {
-  if (aquamarine.ui.back) return aquamarine.ui.back({ label, go });
-  return aquamarine.ui.html`<button type="button" class="ext-back" data-go="${go}" data-key="Escape">${label}</button>`;
-}
-function emptyState(text, { label, go, action } = {}) {
-  if (aquamarine.ui.empty) return aquamarine.ui.empty(text, { label, go, action });
-  const { html } = aquamarine.ui;
-  const button = label == null ? "" : go != null ? html`<button type="button" class="btn" data-go="${go}">${label}</button>` : html`<button type="button" class="btn" data-action="${action}">${label}</button>`;
-  return html`<div class="ext-empty"><p>${text}</p>${button}</div>`;
-}
 let problem = "";
 // The field a save was refused for, "name" or a step's index, and why.
 let wrong = null;
@@ -342,8 +315,8 @@ function listPage(everyone) {
       `<strong>${escape(d.name)}</strong><span class="muted">${escape(time)}</span></button>${menu}</li>`;
   }).join("");
   const empty = String(everyone.length
-    ? emptyState("Nothing matches", { label: "Clear", action: recipeList.clearAction })
-    : emptyState("No recipes yet"));
+    ? aquamarine.ui.empty("Nothing matches", { label: "Clear", action: recipeList.clearAction })
+    : aquamarine.ui.empty("No recipes yet"));
   const actions = `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "New recipe", icon: "plus", go: "new", key: "n", primary: true }])}</div>`;
   return `<header><h1>Recipes</h1>${actions}</header>` +
     toolbar +
@@ -787,7 +760,7 @@ aquamarine.views.register({
         throw e;
       });
       if (!record) {
-        return String(backLink("Recipes")) + String(emptyState("This recipe was deleted"));
+        return String(aquamarine.ui.back({ label: "Recipes", go: "" })) + String(aquamarine.ui.empty("This recipe was deleted"));
       }
       if (sub === "edit") return editPage(record, drafts.get(path));
       return recipePage(record);
@@ -797,7 +770,6 @@ aquamarine.views.register({
     }
   },
   async action(name, data, { path }) {
-    if (name === "undo_run") return runUndo(String(data.value));
     const [id] = path.split("/");
     if (name === "servings") { const n = Number(data.value); if (n > 0) servingsFor.set(id, n); return; }
     if (name === "view") { await aquamarine.records.update(COLLECTION, id, { view: data.value === "table" ? "table" : "steps" }); return; }
@@ -822,7 +794,7 @@ aquamarine.views.register({
           throw e;
         }
       }
-      return { toast: { text: `${lines.length} added to the list`, undo: undoToast(async () => { await takeBack(); }) } };
+      return { toast: { text: `${lines.length} added to the list`, undo: aquamarine.ui.undo(async () => { await takeBack(); }) } };
     }
     if (name === "delete") {
       // From a list row's menu the recipe is the value, not the page.
@@ -835,7 +807,7 @@ aquamarine.views.register({
           if (!restored) aquamarine.files.delete(record.data.photo).catch(() => {});
         }, PHOTO_KEPT_MS);
       }
-      const undo = undoToast(async () => {
+      const undo = aquamarine.ui.undo(async () => {
         restored = true;
         await aquamarine.records.create(COLLECTION, record.data, { id: record.id, tags: record.tags || [] });
         return { go: record.id };

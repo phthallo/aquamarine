@@ -30,7 +30,6 @@ aquamarine.ui.style(`
 .people-quicklog-extra > input[type="time"] { flex: 0 0 auto; width: 120px; }
 .people-quicklog-extra > :not(input):not(label) { flex: 1 1 200px; }
 .people-quicklog-row > .btn { flex: none; margin-left: auto; }
-.people-remove { color: var(--ink-3); }
 details.ext-more.people-add-menu { display: inline-block; align-self: flex-start; }
 details.people-add-menu > summary { list-style: none; gap: 6px; }
 details.people-add-menu > summary::before, details.people-add-menu[open] > summary::before { content: none; }
@@ -43,9 +42,9 @@ details.people-add-menu > summary::before, details.people-add-menu[open] > summa
 .people-log-list { list-style: none; margin: 0; padding: 0; }
 .people-log-list > li { padding: 10px 0; font-size: var(--text-base); }
 .people-log-list > li + li { border-top: 1px solid var(--line); }
-.people-log-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.people-log-head strong { font-weight: 500; }
-.people-log-head .muted { font-size: var(--text-sm); }
+.people-log-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.people-log-head strong { font-weight: 400; }
+.people-log-head .muted { font-size: var(--text-xs); }
 .people-log-list > li > p { margin: 4px 0 0; white-space: pre-wrap; color: var(--ink-2); }
 .ext-repeat > .people-date-input { flex: 2 1 280px; }
 .people-date-input { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; max-width: 440px; }
@@ -96,33 +95,6 @@ const ROW_ACTIONS = new Set(["archive", "delete"]);
 // person leaves the form.
 const drafts = new Map();
 
-// ui.undo came after Aquamarine 0.1.2. On an app without it, a toast's Undo
-// runs through the view's "undo_run" action. Drop this once minAppVersion
-// is past 0.1.2.
-const undoRuns = new Map();
-let undoSeq = 0;
-function undoToast(run) {
-  if (aquamarine.ui.undo) return aquamarine.ui.undo(run);
-  const key = String(++undoSeq);
-  undoRuns.set(key, run);
-  return { action: "undo_run", value: key };
-}
-function runUndo(key) {
-  const run = undoRuns.get(key);
-  undoRuns.delete(key);
-  return run ? run() : undefined;
-}
-// ui.back and ui.empty, drawn by hand on an app older than them.
-function backLink(label, go = "") {
-  if (aquamarine.ui.back) return aquamarine.ui.back({ label, go });
-  return aquamarine.ui.html`<button type="button" class="ext-back" data-go="${go}" data-key="Escape">${label}</button>`;
-}
-function emptyState(text, { label, go, action } = {}) {
-  if (aquamarine.ui.empty) return aquamarine.ui.empty(text, { label, go, action });
-  const { html } = aquamarine.ui;
-  const button = label == null ? "" : go != null ? html`<button type="button" class="btn" data-go="${go}">${label}</button>` : html`<button type="button" class="btn" data-action="${action}">${label}</button>`;
-  return html`<div class="ext-empty"><p>${text}</p>${button}</div>`;
-}
 // The Timeline's log form filled in from a note's "Log as hangout", by
 // person id, until it is logged.
 const logDrafts = new Map();
@@ -189,9 +161,7 @@ function nextOccurrence(value, from = today()) {
 function shownDate(value) {
   const m = DATE.exec(value || "");
   if (!m) return escape(value);
-  // Aquamarine 0.1.2's ui.date reads "--MM-DD" as a day in 2001; its kit has no ui.undo.
-  if (m[1] || aquamarine.ui.undo) return String(aquamarine.ui.date(value));
-  return new Date(2000, Number(m[2]) - 1, Number(m[3])).toLocaleDateString(undefined, { day: "numeric", month: "long" });
+  return String(aquamarine.ui.date(value));
 }
 
 function whenText(days) {
@@ -200,7 +170,7 @@ function whenText(days) {
   return `In ${days} days`;
 }
 
-// "3 days ago", with the date on hover.
+// How long ago, in the app's words.
 function ago(isoDate) {
   return String(aquamarine.ui.date(isoDate, { relative: true }));
 }
@@ -215,6 +185,16 @@ function money(amount) {
     if (currency) return Number(amount).toLocaleString(undefined, { style: "currency", currency, ...digits });
   } catch { /* an unknown code: the number alone */ }
   return Number(amount).toLocaleString(undefined, digits);
+}
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+// "12 Apr" in the workspace's date format, for a toast, which takes text alone.
+async function dayText(ymd) {
+  const format = await Promise.resolve().then(() => aquamarine.workspace.dateFormat()).catch(() => "day_month");
+  const [y, m, d] = ymd.split("-");
+  const month = MONTHS[Number(m) - 1].slice(0, 3);
+  return { iso: ymd, dmy: `${d}/${m}/${y}`, mdy: `${m}/${d}/${y}`, month_day: `${month} ${Number(d)}` }[format] ?? `${Number(d)} ${month}`;
 }
 
 function plural(n, word) {
@@ -270,10 +250,9 @@ function closeLine(close) {
   const kind = String(close.kind || "");
   const [year, month, day] = String(close.since || "").split("-").map(Number);
   const since = !SINCE.test(close.since || "") ? ""
-    : day ? new Date(year, month - 1, day).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" })
-      : month ? new Date(year, month - 1, 1).toLocaleDateString(undefined, { year: "numeric", month: "long" })
-        : String(year);
-  return escape(kind.charAt(0).toUpperCase() + kind.slice(1)) + (since ? `, since ${escape(since)}` : "");
+    : day ? String(aquamarine.ui.date(close.since))
+      : MONTHS[month - 1] ? `${MONTHS[month - 1]} ${year}` : String(year);
+  return escape(kind.charAt(0).toUpperCase() + kind.slice(1)) + (since ? `, since ${since}` : "");
 }
 
 // Paragraphs of Markdown with links, bold and italics. Links to records
@@ -452,14 +431,14 @@ function listPage(everyone, interactions, ideas) {
   const detail = list.filter("show") === "close" ? (p) => closeLine(p.data.close) : (p) => escape(work(p.data) || (p.data.close?.kind ?? ""));
   const rows = shown.length
     ? group(filtering ? "Matches" : "Everyone", `<ul class="ext-rows">${shown.map((p) => row(p, detail(p), p.data.archived ? "Archived" : last.get(p.id) ? `Talked ${ago(last.get(p.id))}` : "")).join("")}</ul>${more}`, filtering ? {} : { count: total })
-    : String(everyone.length ? emptyState("Nothing matches", { label: "Clear", action: list.clearAction }) : emptyState("No people yet"));
+    : String(everyone.length ? aquamarine.ui.empty("Nothing matches", { label: "Clear", action: list.clearAction }) : aquamarine.ui.empty("No people yet"));
   const actions = `<div class="actions">${aquamarine.ui.overflowMenu([{ label: "New person", icon: "plus", go: "new", key: "n", primary: true }])}</div>`;
   return `<header><h1>People</h1>${actions}</header>` +
     toolbar + (soonHtml && dueHtml ? `<div class="ext-split ext-split-even">${soonHtml}${dueHtml}</div>` : soonHtml + dueHtml) + rows;
 }
 
 function deleteLink(action, id, what) {
-  return `<button type="button" class="btn-quiet small people-remove" data-action="${action}" data-value="${escape(id)}" aria-label="Delete ${what}" title="Delete ${what}"><span class="ext-icon" data-icon="x"></span></button>`;
+  return `<button type="button" class="btn-quiet small ext-icon-btn people-remove" data-action="${action}" data-value="${escape(id)}" aria-label="Delete ${what}" title="Delete ${what}"><span class="ext-icon" data-icon="x"></span></button>`;
 }
 
 // What a row's button sends for a life event or a date, which have no id.
@@ -560,7 +539,7 @@ function overviewTab(record, everyone, interactions) {
     `</div><aside class="ext-side" aria-label="Details">` +
       section("About", (known.length ? facts(known) : "") + summary + (tags.length ? `<p class="ext-tag-chips">${tags.map((t) => aquamarine.ui.tag(t)).join("")}</p>` : "")) +
       section("People they know", rels ? `<ul class="ext-rows">${rels}</ul>` : "") +
-      (empty ? `<p class="muted">No details yet</p>` : "") +
+      (empty ? String(aquamarine.ui.empty("No details yet")) : "") +
       // What notes say about them. An older app has no place for it.
       (aquamarine.ui.part ? aquamarine.ui.part("facts", record.id) : "") +
     `</aside></div>`;
@@ -584,10 +563,17 @@ function logSuggestions(record, entries = "", at) {
   }));
 }
 
+// "Tue 5 14:30" for an entry with a time of day, else how long ago it was.
+function loggedAt({ date, time }) {
+  if (!date) return "Undated";
+  const at = time && String(aquamarine.ui.date(`${date}T${time}`, { weekday: true }));
+  return at || ago(date);
+}
+
 function logItem(record, i, byId) {
   const others = (i.data.person_ids || []).filter((id) => id !== record.id).map((id) => byId.get(id)).filter(Boolean);
   return `<li data-entry="${escape(i.id)}" data-entry-date="${escape(i.data.date || "")}"><div class="people-log-head"><strong>${escape(KINDS[i.data.kind] || "Note")}</strong>` +
-    `<span class="muted">${i.data.date ? ago(i.data.date) : "Undated"}${i.data.time ? ` at ${escape(i.data.time)}` : ""}</span>` +
+    `<span class="muted">${loggedAt(i.data)}</span>` +
     `${others.length ? `<span class="muted">with ${others.map((o) => escape(o.data.name)).join(", ")}</span>` : ""}` +
     `${i.data.event_id ? `<span class="muted">On your calendar</span>` : ""}` +
     deleteLink("forget", i.id, "this log entry") + `</div>` +
@@ -699,7 +685,7 @@ function giftsTab(record, everyone, gifts) {
       ui.field("Shared with", ui.raw(ui.choicesPicker("gift_with", choices(everyone, record.id), [], { label: "Shared with" })))
     )) }], { action: "gift", submit: "Add", cancel: { action: "close_add" } }) : "";
   const add = adding === `gift:${record.id}` ? undefined : { label: "Add", icon: "plus", action: "open_add", value: "gift" };
-  return ui.section("Ideas", ui.raw(form + (ideaRows ? `<ul class="people-log-list">${ideaRows}</ul>` : form ? "" : String(emptyState("No gift ideas yet")))), { count: ideas.length || undefined, action: add }) +
+  return ui.section("Ideas", ui.raw(form + (ideaRows ? `<ul class="people-log-list">${ideaRows}</ul>` : form ? "" : String(aquamarine.ui.empty("No gift ideas yet")))), { count: ideas.length || undefined, action: add }) +
     (pastRows ? ui.section("Given and received", ui.raw(`<ul class="people-log-list">${pastRows}</ul>`)) : "");
 }
 
@@ -741,7 +727,7 @@ function moneyTab(record, everyone, debts) {
   const add = addingDebt ? undefined : { label: "Add", icon: "plus", action: "open_add", value: "debt" };
   // One open debt already says the balance.
   return (open.length > 1 && summary ? `<p><strong>${summary}</strong></p>` : "") +
-    ui.section("Owed", ui.raw(form + (open.length ? `<ul class="people-log-list">${open.map(line).join("")}</ul>` : form ? "" : String(emptyState("Nothing owed either way")))), { action: add }) +
+    ui.section("Owed", ui.raw(form + (open.length ? `<ul class="people-log-list">${open.map(line).join("")}</ul>` : form ? "" : String(aquamarine.ui.empty("Nothing owed either way")))), { action: add }) +
     (settled.length ? ui.section("Paid back", ui.raw(`<ul class="people-log-list people-settled">${settled.map(line).join("")}</ul>`)) : "");
 }
 
@@ -781,7 +767,7 @@ function editPage(record, everyone, draft) {
   const hadNames = draft ? draft.had_names : JSON.stringify(names);
   const { ui } = aquamarine;
   const errors = fieldErrors;
-  const remove = (op, i, what) => `<button class="btn-quiet small" name="op" value="${op}:${i}" aria-label="Remove ${what}" title="Remove ${what}"><span class="ext-icon" data-icon="x"></span></button>`;
+  const remove = (op, i, what) => `<button class="btn-quiet small ext-icon-btn" name="op" value="${op}:${i}" aria-label="Remove ${what}" title="Remove ${what}"><span class="ext-icon" data-icon="x"></span></button>`;
   const row = (html) => ui.repeatRow(ui.raw(html));
   // Every add button submits the form with its op, so the form comes back
   // with the new row and nothing typed is lost.
@@ -910,7 +896,7 @@ async function restorePerson({ person, kept, removed, events, retargeted }) {
 
 // Where a note or calendar event still links to someone who was deleted.
 function deletedPage() {
-  return String(backLink("People")) + String(emptyState("This person was deleted"));
+  return String(aquamarine.ui.back({ label: "People", go: "" })) + String(aquamarine.ui.empty("This person was deleted"));
 }
 
 // The form as typed, blank rows included, for redrawing it.
@@ -1100,7 +1086,6 @@ aquamarine.views.register({
       opened.add(data.value);
       return;
     }
-    if (name === "undo_run") return runUndo(String(data.value));
     // A list row's menu names its person in the value; a person's page is the path.
     const [pathId] = path.split("/");
     const id = ROW_ACTIONS.has(name) && typeof data.value === "string" && data.value ? data.value : pathId;
@@ -1195,7 +1180,7 @@ aquamarine.views.register({
           if (!restored) aquamarine.files.delete(person.data.photo).catch(() => {});
         }, PHOTO_KEPT_MS);
       }
-      const undo = undoToast(() => {
+      const undo = aquamarine.ui.undo(() => {
         restored = true;
         return restorePerson({ person, kept, removed, events: gone, retargeted: [...retargeted] });
       });
@@ -1208,7 +1193,7 @@ aquamarine.views.register({
       await aquamarine.records.update(PEOPLE, id, { [field]: value });
       if (field === "archived") await syncBirthday(id, { ...person, archived: value });
       if (field !== "archived" || !value) return;
-      const undo = undoToast(async () => {
+      const undo = aquamarine.ui.undo(async () => {
         const now = (await aquamarine.records.get(PEOPLE, id)).data;
         await aquamarine.records.update(PEOPLE, id, { archived: null });
         await syncBirthday(id, { ...now, archived: null });
@@ -1259,7 +1244,7 @@ aquamarine.views.register({
       }
       await aquamarine.records.delete(collection, entry.id);
       const what = name === "forget" ? "log entry" : name === "gift_remove" ? "gift" : "debt";
-      const undo = undoToast(async () => {
+      const undo = aquamarine.ui.undo(async () => {
         const values = { ...entry.data };
         if (event) {
           const set = Object.fromEntries(Object.entries(event).filter(([key, v]) => v != null && key !== "id"));
@@ -1277,7 +1262,7 @@ aquamarine.views.register({
       if (at < 0) return { toast: "This life event was changed or deleted." };
       const [gone] = events.splice(at, 1);
       await aquamarine.records.update(PEOPLE, id, { life_events: events });
-      const undo = undoToast(async () => {
+      const undo = aquamarine.ui.undo(async () => {
         const now = (await aquamarine.records.get(PEOPLE, id)).data;
         await aquamarine.records.update(PEOPLE, id, { life_events: [...(now.life_events || []), gone] });
       });
@@ -1345,7 +1330,7 @@ aquamarine.views.register({
       const made = await aquamarine.tasks.create(soon ? task : { ...task, reminder_minutes: REMIND_DAYS * 24 * 60 });
       // An app that doesn't know the field leaves it out.
       const reminded = !soon && made?.reminder_minutes != null;
-      const day = next.date.toLocaleDateString(undefined, { day: "numeric", month: "long" });
+      const day = await dayText(iso(next.date));
       return { toast: `Added the task “${title}” for ${day}${reminded ? `, with a reminder ${REMIND_DAYS} days before` : ""}` };
     }
   }

@@ -4263,7 +4263,7 @@ describe("extension tabs", () => {
       vi.useRealTimers();
     }
     expect([...store.tasks.values()].find((t) => t.title === "Ada's birthday")).toMatchObject({ due_on: "2027-12-10", reminder_minutes: 2880 });
-    expect(reminded.toast).toEqual({ text: `Added the task “Ada's birthday” for ${new Date(2027, 11, 10).toLocaleDateString(undefined, { day: "numeric", month: "long" })}, with a reminder 2 days before`, undo: null });
+    expect(reminded.toast).toEqual({ text: `Added the task “Ada's birthday” for 10 Dec, with a reminder 2 days before`, undo: null });
     expect(await host.renderView("people", "people", ada)).not.toContain("Added the task");
 
     await act("gift", { gift_status: "idea", gift_title: "Punch cards" }, ada);
