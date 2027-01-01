@@ -40,7 +40,7 @@ use super::{
     changes_since, drawing, existing_records, github, internal, mail, meeting_notes, near_tasks,
     origins, own_collections, pictures, servers, service_jobs, sources, web_fetch, web_search,
 };
-use super::{settled, sheet};
+use super::{settled, sheet, unable};
 use crate::auth::{self, Session};
 use crate::changes::Maker;
 use crate::json_schema::TOO_MANY_STEPS;
@@ -80,6 +80,7 @@ const RESERVED: &[&str] = &[
     OFFER_SIGN_IN,
     DRAFT_WORKFLOW,
     left_off::TOOL,
+    unable::TOOL,
     settled::TOOL,
     conversations::TOOL,
     changes_since::TOOL,
@@ -648,6 +649,8 @@ pub(super) struct Toolbox {
     /// With `left_off`, for a run that can propose tasks and whose text can
     /// be kept.
     left_off: bool,
+    /// With `cant_be_done`, for a workflow's run that nobody watches.
+    gives_up: bool,
     /// The workflow whose key copies reads open, for a keyed run.
     reads: Option<Uuid>,
     /// Set once a read of this run opened a key copy, or from the run's row
@@ -1107,6 +1110,7 @@ impl Toolbox {
             changes_thing: false,
             unanswered: Vec::new(),
             left_off: false,
+            gives_up: false,
             reads: None,
             read: AtomicBool::new(false),
             read_kinds: Vec::new(),
@@ -1547,6 +1551,9 @@ impl Toolbox {
         if self.left_off {
             out.push(left_off::definition());
         }
+        if self.gives_up {
+            out.push(unable::definition());
+        }
         if self.pictures.any() {
             out.push(pictures::definition());
         }
@@ -1869,6 +1876,15 @@ impl Toolbox {
 
     pub(super) fn leaving_off(&mut self) {
         self.left_off = true;
+    }
+
+    pub(super) fn giving_up(&mut self) {
+        self.gives_up = true;
+    }
+
+    /// Whether `cant_be_done` is offered.
+    pub(super) fn gives_up(&self) -> bool {
+        self.gives_up
     }
 
     /// Adds `conversations_search`, for a run that the member started in the

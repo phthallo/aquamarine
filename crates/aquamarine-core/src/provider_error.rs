@@ -49,6 +49,8 @@ pub enum Cause {
     Service,
     /// A tool step can't run as it was saved.
     Step,
+    /// The model said that what the workflow asks for can't be done.
+    Unable,
     /// What started the run is gone.
     Gone,
 }

@@ -91,6 +91,7 @@ mod stream;
 pub mod suggestions;
 pub(crate) mod tool_offer;
 mod toolbox;
+pub(crate) mod unable;
 pub(crate) mod usage;
 mod values;
 pub(crate) mod web_fetch;

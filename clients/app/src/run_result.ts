@@ -11,7 +11,7 @@ const USE_AI = { label: "Behaviour", href: "#/settings/behaviour" };
 // Causes that the same request meets again: the page that fixes each, or none.
 const FIXES: Partial<Record<FailureCause, { label: string; href: string } | null>> = {
   key: MODELS, model: MODELS, balance: MODELS, limit: LIMITS, ai_off: USE_AI, access: null, gone: null, too_long: null, refused: null,
-  sign_in: SERVERS, service: SERVERS, step: null
+  sign_in: SERVERS, service: SERVERS, step: null, unable: null
 };
 // The server's refusal of an ask or an add that needs a setting first ("Add an
 // AI provider in Settings > Models and tools first."), as its words without the
@@ -22,7 +22,7 @@ export function settingFirst(error: string) {
   return fix ? { text: `${words} first.`, label: `Settings, ${fix.label}`, href: fix.href } : null;
 }
 // Whether the run fails again until its workflow is changed.
-export const needsEdit = (run: { failure?: RunFailure | null }) => run.failure?.cause === "step";
+export const needsEdit = (run: { failure?: RunFailure | null }) => run.failure?.cause === "step" || run.failure?.cause === "unable";
 // `workflow`: the id of the run's workflow, where it can be opened.
 export const fixOf = (run: { failure?: RunFailure | null }, workflow?: string) => {
   const { cause, service } = run.failure ?? {};
@@ -77,7 +77,7 @@ export interface RunResult {
 export const changes = (n: number) => `${n} change${n === 1 ? "" : "s"}`;
 
 // An error that more text follows: "No model key. 2 to review".
-export const asSentence = (error: string) => (/[.!?…]$/.test(error) ? error : `${error}.`);
+export const asSentence = (error: string) => (/[.!?…]”?$/.test(error) ? error : `${error}.`);
 
 export const NO_CHANGES = "No changes";
 

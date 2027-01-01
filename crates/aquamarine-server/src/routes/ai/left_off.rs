@@ -100,7 +100,7 @@ async fn text_of(conn: &mut PgConnection, account: Uuid) -> Result<Text, ApiErro
 }
 
 /// SQL for whether any collection of `account` is end-to-end encrypted.
-pub(super) fn encrypted_sql(account: &str) -> String {
+pub(crate) fn encrypted_sql(account: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM extension_installs i, jsonb_each(CASE \
          WHEN jsonb_typeof(i.encrypted_collections) = 'object' THEN i.encrypted_collections \
