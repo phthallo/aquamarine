@@ -48,6 +48,9 @@ pub fn client() -> Client {
 
 /// [`client`], which gives up a connection that isn't there after `connect`.
 pub fn client_within(connect: Duration) -> Client {
+    // Deprecated for having no post-quantum key exchange. The provider that
+    // has one, aws-lc-rs, adds a large C library to every build.
+    #[expect(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     Client::builder()
         .redirect(reqwest::redirect::Policy::none())

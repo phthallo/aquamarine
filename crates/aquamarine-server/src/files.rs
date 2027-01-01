@@ -230,8 +230,6 @@ fn s3(
     var: &impl Fn(&str) -> Option<String>,
     bucket: &str,
 ) -> Result<object_store::aws::AmazonS3, String> {
-    // reqwest is built without a crypto provider of its own.
-    let _ = rustls::crypto::ring::default_provider().install_default();
     let required = |name: &str| var(name).ok_or_else(|| format!("{name} is not set"));
     let mut builder = AmazonS3Builder::new()
         .with_bucket_name(bucket)
@@ -401,6 +399,7 @@ mod tests {
     // Without a crypto provider, reqwest panics on its first TLS client.
     #[tokio::test]
     async fn s3_store_answers_an_error_when_the_bucket_is_unreachable() {
+        crate::install_tls_provider();
         let files = Files::from_vars(|name| {
             Some(
                 match name {

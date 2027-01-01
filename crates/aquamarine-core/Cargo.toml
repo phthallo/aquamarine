@@ -23,7 +23,7 @@ client = ["dep:reqwest", "dep:rustls"]
 
 [dependencies]
 # Ring, as the server's TLS uses: reqwest's default provider is aws-lc-rs,
-# whose licence deny.toml does not allow.
+# which adds a large C library.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"], optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"], optional = true }
 chrono = { version = "0.4.45", default-features = false, features = ["std", "serde"], optional = true }
