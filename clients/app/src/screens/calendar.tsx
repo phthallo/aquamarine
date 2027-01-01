@@ -124,6 +124,8 @@ const firstMode = (): Mode => lastMode ?? (einkOn() && typeof matchMedia === "fu
 // On an e-ink panel an hour is never shorter than this, so a block holds its
 // title at the panel's text size; Fit day then pages the hours instead.
 const EINK_HOUR = 56;
+// A line of a block's text there, with half of the block's padding.
+const EINK_LINE = 23;
 // On its side the panel has the height for few hours and the width for names:
 // Week gives each day at least this width, and pages through the others.
 const EINK_COLUMN = 140;
@@ -584,8 +586,22 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const spanOf = (from: Date, to: Date) => fmtTimeSpan(from.toISOString(), to.toISOString(), store().timeFormat, zone());
   const style = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone());
   // A record's block, at least a finger's height on a touch screen.
-  const blockBox = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone(), least());
-  const short = (block: Timed<unknown>) => isShort(block, hourHeight() / textScale(), coarse() ? TOUCH_BLOCK / textScale() : undefined);
+  const blockBox = (block: Parameters<typeof blockStyle>[0]) => {
+    const box = blockStyle(block, firstHour(), hourHeight(), zone(), least());
+    const cut = cutOf(block);
+    return cut ? { ...box, "padding-top": `${cut.above + 2}px`, "padding-bottom": `${cut.below + 2}px` } : box;
+  };
+  // How much of a block is on the pages of hours before and after the one
+  // shown. Its name goes in the part that is on the page, where a line fits.
+  const cutOf = (block: Timed<unknown>) => {
+    if (hourPages() <= 1) return null;
+    const top = (offsetOf(block.start, Array.from({ length: 24 }, (_, h) => h), hourHeight(), zone()) ?? 0) - firstHour() * hourHeight();
+    const height = ((block.end.getTime() - block.start.getTime()) / 3600000) * hourHeight();
+    const above = Math.max(0, -top), below = Math.max(0, top + height - shownHours().length * hourHeight());
+    const shown = height - above - below;
+    return (above || below) && shown >= EINK_LINE * textScale() ? { above, below, shown } : null;
+  };
+  const short = (block: Timed<unknown>) => (cutOf(block)?.shown ?? Infinity) < 2 * EINK_LINE * textScale() || isShort(block, hourHeight() / textScale(), coarse() ? TOUCH_BLOCK / textScale() : undefined);
 
   const title = () => {
     const a = localDay(range().from);
