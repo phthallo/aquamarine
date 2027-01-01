@@ -44,7 +44,7 @@ Text and lists:
 |---|---|
 | `ext-lede` | A paragraph of the person's own text on a record page, such as its notes. |
 | `ext-notice` | A status line after a change, such as "Saved". `ext-notice-quiet` is the neutral version. Give it `role="status"`. |
-| `ext-empty` | An empty state: one line with no full stop and at most one `btn`, which is never a create action (see [Create actions](#create-actions)). Centred on its own, and a quiet line under the heading inside a `section`. Draw it with `ui.empty(text, { label, go })` or `{ label, action, value }`. |
+| `ext-empty` | An empty state: one quiet line with no full stop, the same on a page, in a `section` and in a widget. An empty list has nothing else; its create action is in the header (see [Create actions](#create-actions)). Draw it with `ui.empty(text)`; `{ label, go }` or `{ label, action, value }` ends the line with a link, such as Clear filters. |
 | `ext-aside` | Quiet text at the end of a row, such as a date or count. A `strong` in it, with a `span` after it, makes two lines, such as an amount over its date. |
 | `ext-lead` | An icon at the start of a row, in the space an avatar would take: `<span class="ext-lead" data-icon="map-pin"></span>`. |
 | `ext-wrap` | On the `strong` of an `ext-item-text`: the title takes up to two lines instead of one. For titles that are sentences, such as a paper's. |
@@ -52,9 +52,10 @@ Text and lists:
 | `ext-back` | The link back, above a page's title. Draw it with `ui.back({ label, go })`, which also goes back on Escape. |
 | `ext-rows` | A list of rows. A row that opens something is a `button.ext-item` holding `ext-item-text` (a `strong` title and a second line). `ext-row-end` holds controls at the end of a row. `ext-rows-no-dividers` leaves out the lines between rows, for short lists under a heading. |
 | `ext-chips` | A list of small chips. `ext-tag-chips` holds `ui.tag` chips, and `ext-tags` puts them at the end of a row. |
+| `ext-facts` | In a row, a line of facts set apart by space: a `span` for each, two at most. |
 | `ext-facts-list` | A `dl` of labels and values. `ext-facts-aligned` gives the labels one width. |
 | `ext-dot` | A coloured dot before the text, in the colour of an `ext-hue-*` class on the same element: `gray`, `blue`, `teal`, `green`, `amber`, `orange`, `rose` or `violet`. With no hue the dot is grey. The hues are lighter in dark themes. In the e-ink look every hue is black and each has its own shape (circle, square, diamond, triangles, outlined circle and square), as tag and project dots do, so do not tell categories apart by `var(--hue)` alone in `ui.style`. In `ui.style`, use `var(--hue)` for fills and borders, never as text colour: some hues are too light to read as text. |
-| `ext-link` | A button drawn as a link. A plain `a` inside a sentence is underlined. |
+| `ext-link` | A button drawn as a link: underlined, in the colour of the text. |
 | `ext-summary` | A row above a list: totals on the left, and one `ext-toggle` or `actions` at the end. |
 | `ext-figures` | Lines of figures, smaller after the first. `ext-figure` is the one large number. |
 | `chip` | A small grey label in a row, such as "Paused". |
@@ -66,7 +67,7 @@ Text and lists:
 | `ext-gallery` | A grid of cards: a `ul` of `li > button[data-go]`. `ext-gallery-covers` drops the box and shows larger pictures. See [Galleries](#galleries). |
 | `ext-code` | Code or other text kept as written, on a tint. Works on a `pre` or a read-only `textarea`. |
 | `ext-mono` | Text in the monospace font, such as a hex colour. |
-| `ext-icon-btn` | With `btn-quiet small`, an icon-only button drawn as a round icon. Give it an `aria-label`. |
+| `ext-icon-btn` | With `btn-quiet small`, an icon-only button drawn as a round icon, smaller when its icon is `x`. Give it an `aria-label`. |
 
 Forms: `ext-form`, `ext-field` (a `label` holding a `span` and the
 control), `ext-field-error`, `ext-row` (fields side by side),
@@ -168,11 +169,9 @@ return `<header><h1>Reading list</h1><div class="actions">${create}</div></heade
 - One create action is filled (`primary: true`), as the app's pages do
   with "New note" and "New event". A second one, such as "New place" next
   to "New organisation", is plain and comes before it.
-- The empty state is only its line ("No books yet"). It has no create
-  button of its own; its one button, if any, is another way on, such as
-  the Clear of a search that matches nothing.
+- The empty state is only its line ("No books yet"), with no button.
 - A record page's create action, such as "New assessment" on a course,
-  goes in [ui.recordHeader](#uirecordheader)'s actions.
+  goes in [ui.recordHeader](#uirecordheader)'s actions, marked `primary`.
 
 `ui.crud` follows this by itself. A test renders every community
 extension's tabs with no records and fails when an empty state holds a
@@ -474,10 +473,10 @@ aquamarine.ui.recordHeader({
 });
 ```
 
-A record page has no filled button. The action marked `primary` stays
-in the row as an outlined button (its icon alone on a narrow pane), and
-the rest go in the More menu; `collapse: "never"` keeps another one in
-the row. Toggles are icon buttons with `aria-pressed`, drawn filled while
+The action marked `primary` stays in the row as an outlined button (its
+icon alone on a narrow pane). A primary "New <thing>" is filled, and is the
+page's only filled button. The rest go in the More menu; `collapse: "never"` keeps another one in
+the row. Toggles are icon buttons with `aria-pressed`, drawn pressed while
 `on`. `media` draws a photo, or the initials of `name` when there is
 none.
 
@@ -858,13 +857,13 @@ workspace's date format and the person's time format, as the app's own
 dates are. A date without a time (`YYYY-MM-DD`) is that day wherever the
 person is, and `--MM-DD` is a day with no year, such as a birthday whose
 year is unknown. The year shows when it is not this year.
+
 `relative` writes an age as the app does: "just now", "5 min ago" and
 "3 h ago" within a day, then the date with its weekday, "Tue 5 Jan". A day
 ahead is "in 3 days". `weekday` is for a due date: "today", "tomorrow" or
 "Tue 5" within six days, then "Sat 12 Dec". Write "due" before it in
 lower case. An app of version 0.1.12 or older ignores `weekday` and writes the
 plain date. A time with no zone, such as `2026-11-05T14:00`, shows as written.
-
 
 ## ui.stats
 

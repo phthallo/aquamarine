@@ -20,14 +20,15 @@
   :root .ext-grip::after { content: ""; position: absolute; inset: -15px -18px; }
 }
 /* ui.crud's board and gallery (extensions/ui.js). */
-.ext-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(200px, 1fr); gap: 10px; overflow-x: auto; align-items: start; }
+.ext-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(200px, 1fr); gap: 12px; overflow-x: auto; align-items: start; }
 .ext-board-col { background: var(--surface); border-radius: var(--radius-lg); padding: 8px 12px; min-width: 0; }
 .ext-board-col > h2 { margin: 0 0 4px; }
 .ext-board-col .ext-rows > li + li { border-top: 0; }
-.ext-gallery { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.ext-gallery { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
 /* Tiles are tints; the transparent border shows in forced colours. */
-.ext-gallery button { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; width: 100%; min-height: 44px; padding: 10px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); cursor: pointer; overflow-wrap: anywhere; }
-@media (hover: hover) and (pointer: fine) { .ext-gallery button:hover { background: var(--surface-2); } }
+.ext-gallery button { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; width: 100%; min-height: 44px; padding: 12px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); cursor: pointer; overflow-wrap: anywhere; }
+@media (hover: hover) and (pointer: fine) { .ext-gallery button:hover { background: linear-gradient(var(--state-hover) 0 0) var(--surface); } }
+.ext-gallery button > strong { font-weight: 600; }
 .ext-gallery button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .ext-gallery .ext-image img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: var(--radius); }
 /* A tab that draws within 300 ms shows with no Loading line before it. */
@@ -50,9 +51,12 @@
 .ext-html > header .actions { display: flex; gap: 6px; align-items: center; }
 .ext-notice { margin: 0 0 16px; padding: 8px 12px; border-radius: var(--radius-lg); background: var(--ok-bg); color: var(--ok); font-size: var(--text-base); }
 .ext-notice-quiet { background: var(--surface-2); color: var(--ink-2); }
+.ext-html h1 .count { font-size: var(--text-sm); font-weight: 400; color: var(--ink-3); }
+/* A link inside text; an extension's links are all of this kind. */
+.ext-html :is(a, .ext-link:not(.danger), .ext-empty > .link) { color: var(--ink); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 2px; }
 .ext-lede { color: var(--ink); margin: 0 0 12px; max-width: 65ch; }
 /* A view's summary: figures, with one control at the end of the row. */
-.ext-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; }
+.ext-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
 .ext-summary > :is(.ext-toggle, .actions) { margin-left: auto; }
 .ext-figures > p { margin: 0; font-variant-numeric: tabular-nums; }
 .ext-figures > p + p { margin-top: 2px; font-size: var(--text-sm); }
@@ -93,15 +97,14 @@
 .ext-rows > li + li { border-top: 1px solid var(--line); }
 .ext-rows.ext-rows-no-dividers > li + li { border-top: 0; }
 .ext-rows > li > button:is([data-go], .ext-item) { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
-.ext-rows > li > button:is([data-go], .ext-item) strong { font-weight: 500; }
-.ext-rows .muted { font-size: var(--text-sm); }
+.ext-rows strong { font-weight: 400; }
+.ext-rows .muted { font-size: var(--text-xs); }
 .ext-rows.static > li { justify-content: space-between; padding: 8px 0; }
 .ext-rows.static > li > span { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
-.ext-rows.static strong { font-weight: 500; }
 .ext-rows + .ext-link { margin-top: 8px; }
 /* Two columns: what the page is about, and its facts. The view's own width
    decides when they stack, so a wide pane beside a sidebar works too. */
-.ext-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 300px); gap: 24px 48px; align-items: start; }
+.ext-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 300px); gap: 24px 32px; align-items: start; }
 .ext-split > * { min-width: 0; }
 /* As specific as a class, to outrank a section margin of the extension's own. */
 .ext-split > :is(.ext-main, .ext-side) > :is(.section, *):first-child { margin-top: 0; }
@@ -129,11 +132,11 @@
   .ext-split:has(> .ext-side-first) > .ext-main, .ext-split > .ext-side-first { grid-column: 1; grid-row: auto; }
 }
 /* A gallery of pictures with their titles under them, in no box. */
-.ext-gallery-covers { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 24px 20px; }
-[data-tile="compact"] .ext-gallery-covers { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 12px; }
+.ext-gallery-covers { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 24px 16px; }
+[data-tile="compact"] .ext-gallery-covers { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
+.ext-gallery button > .muted { font-size: var(--text-xs); }
 .ext-gallery-covers button[data-go] { gap: 2px; padding: 0; border: 0; background: none; }
-.ext-gallery-covers button[data-go] > strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 500; }
-.ext-gallery-covers button[data-go] > .muted { font-size: var(--text-sm); }
+.ext-gallery-covers button[data-go] > strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ext-gallery-covers :is(.ext-image, .ext-gallery-blank) { margin-bottom: 8px; }
 .ext-gallery-blank { display: grid; place-items: center; aspect-ratio: 4 / 3; border-radius: var(--radius); background: var(--surface); color: var(--ink-3); }
 .ext-gallery-blank svg { width: 28px; height: 28px; }
@@ -141,9 +144,11 @@
 :root[data-eink="on"] .ext-gallery-covers button[data-go] > strong { -webkit-line-clamp: none; }
 .ext-list { margin: 0; padding-left: 20px; line-height: 1.7; list-style: disc; }
 .ext-chips { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
-.ext-chips > li { border: 1px solid transparent; border-radius: var(--radius-sm); padding: 1px 8px; background: var(--key); font-size: var(--text-sm); color: var(--ink-2); }
-.ext-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-bottom: 12px; color: var(--ink-2); font-size: var(--text-base); }
-.ext-facts-list { display: grid; grid-template-columns: max-content 1fr; gap: 6px 20px; margin: 0 0 8px; font-size: var(--text-base); }
+.ext-chips > li { border-radius: var(--radius-sm); padding: 1px 7px; background: var(--key); font-size: var(--text-xs); color: var(--ink-2); }
+.ext-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-bottom: 12px; color: var(--ink-2); font-size: var(--text-base); }
+/* Facts on a row's second line, as ui/facts.tsx sets them: apart by space. */
+:is(.ext-rows, .ext-gallery) .ext-facts { gap: 0 12px; margin: 0; color: var(--ink-3); font-size: var(--text-xs); }
+.ext-facts-list { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0 0 8px; font-size: var(--text-base); }
 .ext-facts-list dt { color: var(--ink-3); }
 .ext-facts-list dd { margin: 0; overflow-wrap: anywhere; }
 /* A link is a button, whose baseline is its last line and whose text is centred. */
@@ -160,16 +165,16 @@
 .ext-quote { margin: 0 0 4px; font-size: var(--text-lg); line-height: 1.5; max-width: 65ch; }
 /* A tint that groups one thing, such as a step being edited or a card
    being studied. Nothing inside it takes another tint. */
-.ext-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 16px; border-radius: var(--radius-lg); background: var(--surface); overflow-wrap: anywhere; }
+.ext-card { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 12px 16px; border-radius: var(--radius-lg); background: var(--surface); overflow-wrap: anywhere; }
 .ext-mono { font-family: var(--font-mono); font-size: var(--text-sm); }
 /* Code or other text kept as written, on a tint, scrolling sideways. */
 .ext-code { margin: 0 0 12px; padding: 12px; overflow-x: auto; border-radius: var(--radius-lg); background: var(--surface); color: var(--ink); font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; white-space: pre; tab-size: 2; }
 textarea.ext-code { display: block; width: 100%; background: var(--field-fill); resize: vertical; }
 textarea.ext-code:focus-visible { background: var(--field-fill-on); }
 /* An icon-only button: with btn-quiet and small, a ghost circle. */
-:is(.btn, .btn-quiet).ext-icon-btn { width: var(--btn-h-sm); padding-inline: 0; justify-content: center; border-radius: 50%; color: var(--ink-3); }
+:is(.btn, .btn-quiet).ext-icon-btn, .ext-repeat-remove { color: var(--ink-3); }
 .ext-foot { display: flex; justify-content: space-between; gap: 16px; margin-top: 40px; font-size: var(--text-base); }
-.ext-form { display: flex; flex-direction: column; gap: 14px; }
+.ext-form { display: flex; flex-direction: column; gap: 16px; }
 .ext-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--text-sm); color: var(--ink-2); min-width: 0; }
 .ext-row > .ext-field { flex: 1 1 140px; }
 .ext-field small { font-size: var(--text-xs); }
@@ -181,21 +186,19 @@ textarea.ext-code:focus-visible { background: var(--field-fill-on); }
 .ext-row-end { margin-left: auto; display: flex; align-items: center; gap: 2px; align-self: center; }
 /* A field that matters only once a choices picker in its form has a pick. */
 form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice { display: none; }
-/* Shared by both community extensions. */
 .ext-back { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 0; margin-bottom: 12px; font: inherit; font-size: var(--text-sm); color: var(--ink-3); cursor: pointer; }
-.ext-back::before { content: "‹"; font-size: var(--text-lg); line-height: 1; }
+/* Lucide's arrow-left, as the app's own back buttons have. */
+.ext-back::before { content: ""; flex: none; width: 16px; height: 16px; background: currentColor; --arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m12 19-7-7 7-7M19 12H5'/%3E%3C/svg%3E"); -webkit-mask: var(--arrow) center / 16px no-repeat; mask: var(--arrow) center / 16px no-repeat; forced-color-adjust: none; }
 .ext-back > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) and (pointer: fine) { .ext-back:hover { color: var(--ink); } }
-.ext-empty { padding: 40px 0; text-align: center; color: var(--ink-2); }
-.ext-empty p { margin: 0 auto 14px; max-width: 42ch; }
-/* Inside a section, such as ui.mentions under Linked from, it is one quiet
-   line under the heading, like the app's own empty lists. */
-.section .ext-empty { padding: 4px 0; text-align: left; color: var(--ink-3); }
-.section .ext-empty p { margin: 0 0 8px; max-width: 65ch; }
-.section .ext-empty p:last-child { margin-bottom: 0; }
-.ext-aside { margin-left: auto; flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-sm); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* One quiet line, as EmptyState size="line" (ui/empty-state.tsx), on a page,
+   in a section and in a widget. */
+.ext-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 0; font-size: var(--text-base); color: var(--ink-3); }
+.ext-empty p { max-width: 65ch; }
+.widget-body.ext .ext-empty { padding: 4px 0; font-size: var(--text-sm); }
+.ext-aside { margin-left: auto; flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Two lines at a row's end, such as an amount over its date. */
-.ext-aside > strong { display: block; color: var(--ink); font-size: var(--text-base); font-weight: 500; text-align: right; }
+.ext-aside > strong { display: block; color: var(--ink); font-size: var(--text-base); text-align: right; }
 .ext-aside > strong + span { display: block; text-align: right; }
 /* An icon at a row's start, the size of an avatar. */
 .ext-lead { flex: none; display: grid; place-items: center; width: 32px; height: 32px; color: var(--ink-3); }
@@ -203,7 +206,6 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-tags + .ext-aside { margin-left: 8px; }
 [data-tile="compact"] .ext-tags > :nth-child(n + 2) { display: none; }
 .ext-tag-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
-.ext-tag-chips > .chip { border: 0; font: inherit; font-size: var(--text-sm); }
 .ext-item-text { display: flex; flex-direction: column; min-width: 0; }
 .ext-item-text > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-item-text > strong.ext-wrap { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
@@ -231,7 +233,7 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-form input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .ext-check { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); color: var(--ink-2); white-space: nowrap; cursor: pointer; }
 .ext-check input { width: auto; margin: 0; }
-.ext-photo-field { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
+.ext-photo-field { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
 .ext-row-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .ext-field.ext-inline-field { flex-direction: row; align-items: center; gap: 8px; font-size: var(--text-base); color: var(--ink); }
 .ext-inline-field input[type="number"] { width: calc(80px * var(--text-scale)); }
@@ -240,7 +242,8 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 .ext-field input:is([type="date"], [type="time"], [type="datetime-local"]) { box-sizing: border-box; height: var(--btn-h); }
 .ext-field-error { color: var(--danger); }
 /* ui.recordHeader, ui.formPage, ui.section, ui.inlineForm, ui.autosave. */
-.ext-html > header.ext-record-head { align-items: center; flex-wrap: nowrap; gap: 12px; }
+/* Also inside an extension's own columns, where it is no child of .ext-html. */
+.ext-html header.ext-record-head { display: flex; align-items: center; flex-wrap: nowrap; gap: 12px; margin: 0 0 16px; }
 .ext-record-title { flex: 1; min-width: 0; }
 .ext-record-title > h1 { overflow-wrap: anywhere; }
 .ext-record-title > p { margin: 2px 0 0; font-size: var(--text-base); }
@@ -262,12 +265,14 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 @container ext-view (min-width: 320px) {
   @media (pointer: coarse) { [data-tile="compact"] .ext-back + .ext-record-head:has(> .actions .btn:not(.ext-adaptive, .ext-more-button, [data-collapse])) { padding-top: 8px; } }
 }
-/* Icon toggles (a star, a pin) say their state with a filled icon in the
-   accent text colour, not a pressed cap. */
-.btn-quiet.ext-toggle-icon { width: var(--btn-h-sm); padding: 0; justify-content: center; border-radius: 50%; color: var(--ink-3); }
-.btn-quiet.ext-toggle-icon[aria-pressed="true"] { background: transparent; box-shadow: none; color: var(--accent-text); }
+/* The sizes and shape of ui/icon-button.tsx. */
+:root { --ext-icon-btn: 28px; --ext-close-btn: 24px; }
+@media (pointer: coarse) { :root { --ext-icon-btn: 44px; --ext-close-btn: 44px; } }
+:is(.btn, .btn-quiet).ext-icon-btn, .btn-quiet.ext-toggle-icon, .btn-quiet.ext-repeat-remove, details.ext-more > summary.ext-more-button { width: var(--ext-icon-btn); min-height: var(--ext-icon-btn); padding: 0; justify-content: center; border-radius: 50%; }
+.btn-quiet:is(.ext-icon-btn, .ext-repeat-remove):has(> [data-icon="x"]) { width: var(--ext-close-btn); min-height: var(--ext-close-btn); }
+/* An icon toggle (a star, a pin) that is on also fills its icon. */
+.btn-quiet.ext-toggle-icon:not([aria-pressed="true"]) { color: var(--ink-3); }
 .ext-toggle-icon[aria-pressed="true"] svg { fill: currentColor; }
-details.ext-more > summary.ext-more-button { width: var(--btn-h-sm); padding: 0; justify-content: center; border-radius: 50%; }
 /* The frame is as tall as its content and never scrolls, so frame.js sets how
    much of it is scrolled out of sight. */
 .ext-form > header.ext-form-head { top: var(--scrolled, 0px); align-items: center; flex-wrap: nowrap; padding: 0; margin-bottom: 4px; border: 0; }
@@ -288,9 +293,9 @@ details.ext-more > summary.ext-more-button { width: var(--btn-h-sm); padding: 0;
 /* ui.writingField: text in a note, not a form box. The negative margin keeps
    the text in line with the label while the tint reaches past it. */
 .ext-writing { display: flex; flex-direction: column; gap: 2px; }
-.ext-writing-label { font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); }
+.ext-writing-label { font-size: var(--text-base); font-weight: 600; color: var(--ink); }
 .ext-writing textarea { display: block; width: calc(100% + 16px); min-height: 0; margin: 0 -8px; padding: 4px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; line-height: 1.65; field-sizing: content; resize: none; }
-.ext-writing textarea:hover { background: var(--state-hover); }
+@media (hover: hover) and (pointer: fine) { .ext-writing textarea:hover { background: var(--state-hover); } }
 .ext-writing textarea:focus-visible { background: var(--field-fill-on); }
 .ext-writing .ext-save-state { padding-top: 2px; }
 /* The kit switch (ui/switch.tsx) at its small size: a rounded square. */
@@ -311,7 +316,7 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .ext-image { display: block; }
 .ext-image img { display: block; max-width: 100%; border-radius: var(--radius); }
 .ext-image.round img { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; }
-.ext-image-input { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
+.ext-image-input { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .ext-image-input input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .ext-image-input img { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }
 .ext-table { overflow-x: auto; margin: 0 0 12px; }
@@ -329,12 +334,14 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .ext-table tr[data-go] { cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .ext-table tbody tr:hover { background: var(--state-hover); } }
 .ext-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr)); gap: 8px; margin: 0 0 16px; }
-.ext-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ext-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 12px 16px; border: 0; border-radius: var(--radius-lg); background: var(--surface); }
+:root[data-eink="on"] .ext-html .ext-stat { border: 1px solid var(--line); }
+:root[data-eink="on"] .widget-body.ext .ext-stat { border: 0; }
 .ext-stat dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-stat dd { margin: 0; overflow-wrap: anywhere; }
 .ext-stat small { font-size: var(--text-xs); color: var(--ink-2); }
 /* The native bar, drawn like the kit's .meter. */
-.ext-progress { --meter-h: 6px; display: flex; align-items: center; gap: 10px; font-size: var(--text-sm); color: var(--ink-2); margin: 0 0 12px; }
+.ext-progress { --meter-h: 6px; display: flex; align-items: center; gap: 12px; font-size: var(--text-sm); color: var(--ink-2); margin: 0 0 12px; }
 .ext-progress progress { flex: 1; min-width: 60px; height: var(--meter-h); appearance: none; border: 0; border-radius: calc(var(--meter-h) / 2); background: var(--surface-2); overflow: hidden; }
 .ext-progress progress::-webkit-progress-bar { background: var(--surface-2); }
 .ext-progress progress::-webkit-progress-value { background: var(--ink-2); }
@@ -344,9 +351,9 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 /* In a widget the figures have no boxes, and a narrow one lists them as rows.
    A widget is its own frame, so the media query measures the tile. */
 .widget-body.ext .ext-stats { grid-template-columns: repeat(auto-fit, minmax(min(84px, 100%), 1fr)); margin-bottom: 8px; }
-.widget-body.ext .ext-stat { padding: 0; border: 0; }
+.widget-body.ext .ext-stat { padding: 0; background: none; }
 .widget-body.ext .ext-stat .v { font-size: var(--text-xl); }
-.widget-body.ext .ext-progress { flex-wrap: wrap; gap: 4px 10px; margin-bottom: 8px; }
+.widget-body.ext .ext-progress { flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; }
 @media (width < 300px) {
   .widget-body.ext .ext-stats { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
@@ -358,10 +365,10 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 }
 .ext-checklist { list-style: none; margin: 0 0 12px; padding: 0; }
 .ext-checklist li + li { border-top: 1px solid var(--line); }
-.ext-checklist label { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; font-size: var(--text-base); cursor: pointer; }
+.ext-checklist label { display: flex; align-items: baseline; gap: 8px; padding: 8px 0; font-size: var(--text-base); cursor: pointer; }
 .ext-checklist input:checked + span { color: var(--ink-3); text-decoration: line-through; }
 .ext-sortable { list-style: none; margin: 0 0 12px; padding: 0; }
-.ext-sortable > li { display: flex; align-items: center; gap: 10px; padding: 8px 4px; font-size: var(--text-base); background: var(--pane-bg, var(--bg)); cursor: grab; touch-action: none; user-select: none; }
+.ext-sortable > li { display: flex; align-items: center; gap: 8px; padding: 8px 4px; font-size: var(--text-base); background: var(--pane-bg, var(--bg)); cursor: grab; touch-action: none; user-select: none; }
 .ext-sortable > li + li { border-top: 1px solid var(--line); }
 .ext-sortable > li:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--radius); }
 .ext-sortable > li.dragging { cursor: grabbing; background: var(--surface); box-shadow: var(--shadow); position: relative; z-index: var(--z-raised); }
@@ -393,7 +400,7 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .ext-chip-remove { border: 0; background: none; padding: 0 4px; font: inherit; line-height: 1; color: var(--ink-3); cursor: pointer; border-radius: 50%; }
 @media (hover: hover) and (pointer: fine) { .ext-chip-remove:hover { color: var(--ink); background: var(--state-hover); } }
 .ext-chart { position: relative; margin: 0 0 16px; min-width: 0; }
-.ext-chart figcaption { font-size: var(--text-sm); font-weight: 600; color: var(--ink-2); margin-bottom: 6px; }
+.ext-chart figcaption { font-size: var(--text-xs); color: var(--ink-3); margin-bottom: 6px; }
 .ext-chart[data-chart="spark"] { display: inline-block; width: 120px; margin: 0; vertical-align: middle; }
 .ext-chart-svg { display: block; width: 100%; height: auto; overflow: visible; }
 .ext-chart-svg .mark { fill: var(--accent); }
@@ -424,7 +431,7 @@ details.ext-more { position: relative; display: none; }
 details.ext-more > summary { list-style: none; display: inline-flex; align-items: center; cursor: pointer; }
 details.ext-more > summary::-webkit-details-marker { display: none; }
 details.ext-more > summary::before, details.ext-more[open] > summary::before { content: none; }
-.ext-more-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: calc(var(--z-sticky) + 1); display: flex; flex-direction: column; min-width: 160px; padding: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.ext-more-items { position: absolute; right: 0; top: calc(100% + 4px); z-index: calc(var(--z-sticky) + 1); display: flex; flex-direction: column; min-width: 160px; padding: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
 .ext-more-items > button { display: none; align-items: center; gap: 8px; padding: 6px 8px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: var(--text-sm); text-align: left; white-space: nowrap; cursor: pointer; }
 .ext-more-items > button:focus-visible { background: var(--state-hover); }
 @media (hover: hover) and (pointer: fine) { .ext-more-items > button:hover { background: var(--state-hover); } }
@@ -472,7 +479,7 @@ li[data-record] > button[data-go]:first-child:has(~ .ext-row-menu) { padding-rig
    accent key, as AdaptiveButton keeps it (spec 2.18). */
 details.ext-more > summary.ext-more-button,
 :is([data-tile="compact"] .ext-adaptive[data-icon-only], [data-tile="medium"] .ext-adaptive[data-icon-only="medium"]):is(.btn, .btn-danger):not([aria-pressed="true"]) { border-color: transparent; background: transparent; color: var(--ink-2); }
-:is([data-tile="compact"] .ext-adaptive[data-icon-only], [data-tile="medium"] .ext-adaptive[data-icon-only="medium"]):is(.btn, .btn-primary, .btn-danger) { width: var(--btn-h-sm); padding-inline: 0; justify-content: center; }
+:is([data-tile="compact"] .ext-adaptive[data-icon-only], [data-tile="medium"] .ext-adaptive[data-icon-only="medium"]):is(.btn, .btn-primary, .btn-danger) { width: var(--ext-icon-btn); min-height: var(--ext-icon-btn); padding-inline: 0; justify-content: center; }
 :is([data-tile="compact"] .ext-adaptive[data-icon-only], [data-tile="medium"] .ext-adaptive[data-icon-only="medium"]):is(.btn, .btn-danger) { border-radius: 50%; }
 @media (hover: hover) and (pointer: fine) {
   :root:not([data-eink="on"]) li:not(:hover, :focus-within) > .ext-row-menu > details.ext-more:not([open]) { opacity: 0; }
