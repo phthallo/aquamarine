@@ -675,6 +675,25 @@ describe("capture chat checkbox lines with the AI on", () => {
     store.stop();
   });
 
+  it("keeps on Undo a task edited while the AI still read the entry", async () => {
+    const correction = { id: "a1", tool: "tasks_update", summary: "Change task", arguments: { title: "Call mum" } };
+    const { store, server } = await quickChat([correction], "applies");
+    clearUndo();
+    const run = store.api.aiRun.bind(store.api);
+    vi.spyOn(store.api, "aiRun").mockImplementationOnce(async (...sent) => {
+      await store.updateTask(server.state.tasks.find((t: { title: string }) => t.title === "pay rent")!.id, { due_on: "2026-11-09" });
+      await store.flush();
+      return run(...sent);
+    });
+    await store.captureChat.send("- [ ] cal mum\n- [ ] pay rent");
+    await store.flush();
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["Call mum", "pay rent"]);
+    await undoLast();
+    await store.flush();
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(["pay rent"]);
+    store.stop();
+  });
+
   it("deletes a task that the AI put under another line's task on Undo, and Redo makes both again", async () => {
     const nesting = { id: "a1", tool: "tasks_update", summary: "Change task", arguments: { parent_id: "" } };
     const { store, server } = await quickChat([nesting], "applies");

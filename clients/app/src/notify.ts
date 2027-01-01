@@ -806,7 +806,7 @@ export type Step = { undo: () => unknown; redo: () => unknown };
 const pick = (task: Task, fields: Fields) => Object.fromEntries(Object.keys(fields).map((k) => [k, k === "board_column" ? columnOf(task) : task[k as keyof Task] ?? null])) as Fields;
 
 // Called right after `saved` was written to a task: answers whether one of
-// those fields has been given another value since.
+// those fields has been given another value since, apart from those in `but`.
 export function editedSince(store: Store, id: string, saved: Fields) {
   // Closing or reopening a task moves it between columns, and done and won't
   // do share one.
@@ -815,9 +815,9 @@ export function editedSince(store: Store, id: string, saved: Fields) {
   // Until the server has answered, the store may show another value than was sent.
   const shown = now();
   const left: Record<string, unknown>[] = shown ? [saved, values(shown)] : [saved];
-  return () => {
+  return (but?: Set<string>) => {
     const task = now();
-    return !!task && Object.entries(values(task)).some(([k, v]) => !left.some((l) => sameValue(store, k, l[k], v)));
+    return !!task && Object.entries(values(task)).some(([k, v]) => !but?.has(k) && !left.some((l) => sameValue(store, k, l[k], v)));
   };
 }
 
@@ -847,7 +847,8 @@ export function differsFrom(store: Store, task: Task, attrs: Fields) {
 
 // Called right after a task was made, with its subtasks: answers whether it
 // or one of them was edited or finished since, which undoing the add would
-// lose.
+// lose. `but`: fields of the task that something other than a person set; its
+// subtasks are then left out too.
 export function taskEditedSince(store: Store, id: string) {
   const task = () => store.knownTask(store.serverId(id));
   const made = task();
@@ -859,7 +860,7 @@ export function taskEditedSince(store: Store, id: string) {
   const madeSteps = steps();
   // One gone from its parent's list went under a task whose list isn't here.
   const gone = () => !task() && !!made.parent_id && !!store.knownTask(store.serverId(made.parent_id));
-  return () => gone() || edited() || (!closed && !!task() && isClosed(task()!)) || (!!task() && steps() !== madeSteps);
+  return (but?: Set<string>) => gone() || edited(but) || (!closed && !but?.has("status") && !!task() && isClosed(task()!)) || (!but && !!task() && steps() !== madeSteps);
 }
 
 const EVENT_KEPT = ["title", "starts_at", "ends_at", "all_day", "location", "meeting_url", "description", "recurrence", "excluded_dates", "reminder", "tags", "record_refs"] as const;

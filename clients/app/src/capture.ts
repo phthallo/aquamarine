@@ -1937,8 +1937,7 @@ export class CaptureChat {
     if (store.stale(generation)) return;
     await this.settle(message, generation, before);
     if (store.stale(generation)) return;
-    // What the AI changed in them doesn't count as an edit.
-    this.quickMade(message);
+    this.quickRead(message);
     if (!message.workflow) await this.nothingToStart(message.id);
     await this.endRun(message);
   }
@@ -2104,9 +2103,20 @@ export class CaptureChat {
 
   // By the id of a checkbox line's task: whether it was edited since the
   // server, and then the AI, filled it in.
-  private quickEdited = new Map<string, () => boolean>();
+  private quickEdited = new Map<string, (but?: Set<string>) => boolean>();
   private quickMade(message: CaptureMessage) {
     for (const id of message.quick) this.quickEdited.set(id, taskEditedSince(this.store, id));
+  }
+  // What the run and its filing changed in them, and the entry leaving its
+  // note, is no edit, but what the person changed meanwhile is.
+  private quickRead(message: CaptureMessage) {
+    const run = message.run?.actions.filter((a) => a.status === "applied") ?? [];
+    for (const id of message.quick) {
+      const before = this.quickEdited.get(id);
+      const but = new Set(["page_id", "source_anchor", ...(message.filed?.task ? ["project_id"] : []), ...run.flatMap((a) => (a.arguments.id === id ? a.tool === "tasks_complete" ? ["status"] : Object.keys(a.arguments) : []))]);
+      const since = taskEditedSince(this.store, id);
+      this.quickEdited.set(id, () => since() || !!before?.(but));
+    }
   }
 
   // Takes the message's text back out of the daily note. `openNote` adds an
