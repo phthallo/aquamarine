@@ -42,7 +42,7 @@ Escape, "Cancel" or a click outside the dialog closes the editor with nothing ch
 
 ### Becoming extended
 
-The first edit to any field, day, colour or step makes the editor dirty, and so does each choice in a step's menu except opening the notes. Adding an empty step or typing in the note search does not. After that, closing asks "Discard changes?" with "Discard" and a cancel button, and the editor stays open until the user chooses. The routine is not changed anywhere until "Save".
+The first edit to any field, day, colour or step makes the editor dirty, and so does each choice in a step's menu except opening the notes. Adding an empty step or typing in the note search does not. After that, closing asks "Discard changes?" with "Discard" and "Keep editing", and the editor stays open until the user chooses. The routine is not changed anywhere until "Save".
 
 ### While extended
 

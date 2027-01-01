@@ -320,7 +320,7 @@ describe("Workflows and agents", () => {
     expect(question()).toBeNull();
     button(row(second), second).click();
     await vi.waitFor(() => expect(question()?.textContent).toContain("Discard changes?"));
-    button(question()!, "Cancel").click();
+    button(question()!, "Keep editing").click();
     await vi.waitFor(() => expect(question()).toBeNull());
     expect(shown()).toBe(first);
     button(row(second), second).click();

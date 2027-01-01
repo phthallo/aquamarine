@@ -40,7 +40,7 @@ The dialog shows the task's saved values. For a new task the fields are empty ex
 
 ### Ending at once
 
-Escape, a click on the dimmed area outside the dialog, or "Cancel" closes it with nothing saved and nothing sent when no field was touched. A new task is not created. Once any field has been edited, including typing in the subtask field or ticking a subtask, closing asks "Discard changes?" with "Discard" and a cancel button.
+Escape, a click on the dimmed area outside the dialog, or "Cancel" closes it with nothing saved and nothing sent when no field was touched. A new task is not created. Once any field has been edited, including typing in the subtask field or ticking a subtask, closing asks "Discard changes?" with "Discard" and "Keep editing".
 
 Pressing "Save" with a blank title, or only spaces, does nothing except put the cursor back in the title field. No message shows.
 

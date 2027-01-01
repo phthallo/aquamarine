@@ -128,6 +128,9 @@ export function SignOutButton(props: { variant: "ghost" | "outline"; signOut: ()
   return <Button size="sm" variant={props.variant} aria-disabled={busy() || undefined} onClick={press}>Sign out</Button>;
 }
 
+// Whether to drop what was typed in a form that closes.
+export const confirmDiscard = () => confirm("Discard changes?", { action: "Discard", cancel: "Keep editing", danger: true });
+
 // For an editor dialog: `touched` goes on its input and change events, and
 // `dismiss` runs when Escape, the backdrop or the close button asks to close
 // it. Once something was typed or picked, dismissing asks first; an editor
@@ -141,7 +144,7 @@ export function unsavedGuard(close: () => void, unsaved?: () => boolean) {
       if (asking) return;
       if (!(unsaved ? unsaved() : dirty)) return close();
       asking = true;
-      const discard = await confirm("Discard changes?", { action: "Discard", danger: true });
+      const discard = await confirmDiscard();
       asking = false;
       if (discard) close();
     }

@@ -38,7 +38,7 @@ stateDiagram-v2
 
 ### Ending at once
 
-Escape, a click outside or "Cancel" closes it with nothing saved, when no field was touched. Once a field has been edited, closing asks "Discard changes?" with "Discard" and a cancel button. The name must not be blank: "Save" is disabled and Enter does nothing.
+Escape, a click outside or "Cancel" closes it with nothing saved, when no field was touched. Once a field has been edited, closing asks "Discard changes?" with "Discard" and "Keep editing". The name must not be blank: "Save" is disabled and Enter does nothing.
 
 ### Becoming extended
 
