@@ -1281,7 +1281,7 @@ fn encryption_clears_changes(env: &Env) -> Outcome {
     )?;
     let failed = super::ai::proposed(&ws, run, "notes_move", moves.clone())?;
     env.exec(
-        sqlx::query("UPDATE ai_actions SET status = 'failed', error = 'The note “Old beans” was deleted.' WHERE id = $1")
+        sqlx::query("UPDATE ai_actions SET status = 'failed', error = 'The note “Old beans” was deleted.', wait_reason = 'Written without a full name: “beans”' WHERE id = $1")
             .bind(failed),
     )?;
     let answer = env.insert(

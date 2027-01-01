@@ -532,14 +532,15 @@ pub(super) async fn summary(
         }
     }
     // The summary of an encrypted record keeps none of its text.
-    if label.is_none()
-        && declared.install.extension_id == "people"
-        && declared.collection() == "interactions"
-        && !declared.encrypted()
-    {
-        label = workspace::people_pages::interaction_label(conn, account, &data)
-            .await?
-            .map(Value::String);
+    if label.is_none() && declared.install.extension_id == "people" && !declared.encrypted() {
+        let told = match declared.collection().as_str() {
+            "interactions" => {
+                workspace::people_pages::interaction_label(conn, account, &data).await?
+            }
+            "gifts" | "debts" => workspace::people_pages::owned_label(conn, account, &data).await?,
+            _ => None,
+        };
+        label = told.map(Value::String);
     }
     let label = label.or_else(|| {
         args.get("name")
@@ -610,6 +611,12 @@ pub(super) async fn update_summary(
         // Who and when. Its own words would leave no room for the change.
         let about = json!({ "date": before.get("date"), "person_ids": before.get("person_ids") });
         name = workspace::people_pages::interaction_label(conn, account, &about).await?;
+    }
+    if declared.install.extension_id == "people" && declared.collection() == "gifts" {
+        let gift = Value::Object(before.clone());
+        name = workspace::people_pages::owned_label(conn, account, &gift)
+            .await?
+            .or(name);
     }
     let name = name
         .or_else(|| names.get(before.get("person_id")?.as_str()?).cloned())
