@@ -126,6 +126,9 @@ function taskRow(fields: Partial<Task> & { title: string }): Task {
   return task;
 }
 
+// A tablet or phone with no mouse or trackpad, and so without a keyboard.
+const touchOnly = () => typeof matchMedia === "function" && matchMedia("(any-hover: none)").matches;
+
 // A new workspace's records: both starter sets, dated from `today`.
 export function seededState(today: Date, zone: string): DemoState {
   const state: DemoState = {
@@ -134,7 +137,7 @@ export function seededState(today: Date, zone: string): DemoState {
     preferences: { ...WORKDAY, timezone: zone, time_format: "24h", theme: "system", start_page: "today", extensions: Object.fromEntries(DEMO_EXTENSIONS.map((name) => [name, { scopes: [], source: "official" }])) },
     writes: 0, epoch: id()
   };
-  state.pages.push(pageRow({ title: "Start here", icon: "🌊", body: "Pages hold notes. Link one with [[double brackets]], tag it by typing # before a word.\n\n- Tasks live in Lists until you plan them onto a day.\n- Press ? anywhere for the keyboard shortcuts.\n" }));
+  state.pages.push(pageRow({ title: "Start here", icon: "🌊", body: `Pages hold notes. Link one with [[double brackets]], tag it by typing # before a word.\n\n- Tasks live in Lists until you plan them onto a day.\n${touchOnly() ? "" : "- Press ? anywhere for the keyboard shortcuts.\n"}` }));
   for (const name of SET_NAMES) addSet(state, STARTER_SETS[name], today);
   seedStudy(state, today, { task: taskRow, page: pageRow });
   state.pages.push(pageRow({ title: "Judges", body: "Dear judge,\n\nDriftwood Hack is on Saturday, in the hall at the harbour. We ask you to look at the projects from 18:00 and to choose three.\n" }));
