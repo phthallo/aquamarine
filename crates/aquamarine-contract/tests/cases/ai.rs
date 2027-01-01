@@ -204,6 +204,7 @@ pub const CASES: &[Case] = &[
         workflow_pause_after_failures,
     ),
     case("ai/run-tried-again-once", failed_run_is_tried_again_once),
+    case("ai/workflows-cant-be-done", workflow_cant_be_done),
     case("ai/workflows-steps", workflow_steps),
     case("ai/workflows-relative-starts", workflow_relative_starts),
     case("ai/workflows-event-end-starts", workflow_event_end_starts),
@@ -13559,6 +13560,78 @@ fn workflow_pause_after_failures(env: &Env) -> Outcome {
         return Err("Pause all held back the retry of the member's own run".into());
     }
     Ok(())
+}
+
+/// A run whose model says that the job can't be done fails with that reason as
+/// text, tells the owner, isn't retried and counts to the pause. With part of
+/// the job done it ends well and says what was done, and one with nothing new
+/// stays quiet.
+fn workflow_cant_be_done(env: &Env) -> Outcome {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const NO_REASON: &str = r#"{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"cant_be_done","arguments":"{\"reason\":\" \"}"}}]},"finish_reason":"tool_calls"}]}"#;
+    const CANT: &str = r#"{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c2","type":"function","function":{"name":"cant_be_done","arguments":"{\"reason\":\"There is **no note** called\\n[Groceries](https://x.test/a).\"}"}}]},"finish_reason":"tool_calls"}]}"#;
+    const PART: &str = r#"{"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c3","type":"function","function":{"name":"cant_be_done","arguments":"{\"reason\":\"There is no note.\"}"}},{"id":"c4","type":"function","function":{"name":"tasks_create","arguments":"{\"title\":\"Buy milk\"}"}}]},"finish_reason":"tool_calls"}]}"#;
+    const ERROR: &str = "“There is no note called Groceries.”";
+
+    let answers = [REPLY[0], PART, REPLY[0], NO_REASON, CANT];
+    let stop = Arc::new(AtomicBool::new(false));
+    let port = free_port()?;
+    let model = listen_with(port, Arc::default(), stop.clone(), move |_, seen| {
+        (200, answers[seen.min(answers.len() - 1)])
+    })?;
+    let result = (|| {
+        let ws = enabled(env)?;
+        ws.create(
+            "/ai/providers",
+            json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
+        )?;
+        let id = ws.create(
+            "/workflows",
+            json!({ "name": "Shopping", "instructions": "Add milk to the note Groceries.", "starts": [interval_start(1)] }),
+        )?;
+        let run = || -> Result<aquamarine_contract::Resp, String> {
+            let started = ws.post(&format!("/workflows/{id}/run"), json!({}))?;
+            started.status(201)?;
+            finished(&ws, started.at("/run_id").as_str().ok_or("no run_id")?)
+        };
+        run()?.same("/status", json!("done"))?;
+        for kind in ["workflow_failed", "workflow_review"] {
+            if !notified(&ws, &ws.token, kind)?.is_empty() {
+                return Err(format!("a run with nothing new sent {kind}"));
+            }
+        }
+
+        let part = run()?;
+        part.same("/status", json!("done"))?;
+        part.same("/actions/0/status", json!("proposed"))?;
+        ws.get("/workflows")?.same("/0/failures", json!(0))?;
+
+        for failures in 1..=3 {
+            let failed = run()?;
+            failed.same("/status", json!("failed"))?;
+            failed.same("/error", json!(ERROR))?;
+            failed.same("/failure/cause", json!("unable"))?;
+            ws.get(&format!("/workflows/{id}/runs"))?
+                .same("/0/retrying", json!(false))?;
+            let listed = ws.get("/workflows")?;
+            listed.same("/0/failures", json!(failures))?;
+            listed.same("/0/enabled", json!(failures < 3))?;
+        }
+        let told = notified(&ws, &ws.token, "workflow_failed")?;
+        if told.len() != 2 || told[0]["body"] != json!(ERROR) {
+            return Err(format!("the failures told: {told:?}"));
+        }
+        let paused = notified(&ws, &ws.token, "workflow_paused")?;
+        if paused.len() != 1 {
+            return Err(format!("the pause told: {paused:?}"));
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = model.join();
+    result
 }
 
 /// Two requests at once to try `run` again: one starts a run, whose id this

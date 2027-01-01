@@ -222,7 +222,7 @@ fn quoted_in(text: &str, words: &[char]) -> Option<String> {
 /// `text` as the app shows it: links as their words, and without the signs
 /// of Markdown at the start of a line and around words. A sign that can be
 /// the text's own, as in `2*3` or `a == b`, stays.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     static LINK: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"!?\[([^\[\]]*)\]\([^()\s]*\)|\[\[(?:[^\[\]|]*\|)?([^\[\]|]*)\]\]").unwrap()
     });
