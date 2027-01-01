@@ -17,7 +17,7 @@ import { namesImage, noteWikilinks, type AttachmentLookup } from "./markdown";
 import { namesMedia } from "./capture_kinds";
 import type { FileLink } from "./importers/types";
 import type { Change, MediaPreview, StoredAttachment } from "./types";
-import { claimFile, forgetFile, keepFile, keptFile, keptIds, keptWhole, moveFile, type KeptDetails } from "./upload_queue";
+import { claimFile, forgetFile, keepFile, keptFile, keepStored, keptIds, keptWhole, moveFile, type KeptDetails } from "./upload_queue";
 
 const DROPPED = "files_dropped";
 const IV_BYTES = 12;
@@ -805,6 +805,7 @@ export class Attachments {
         if (gone()) return;
         await keepFile(place, id, { added, page: upload.page, size, ...(sealed ?? { name, type }) }, bytes);
         Object.assign(upload, { kept: true, sealed: encrypted });
+        if (!kept) keepStored();
       } catch (e) {
         if (gone()) return;
         console.warn("A file not uploaded yet could not be kept on this device", e);
