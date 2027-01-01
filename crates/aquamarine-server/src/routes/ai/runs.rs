@@ -1033,7 +1033,6 @@ fn permitted(context: Option<&Value>) -> Map<String, Value> {
     };
     let mut kept = Map::new();
     for (key, value) in sent {
-        let scalar = |v: &Value| !matches!(v, Value::Array(_) | Value::Object(_));
         if key == "destinations" {
             if let Some(kept_destinations) = destinations(value) {
                 kept.insert(key.clone(), kept_destinations);
@@ -1067,11 +1066,11 @@ fn permitted(context: Option<&Value>) -> Map<String, Value> {
         let keep = if key == "file_autonomy" {
             value.as_str().is_some_and(|v| FILE_AUTONOMY.contains(&v))
         } else if CONTEXT_SCALARS.contains(&key.as_str()) {
-            scalar(value)
+            params::scalar(value)
         } else if CONTEXT_LISTS.contains(&key.as_str()) {
             value
                 .as_array()
-                .is_some_and(|items| items.iter().all(scalar))
+                .is_some_and(|items| items.iter().all(params::scalar))
         } else {
             false
         };

@@ -10,7 +10,7 @@ use sqlx::{PgConnection, Row};
 
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
-use crate::params::Params;
+use crate::params::{self, Params};
 use crate::preferences::{self, Shape};
 use crate::{ApiError, AppState};
 
@@ -199,10 +199,10 @@ pub async fn update_me(
         }
         let Some(value) = raw.get(key) else { continue };
         let permitted = match shape {
-            Shape::Scalar => onboarding::scalar(value),
+            Shape::Scalar => params::scalar(value),
             Shape::List => value
                 .as_array()
-                .is_some_and(|items| items.iter().all(onboarding::scalar)),
+                .is_some_and(|items| items.iter().all(params::scalar)),
             Shape::Hash => value.is_object(),
         };
         if permitted {

@@ -908,12 +908,12 @@ async fn update(
         Some("workday") => {
             let prefs = preference_params(&params);
             for key in WORKDAY {
-                if let Some(value) = prefs.get(*key).filter(|v| scalar(v)) {
+                if let Some(value) = prefs.get(*key).filter(|v| params::scalar(v)) {
                     preferences::write(&mut state.preferences, key, value.clone());
                 }
             }
             if let Some(Value::Array(days)) = prefs.get("work_days")
-                && days.iter().all(scalar)
+                && days.iter().all(params::scalar)
             {
                 let days = Value::Array(days.clone());
                 preferences::write(&mut state.preferences, "work_days", days);
@@ -923,7 +923,7 @@ async fn update(
         Some("look") => {
             let prefs = preference_params(&params);
             for key in ["theme", "font", "theme_style"] {
-                if let Some(value) = prefs.get(key).filter(|v| scalar(v)) {
+                if let Some(value) = prefs.get(key).filter(|v| params::scalar(v)) {
                     preferences::write(&mut state.preferences, key, value.clone());
                 }
             }
@@ -1075,11 +1075,6 @@ pub(super) fn preference_params(params: &Params) -> Map<String, Value> {
         Some(Value::Object(map)) => map.clone(),
         _ => Map::new(),
     }
-}
-
-/// A value `permit` lets through for a scalar key.
-pub(super) fn scalar(value: &Value) -> bool {
-    !matches!(value, Value::Array(_) | Value::Object(_))
 }
 
 /// `Array(params[:projects]).map { _1.to_s.strip }.reject(&:blank?)`, at most
