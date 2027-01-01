@@ -88,6 +88,23 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .today-timeline:not([data-low]) > .tl-main { min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; margin-inline: -8px; padding-inline: 8px; }
   .today-timeline:not([data-low]) > .today-tray { position: static; min-height: 0; padding: var(--card-pad); border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
   :root[data-eink="on"] .today-timeline:not([data-low]) > .today-tray { border-color: var(--line); }
+  /* The note's heading is on the page, as that of Needs you, and its card
+     starts under it. The write box is the card's foot, under a line.
+     `data-columns`: two columns in a tile that is not short (today_timeline.tsx). */
+  .today-timeline[data-columns]:not([data-needs]) > .today-tray { --pane-bg: var(--surface); --head: calc(20px * max(1, var(--text-scale)) + 8px); position: relative; padding: var(--head) 17px 0; border: 0; background: none; }
+  .today-timeline[data-columns]:not([data-needs]) > .today-tray::after { content: ""; position: absolute; z-index: -1; inset: var(--head) 0 0; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
+  :root[data-eink="on"] .today-timeline[data-columns]:not([data-needs]) > .today-tray { --head: 56px; }
+  :root[data-eink="on"] .today-timeline[data-columns]:not([data-needs]) > .today-tray::after { border-color: var(--line); }
+  .today-timeline[data-columns]:not([data-needs]) > .today-tray > .tray-head { position: absolute; inset: 0 0 auto; }
+  .today-timeline[data-columns]:not([data-needs]) > .today-tray > .tray-log { margin-top: 8px; }
+  .today-timeline[data-columns]:not([data-needs]) > .today-tray > .composer { margin-inline: -17px; padding-inline: 3px; border-top: 1px solid var(--line); }
+  .today-timeline[data-columns]:not([data-needs]) > .today-tray > .composer:focus-within { border-color: var(--line-strong); }
+  .today-timeline[data-columns]:not([data-needs]) > .today-tray > .composer > .composer-box { border-radius: 0; background: none; }
+  .today-timeline[data-columns]:not([data-needs]) > .today-tray > .composer > :not(.composer-box) { margin-inline: 10px; }
+  /* With no entries it is the heading and the box. */
+  .today-timeline[data-columns]:not([data-needs]) > .today-tray:has(> .tray-log:empty):not(:has(> .ai-answer)) { align-self: end; max-height: 100%; }
+  .today-timeline[data-columns]:not([data-needs]) > .today-tray > .tray-log:empty { margin-block: 0 -8px; padding: 0; }
+  .today-timeline[data-columns]:not([data-needs]) > .today-tray:has(> .tray-log:empty) > .composer { border-color: transparent; }
   /* Only the box is left, or it answers a question: no panel around it. */
   .today-timeline:is([data-note="box"], [data-needs]):not([data-low]) > .today-tray { padding: 0 0 var(--tray-foot, 0px); border: 0; border-radius: 0; background: none; }
   .today-timeline[data-needs]:not([data-low]) > .today-tray { padding: 8px 0 var(--tray-foot, 0px) 24px; border-left: 1px solid var(--line); }
