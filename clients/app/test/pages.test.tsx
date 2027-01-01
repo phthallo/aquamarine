@@ -1810,6 +1810,44 @@ describe("page", () => {
     localStorage.clear();
   }, 15000);
 
+  it.each([
+    ["removes the task", "", []],
+    ["keeps a task edited since", "edited", ["Call Sam about the lease"]],
+    ["keeps the task when its link was deleted by hand", "cut", ["Call Sam about the lease"]]
+  ])("%s when an editor undo comes long after Add", async (_name, since, left) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    onTestFinished(() => { vi.useRealTimers(); localStorage.clear(); });
+    const { server, screen, store } = await autoWrite();
+    const view = source(screen.el);
+    view.focus();
+    view.dispatch({ selection: { anchor: 5 } });
+    const dot = await vi.waitFor(() => dotNamed(screen.el, "Add task: Call Sam about the lease") ?? Promise.reject(new Error("no dot")), { timeout: 6000 });
+    dot.click();
+    const add = [...panel().querySelectorAll("button")].find((b) => b.textContent === "Add")!;
+    add.focus();
+    await wait(100);
+    add.click();
+    const linked = () => view.state.doc.toString().includes("](aquamarine:aquamarine/task-");
+    await vi.waitFor(() => expect(linked()).toBe(true));
+    await wait(50);
+    vi.advanceTimersByTime(40000);
+    await vi.waitFor(() => expect([...screen.el.querySelectorAll(".suggest-line")].some((l) => l.textContent?.startsWith("Added"))).toBe(false));
+    if (since === "edited") await store.updateTask(server.state.tasks[0].id, { priority: 2 });
+    if (since === "cut") {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.line(1).to, insert: "Nothing" }, userEvent: "delete" });
+      await wait(700);
+      view.dispatch({ changes: { from: view.state.doc.length, insert: "More" }, userEvent: "input.paste" });
+      await wait(700);
+      undo(view);
+      expect(view.state.doc.toString()).not.toContain("More");
+    } else for (let i = 0; i < 6 && linked(); i++) { undo(view); await wait(50); }
+    expect(linked()).toBe(false);
+    await wait(100);
+    await store.flush();
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(left);
+    screen.dispose!();
+  }, 20000);
+
   // A second window with the same note open gets the line this way.
   it.each(["Edit", "Source"] as const)("adds nothing on Auto from a line written elsewhere: %s", async (mode) => {
     const { screen, store } = await writeTodo(undefined, "");

@@ -19,7 +19,7 @@ import { keepAskLater, openAskLater, type AskItem } from "../ask_later";
 import { decidedValues, dismissedElsewhere, noteDecisions, recordDecision, type DecidedValue } from "../suggest_decisions";
 import { forgetDecision, isDismissed, namesDiffer, planSubject, type Proposed } from "../suggest_subject";
 import { askAbout, COMMENT_LIMIT, dismissComment, noteComments } from "../note_comments";
-import { notice, undoNote } from "../notify";
+import { notice, taskEditedSince, undoNote } from "../notify";
 import { contextAt, KINDS, noteContext, OVERRIDDEN, type NoteContext } from "../note_context";
 import { checklistOf, todoLines } from "../todo_lines";
 import { derivedFields, properties } from "../markdown";
@@ -135,6 +135,8 @@ export interface SuggestSource {
   remove: (made: Made) => Promise<(() => Promise<Made>) | undefined>;
   // remove, returning what makes a task again; null for other records.
   takeBack: (made: Made, written: Fields | null) => Promise<(() => Promise<Made>) | null>;
+  // Called right after the record was made: whether it was edited since.
+  editedSince: (made: Made) => () => boolean;
   // The server's id of a task or event made here, once its create is sent,
   // or null when that takes too long. A link holding the id the device
   // gave it would break once the record has the server's.
@@ -510,6 +512,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     },
     remove: (m) => removeMade(store, m),
     takeBack: (m, w) => takeBack(store, m, w),
+    editedSince: (m) => (m.type === "task" ? taskEditedSince(store, m.id) : () => false),
     settled: (m) => new Promise((done) => {
       const sent = () => { const id = store.serverId(m.id); return isLocal(id) ? null : id; };
       if (sent()) { done(sent()); return; }
@@ -638,14 +641,14 @@ type Placed =
 // paragraph for UNDO_MS. Then what the person did goes, and what Auto did
 // stays behind the paragraph's dot (`put`) until the note closes. An edit of
 // the paragraph moves either behind the dot at once (`moved`). `due`: its
-// time is over. `block` is the paragraph's index, -1 while it isn't in the
+// time is over. `cut`: its task's link went other than by an editor undo. `block` is the paragraph's index, -1 while it isn't in the
 // note, and `was` its text when last seen. `kind` is counted as kept or
 // undone; null when the person did it and it was counted then. `linked` is
 // the record a link went to and the entries it then linked, which undo takes
 // back. Records Auto made share one line: those under one lead-in or heading
 // (`lead`), else those from one checklist (`list`, its first line), else
 // those made in one frame (`pass`).
-interface Auto { key: string; kind: PolicyKind | null; block: number; was: string; made: Made | null; written?: Fields | null; link: { markdown: string; text: string; was?: Replaced | undefined } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; title: string; undone?: boolean; due?: boolean; put?: boolean; moved?: boolean; kept?: boolean; lead?: number | null; list?: number | null; pass?: number; restore?: () => void; off?: OffOffer | null | undefined }
+interface Auto { key: string; kind: PolicyKind | null; block: number; was: string; made: Made | null; written?: Fields | null; edited?: () => boolean; cut?: boolean; link: { markdown: string; text: string; was?: Replaced | undefined } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; title: string; undone?: boolean; due?: boolean; put?: boolean; moved?: boolean; kept?: boolean; lead?: number | null; list?: number | null; pass?: number; restore?: () => void; off?: OffOffer | null | undefined }
 type Undoable = Pick<Auto, "link" | "linked">;
 const madeLinkedTask = (a: Auto) => a.made?.type === "task" && !!a.link;
 const shareKey = (a: Auto) => (a.moved ? null : a.lead != null ? `lead|${a.lead}` : a.list != null ? `list|${a.list}` : a.pass != null ? `pass|${a.pass}` : null);
@@ -1092,8 +1095,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // Set while text from outside this editor is loaded.
   let arriving = false;
   let autos: Auto[] = [];
-  // A task the person added has left `autos`, with its link still in the undo list.
-  let taskLinked = false;
+  // Tasks the person added whose Undo line has gone: the editor's own undo can
+  // still take their links out.
+  let past: Auto[] = [];
   // The note `autos` are of, and how many blocks it had in the last frame.
   let autosOf: string | null = null;
   let blockCount = 0;
@@ -1729,6 +1733,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
 
     const notes: LineNote[] = [];
     if (frame.history) followEditorUndo(s, frame);
+    for (const a of [...autos, ...past]) if (madeLinkedTask(a)) a.cut = !frame.blocks.some((b) => holdsLink(b, a.link!.markdown));
     // A first save only gives the note its id.
     if (pageNow && autosOf && autosOf !== pageNow && !isLocal(autosOf)) forgetAutos();
     if (pageNow) autosOf = pageNow;
@@ -1852,7 +1857,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     timers.forEach(clearTimeout);
     timers.clear();
     autos = [];
-    taskLinked = false;
+    past = [];
     unlinked = [];
     offering = null;
     doneAt.clear();
@@ -1879,7 +1884,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!late.length) return;
     for (const a of late) {
       if (a.kind) { a.put = true; continue; }
-      taskLinked ||= madeLinkedTask(a);
+      if (madeLinkedTask(a)) past.push(a);
       autos = autos.filter((x) => x !== a);
       doneAt.delete(a.key);
       doneKind.delete(a.key);
@@ -2072,7 +2077,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // something the person did from a menu or card.
   function remember(block: number, text: string, title: string, undoable: Undoable | null, made: Made | null = null) {
     if (block < 0 || (!undoable?.link && !made)) return undefined;
-    const entry: Auto = { key: `done|${++done}`, kind: null, block, was: blocks[block]?.text ?? "", made, link: undoable?.link ?? null, ...(undoable?.linked ? { linked: undoable.linked } : {}), text, title };
+    const entry: Auto = { key: `done|${++done}`, kind: null, block, was: blocks[block]?.text ?? "", made, written: (made && source()?.current(made)) ?? null, link: undoable?.link ?? null, ...(undoable?.linked ? { linked: undoable.linked } : {}), text, title };
     doneAt.set(entry.key, Date.now());
     track(entry);
     return entry;
@@ -2103,7 +2108,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     }
     const at = wordsNow(words, entry?.block);
     const done = at != null ? linkTo(at, at + words.text.length, words.text, { kind: made.type, id, title }) : null;
-    if (entry && done) Object.assign(entry, done);
+    // The link may have put people on the task, which is no edit.
+    if (entry && done) Object.assign(entry, done, { edited: src.editedSince(made) });
     return done;
   }
 
@@ -2392,7 +2398,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     edit.refresh();
   }
 
-  // Auto's tasks whose links an editor undo took out. They are removed
+  // The note's tasks whose links an editor undo took out. They are removed
   // then, as the margin's Undo does, and made again when a redo writes the
   // links back or the notice's Undo is used. `quiet`: removed by the margin's
   // Undo, which has no notice, and made again when an editor undo writes the
@@ -2403,13 +2409,14 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // one before the change.
   function followEditorUndo(s: SuggestSource, frame: Frame) {
     const has = (markdown: string) => frame.blocks.some((b) => holdsLink(b, markdown));
-    const gone = autos.filter((a) => madeLinkedTask(a) && !has(a.link!.markdown));
+    const gone = [...past, ...autos].filter((a) => madeLinkedTask(a) && !a.cut && !has(a.link!.markdown));
     if (gone.length) void removeUnlinked(s, gone);
     for (const group of unlinked) if (group.entries.every((a) => has(a.link!.markdown))) void remakeUnlinked(s, group, true);
   }
 
   async function removeUnlinked(s: SuggestSource, gone: Auto[]) {
     autos = autos.filter((a) => !gone.includes(a));
+    past = past.filter((a) => !gone.includes(a));
     for (const a of gone) {
       a.undone = true;
       if (a.kind) s.count(a.kind, "undone", { key: a.key, text: blocks[a.block]?.text ?? "" });
@@ -2418,7 +2425,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     for (const kind of new Set(gone.map((a) => a.kind))) if (kind) s.trust?.drop(kind);
     // A task changed since it was made, or not on this device, is kept and
     // only loses the link.
-    const remake = await Promise.all(gone.map((a) => s.takeBack(a.made!, a.written ?? null).catch(() => null)));
+    const remake = await Promise.all(gone.map((a) => (a.edited?.() ? null : s.takeBack(a.made!, a.written ?? null).catch(() => null))));
     edit.refresh();
     const entries = gone.filter((_, i) => remake[i]);
     if (!entries.length) return;
@@ -2438,7 +2445,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const made = await group.remake[i]?.().catch(() => null);
       if (!made) return;
       const words = a.link!.text;
-      const entry: Auto = { ...a, made, link: null, undone: false, due: false, put: false, moved: false };
+      const entry: Auto = { ...a, made, edited: s.editedSince(made), link: null, undone: false, due: false, put: false, moved: false };
       track(entry);
       if (!written) { await linkMade(s, made, words, { from: -1, to: -1, text: words }, entry); return; }
       const id = await s.settled(made);
@@ -3431,6 +3438,6 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   };
   // Whether the editor's own undo or redo adds or removes a task made here.
   // Another editor doesn't know those tasks, so it can't take over the list.
-  const undoRemoves = () => taskLinked || unlinked.length > 0 || autos.some(madeLinkedTask);
+  const undoRemoves = () => past.length > 0 || unlinked.length > 0 || autos.some(madeLinkedTask);
   return { hooks, key, view, outside, undoRemoves, holdsFocus, close: () => close(false), scrolled, measure: measureSoon, openAtCaret: () => { edit.focus(); openAtCaret(); } };
 }
