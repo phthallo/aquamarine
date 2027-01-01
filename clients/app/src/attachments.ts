@@ -116,6 +116,8 @@ export interface Upload {
   refused: boolean;
   // The server couldn't be reached at this time; `retryUnsent` sends it again.
   unsentAt: number | null;
+  // A try may have brought it to the server, also where no answer came.
+  tried: boolean;
   // Goes up after the uploads added before it with `inTurn`.
   inTurn: boolean;
   waiting: boolean;
@@ -718,7 +720,7 @@ export class Attachments {
 
   private upload(of: Pick<Upload, "id" | "file" | "name" | "type" | "size" | "added" | "inTurn" | "edit" | "page">): Upload {
     this.seen.add(of.id);
-    return { ...of, kept: null, sealed: false, saving: Promise.resolve(), release: null, error: null, refused: false, unsentAt: null, waiting: false, progress: createSignal(0), stop: new AbortController(), sent: Promise.resolve() };
+    return { ...of, kept: null, sealed: false, saving: Promise.resolve(), release: null, error: null, refused: false, unsentAt: null, tried: false, waiting: false, progress: createSignal(0), stop: new AbortController(), sent: Promise.resolve() };
   }
 
   // The uploads of this session, which `resume` leaves alone.
@@ -921,7 +923,7 @@ export class Attachments {
           const { name, type } = opened;
           const { size, added, page } = details;
           upload = this.upload({ id, file: null, name, type, size, added, inTurn: true, page, edit: { insert: () => {}, replace: (markdown, next) => host.editMessage(markdown, next) } });
-          Object.assign(upload, { release, kept: true, sealed: opened.key != null });
+          Object.assign(upload, { release, tried: true, waiting: true, kept: true, sealed: opened.key != null });
           found.push(upload);
         } catch (e) {
           if (left()) return;
@@ -1020,6 +1022,8 @@ export class Attachments {
     const stopped = this.uploads.filter((u) => uploads.includes(u));
     this.uploads = this.uploads.filter((u) => !stopped.includes(u));
     for (const u of stopped) {
+      // One on its way is deleted once its request has ended (send).
+      if (u.tried && (u.waiting || u.error != null)) void this.host.api().deleteAttachment(u.id).catch(() => {});
       u.stop.abort();
       this.forget(u, true);
     }
@@ -1034,7 +1038,7 @@ export class Attachments {
     const place = this.host.place();
     if (place) this.recover(upload, place, upload.id);
     // The server deletes what it has under the old id.
-    Object.assign(upload, { id: crypto.randomUUID(), name, error: null, refused: false, unsentAt: null, stop: new AbortController() });
+    Object.assign(upload, { id: crypto.randomUUID(), name, error: null, refused: false, unsentAt: null, tried: false, stop: new AbortController() });
     this.seen.add(upload.id);
     this.uploads = [...this.uploads, upload];
     this.start(upload);
@@ -1059,6 +1063,7 @@ export class Attachments {
     if (signal.aborted) return;
     const { id } = upload;
     upload.waiting = false;
+    upload.tried = true;
     const [, progress] = upload.progress;
     progress(0);
     this.changed();
