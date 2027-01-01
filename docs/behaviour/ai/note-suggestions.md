@@ -118,7 +118,8 @@ Notes are written fast, so the device reads days, names and to-dos with typos to
 The device and the AI prompt follow the same rule:
 - A plan with a clock time is an event.
 - Without a time, "meet", "see" or "catch up with" someone on a day is a task due that day.
-- Without a time, an appointment or occasion word makes it an all-day event: dentist, doctor, appt, class, lecture, lesson, flight, exam, party, birthday, wedding, reservation, dinner, concert, conference, offsite, interview, gym, standup, trip, holiday and similar.
+- Without a time, an appointment or occasion word makes it an all-day event: dentist, doctor, appt, class, lecture, lesson, flight, exam, party, birthday, wedding, reservation, dinner, concert, conference, hackathon, offsite, interview, gym, standup, trip, holiday and similar.
+- A sentence about something else is never a task: "the landlord comes on friday", "every team demos on Sunday".
 - A line marked as a to-do ("TODO", "[ ]") is always a task.
 
 The server accepts a `starts_at` with a date only for an all-day event.

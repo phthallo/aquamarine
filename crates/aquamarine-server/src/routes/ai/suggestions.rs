@@ -921,7 +921,8 @@ events and a person.
 book, a step in an example, test case, how-to or recipe, code, lyrics, quotes, the \
 sender's own plans in a pasted email or message, and template or checklist items meant \
 for reuse are not: \"Nick must decide whether to tell Tom on Friday\", \"Given the user \
-clicks submit on Monday\" and \"stir for 5 minutes\" are no task or event. Lines in the \
+clicks submit on Monday\" and \"stir for 5 minutes\" are no task or event. What a brief or \
+programme says everyone does is no task: \"every team demos on Sunday\". Lines in the \
 writer's own voice, such as \"- finish essay draft by fri\", and action items the \
 writer notes for others, such as \"greg -> send slides\", still are. A request to the \
 writer in a pasted email (\"please send me the guest list by thursday\") is a task with \

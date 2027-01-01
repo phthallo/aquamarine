@@ -490,6 +490,9 @@ export function daysNamed(text: string, today: string, order: DateOrder): DatePh
 // than an event.
 export const TASK_AT = 0.5;
 
+// "the landlord comes", "every team demos"; not "every week dishes".
+const ABOUT_A_THING = /^(?:the|a|an|our|his|her|their|my|(?:every|each)(?!\s+(?:other|day|week|weekday|weekend|month|year|morning|afternoon|evening|night|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b))\s+\p{L}+\s+\p{L}+s\b/u;
+
 // How likely the day at [from, to) in `block`, at `place`, is a task's due
 // day rather than an event's, by the sentence it is in. A to-do is a task,
 // more so in a list or under a lead-in. A question, something done, or a
@@ -510,7 +513,7 @@ export function taskAt(blocks: Block[], place: Place | undefined, block: Block, 
   const sentence = block.text.slice(...(own ? clause : bounds));
   if ((whole && block.task && (!own || block.box)) || isTodo(sentence)) return listed ? 0.85 : 0.75;
   const plain = plainLine(sentence).toLowerCase().replace(/['’]/g, "");
-  if (unsure(plain) || /^(?:who|what|when|where|why|how|did|do|does|is|are|can|could|will|would|shall)\b/.test(plain) || /^(?:the|a|an|our|his|her|their|my)\s+\p{L}+\s+\p{L}+s\b/u.test(plain)) return 0.1;
+  if (unsure(plain) || /^(?:who|what|when|where|why|how|did|do|does|is|are|can|could|will|would|shall)\b/.test(plain) || ABOUT_A_THING.test(plain)) return 0.1;
   return time || OCCASION.test(sentence) ? 0.3 : 0.6;
 }
 
