@@ -1107,7 +1107,8 @@ fn encryption_clears_titles(env: &Env) -> Outcome {
                 .bind(ws.account_id),
         )?;
         let google = google.to_string();
-        let shown = |encrypted: &str, reasons: bool| {
+        // With `words`, as the model wrote the list.
+        let shown = |encrypted: &str, words: bool| {
             let title = |id: &str, title: &str| {
                 if id == encrypted {
                     Value::Null
@@ -1117,13 +1118,18 @@ fn encryption_clears_titles(env: &Env) -> Outcome {
             };
             let item = |kind: &str, id: &str, name: &str| {
                 let mut item = json!({ "kind": kind, "id": id, "title": title(id, name) });
-                if reasons && id != encrypted {
+                if words {
                     item["reason"] = json!("Lee asked about it");
                 }
                 item
             };
+            let (heading, empty) = if words {
+                (json!("Before the dentist"), json!("No beans"))
+            } else {
+                (json!(""), Value::Null)
+            };
             json!([
-                { "type": "records", "title": "This week", "empty": null, "items": [
+                { "type": "records", "title": heading, "empty": empty, "items": [
                     item("note", &note, "Ideas"),
                     item("task", &task, "Water beans"),
                     item("event", &event, "Dentist"),
@@ -1222,7 +1228,7 @@ fn encryption_clears_titles(env: &Env) -> Outcome {
             (
                 "an answer still being written",
                 going,
-                shown(encrypted, true),
+                shown(encrypted, false),
             ),
         ] {
             let kept: Value = env
