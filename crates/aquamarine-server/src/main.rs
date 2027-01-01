@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use aquamarine_server::{
-    Config, app, check, close_streams, meaning, migrate, production, queue, sweep_files,
-    warn_of_private_hosts, warn_of_push_settings,
+    Config, app, check, close_streams, install_tls_provider, meaning, migrate, production, queue,
+    sweep_files, warn_of_private_hosts, warn_of_push_settings,
 };
 use axum::extract::Request;
 use axum::middleware::{Next, from_fn};
@@ -20,6 +20,7 @@ mod init;
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    install_tls_provider();
     let mut args = std::env::args().skip(1).peekable();
     if args.peek().is_some_and(|arg| arg == "init") {
         return init::main(args.skip(1));

@@ -78,6 +78,15 @@ pub struct AppState {
     pub files: Arc<files::Files>,
 }
 
+/// Makes ring the TLS provider of every HTTP client in the process. ureq and
+/// reqwest are built without one, so this runs before the first request.
+pub fn install_tls_provider() {
+    // Deprecated for having no post-quantum key exchange. The provider that
+    // has one, aws-lc-rs, adds a large C library to every build.
+    #[expect(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 /// Logs, once at start, each setting that lets the server request addresses
 /// inside its own network.
 pub fn warn_of_private_hosts() {

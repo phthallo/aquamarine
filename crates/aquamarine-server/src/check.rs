@@ -160,7 +160,6 @@ pub async fn main(mut args: impl Iterator<Item = String>) -> ExitCode {
         eprintln!("unknown argument: {arg}\n\n{USAGE}");
         return ExitCode::from(2);
     }
-    let _ = rustls::crypto::ring::default_provider().install_default();
     let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
     let secrets = Secrets::from(&var);
     let mut failed = 0;

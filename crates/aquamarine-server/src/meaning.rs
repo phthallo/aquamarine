@@ -118,7 +118,6 @@ impl Settings {
 /// Starts the indexer. Without a listed workspace it only deletes the vectors
 /// that are left, and ends.
 pub fn start(pool: PgPool, settings: Settings) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
         // The text of notes goes to the service and nowhere else.
         .no_proxy()
