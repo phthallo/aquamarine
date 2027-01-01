@@ -850,8 +850,8 @@ fn counted_once(env: &Env) -> Outcome {
     let series = series(&ws)?;
     let workflow = asking(&ws, "Swap planner")?;
     let calls = json!([
-        skip(&series, &["2027-01-16"]),
-        replace(&series, "2027-01-16", "2027-01-18")
+        skip(&series, &["2031-01-16"]),
+        replace(&series, "2031-01-16", "2031-01-18")
     ]);
     run(&ws, &workflow, calls, || Ok(()))?;
     wait_for_jobs(
@@ -859,7 +859,8 @@ fn counted_once(env: &Env) -> Outcome {
         "kind = 'WorkflowNoticesJob' AND args->>'workflow' = $1",
         &workflow,
     )?;
-    let title = "Move “Toy library swap” from Sat 16 Jan 2027 to Mon 18 Jan 2027";
+    // Titles leave out the current year and say "today" for near dates.
+    let title = "Move “Toy library swap” from Thu 16 Jan 2031 to Sat 18 Jan 2031";
     is(
         &json!(listed(&ws, "workflow_review")?),
         json!([["Swap planner has 1 change to review", title, false]]),
@@ -873,7 +874,7 @@ fn counted_once(env: &Env) -> Outcome {
     is(&ended["proposed"], json!(1), "the list of runs")?;
     is(
         &ended["change"]["moves"]["from"],
-        json!("2027-01-16"),
+        json!("2031-01-16"),
         "its change",
     )?;
     let workflows = ws.get("/workflows")?;
