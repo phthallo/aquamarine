@@ -431,6 +431,86 @@ describe("ink", () => {
       await vi.waitFor(() => expect(writes(server)).toEqual(["POST x"]));
     });
 
+    const FULL = "A page keeps at most 2000 groups of ink; erase some first";
+    const refusing = (id: string, error = FULL) => async (send: () => Promise<Response>, init: RequestInit) =>
+      init.method === "POST" && JSON.parse(String(init.body)).id === id ? new Response(JSON.stringify({ error }), { status: 422 }) : send();
+    const said = () => document.getElementById("note")?.textContent ?? "";
+
+    it("keeps a refused stroke on screen and on the device, says why, and does not send it again", async () => {
+      const server = fakeServer();
+      const first = tab(server);
+      const groups = first.cache.groups(page);
+      const second = tab(server).cache.groups(page);
+      await settled();
+      first.link.ink = offline;
+      for (const id of ["a", "b", "c"]) await first.cache.add(page, id, DATA);
+      first.link.ink = refusing("b");
+      first.cache.retry();
+      await vi.waitFor(() => expect(writes(server)).toEqual(["POST a", "POST c"]));
+      await settled();
+      expect(said()).toContain(`Couldn't save your handwriting: ${FULL}`);
+      expect(ids(groups())).toEqual(["a", "b", "c"]);
+
+      // Neither this window, one that was open, nor the next session sends it.
+      first.link.ink = undefined;
+      first.cache.retry();
+      inkChanged({ id: 2, type: "PageInk", record_id: "a", action: "created", record: row("a") });
+      await vi.waitFor(() => expect(ids(second())).toEqual(["a", "b", "c"]));
+      const next = tab(server);
+      const reloaded = next.cache.groups(page);
+      await vi.waitFor(() => expect(ids(reloaded())).toEqual(["a", "b", "c"]));
+      next.cache.retry();
+      await settled();
+      expect(writes(server)).toEqual(["POST a", "POST c"]);
+
+      await next.cache.remove(page, "b");
+      await settled();
+      const last = tab(server).cache.groups(page);
+      await vi.waitFor(() => expect(ids(last())).toEqual(["a", "c"]));
+    });
+
+    it("leaves no copy of a stroke the server had from an attempt whose answer was lost, or that was erased while it was sent", async () => {
+      const server = fakeServer();
+      server.state.ink = [row("x")];
+      const { cache, link } = tab(server);
+      const groups = cache.groups(page);
+      link.ink = refusing("x", "Id has already been taken");
+      await cache.add(page, "x", DATA);
+      await settled();
+      server.state.ink = [];
+      inkChanged({ id: 2, type: "PageInk", record_id: "x", action: "deleted", record: null });
+      await settled();
+      expect(groups()).toEqual([]);
+
+      let answer!: () => void;
+      const held = new Promise<void>((r) => { answer = r; });
+      link.ink = async (send, init) => { if (init.method === "POST") await held; return refusing("y")(send, init); };
+      const added = cache.add(page, "y", DATA);
+      await settled();
+      const removed = cache.remove(page, "y");
+      answer();
+      await Promise.all([added, removed]);
+      await settled();
+      expect(groups()).toEqual([]);
+    });
+
+    it("opens a refused stroke of an encrypted note again after a reload", async () => {
+      const server = fakeServer();
+      const first = tab(server);
+      await first.store.refresh();
+      const { id } = await encryptPages(server, first.store, "Lunch with Anna");
+      const target = { kind: "page" as const, id };
+      first.link.ink = refusing("x");
+      await first.cache.add(target, "x", DATA);
+      await settled();
+      first.cache.close();
+      const next = tab(server);
+      await next.store.refresh();
+      next.store.api.sealing = first.store.api.sealing;
+      const groups = next.cache.groups(target);
+      await vi.waitFor(() => expect(groups().map((g) => [g.id, g.data])).toEqual([["x", DATA]]));
+    });
+
     it("keeps ink waiting in one tab when another tab writes the device copy", async () => {
       const server = fakeServer();
       const other = tab(server);
