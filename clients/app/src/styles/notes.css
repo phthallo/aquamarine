@@ -48,6 +48,9 @@ body:has(.app > .today-tray.docked, [role="alertdialog"], [role="dialog"]:not([d
 :root[data-eink="on"] .note-card-text { mask-image: none; flex: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 :root[data-eink="on"] .note-card-meta { margin-top: auto; }
 :root[data-eink="on"] .calendar-page .page-bar { margin-top: 12px; }
+/* The days and the hours of a week side by side: a second bar would take an hour's height. */
+.week-pages { display: flex; gap: 24px; margin-top: 12px; border-top: 1px solid var(--line); }
+:root[data-eink="on"] .week-pages > .page-bar { flex: 1 1 0; min-width: 0; margin: 0; padding: 8px 0 0; border: 0; }
 :root[data-eink="on"] .week .col.paged { overflow: hidden; }
 :root[data-eink="on"] .mode.segment button { gap: 6px; padding-inline: 8px; }
 /* The words in a note Ctrl+J is asking about (point_context.ts markWords). */
