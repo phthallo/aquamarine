@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // What waits in a write box, kept on the device over a reload.
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { File as NodeFile } from "node:buffer";
 import { createRoot } from "solid-js";
 import { Store } from "../src/store";
@@ -76,6 +76,23 @@ async function write(store: Store, words: string, files: File[] = []) {
 const stored = () => device.stored(DRAFTS);
 
 describe("a draft in a write box", () => {
+  // First, as the browser is asked once while the app runs.
+  it("has the browser asked to keep it once, when it is written and not at the start, and a refusal changes nothing", async () => {
+    const persist = vi.fn(() => Promise.reject(new Error("refused")));
+    Object.defineProperty(navigator, "storage", { configurable: true, value: { persist } });
+    onTestFinished(() => { delete (navigator as { storage?: unknown }).storage; });
+    const { start } = setUp();
+    const store = await start();
+    await write(store, "");
+    expect(persist).not.toHaveBeenCalled();
+    await write(store, "Call mum");
+    expect(persist).toHaveBeenCalledTimes(1);
+    today(store).text[1]("");
+    await vi.waitFor(() => expect(stored()).toBe(EMPTY));
+    await write(store, "Call dad");
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+
   it("is there after a reload with its words, link, file and pick, and closing asks nothing", async () => {
     const { start } = setUp();
     const first = await start();

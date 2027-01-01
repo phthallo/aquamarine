@@ -16,6 +16,15 @@ const files = database("aquamarine_uploads", "files");
 // What waits in the write boxes (kept_drafts.ts).
 export const drafts = database("aquamarine_drafts", "drafts");
 
+let asked = false;
+// Asks the browser, once each time the app runs, not to clear what is kept here
+// when it needs room. It may refuse, and some browsers can't be asked.
+export function keepStored() {
+  if (asked) return;
+  asked = true;
+  void navigator.storage?.persist?.().catch(() => {});
+}
+
 // The bytes have a key of their own, so that listing the files, or moving one
 // to another note, doesn't read them.
 const detailsKey = (place: string, id: string) => `${place}|${id}`;

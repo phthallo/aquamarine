@@ -19,7 +19,7 @@ import { laterKey, trayAnswering } from "./needs";
 import type { Store } from "./store";
 import { webLocks } from "./store/shared";
 import type { LinkPiece, SentPart, TrayDraft } from "./tray_draft";
-import { drafts as database } from "./upload_queue";
+import { drafts as database, keepStored } from "./upload_queue";
 
 const SAVE_AFTER_MS = 400;
 
@@ -193,6 +193,8 @@ async function write(box: Box, next: KeptDraft | null, added: { id: string; byte
     }
     return done;
   });
+  // Not for what a start puts together from kept records.
+  if (next && !records.size) keepStored();
   box.records = new Set(next ? [name] : []);
   draft.kept.files = new Set([...left, ...added.map(({ id }) => id)]);
 }
