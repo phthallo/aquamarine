@@ -8,8 +8,8 @@
   .launcher { max-height: min(76dvh, calc(88dvh - var(--kb-inset) - 8px)); }
   .launcher.palette > ul { max-height: none; }
 }
-.launcher > input, .launcher > textarea, .launcher .search-box { flex: none; min-width: 0; width: 100%; box-sizing: border-box; height: auto; min-height: 0; border: 0; padding: 12px 16px; font: inherit; font-size: var(--text-lg); line-height: 1.5; background: none; outline: none; color: var(--ink); border-radius: 0; box-shadow: none; resize: none; }
-.launcher > input, .launcher > textarea, .launcher .ask-form { border-bottom: 1px solid var(--line); }
+.launcher > textarea, .launcher .search-box { flex: none; min-width: 0; width: 100%; box-sizing: border-box; height: auto; min-height: 0; border: 0; padding: 12px 16px; font: inherit; font-size: var(--text-lg); line-height: 1.5; background: none; outline: none; color: var(--ink); border-radius: 0; box-shadow: none; resize: none; }
+.launcher > textarea, .launcher .ask-form { border-bottom: 1px solid var(--line); }
 .launcher > ul { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .palette ul { max-height: 50vh; overflow: auto; list-style: none; margin: 0; padding: 6px; }
 .palette li { min-height: 40px; box-sizing: border-box; padding: 8px 10px; border-radius: var(--radius); display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: var(--text-base); }
