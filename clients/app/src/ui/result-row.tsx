@@ -24,6 +24,8 @@ export type ResultRowProps = RowAttributes & {
   openLabel?: string | undefined
   // In place of the name: a field that edits it, or a longer text.
   field?: JSX.Element
+  // The id of the line with the state, which describes the row's buttons.
+  stateId?: string | undefined
   // How the record is now.
   state?: string | undefined
   // The values that the state replaced, struck through.
@@ -47,7 +49,7 @@ export type ResultRowProps = RowAttributes & {
   below?: JSX.Element
 }
 
-const OWN = ["icon", "name", "onOpen", "openLabel", "field", "state", "was", "note", "lead", "tone", "tick", "action", "buttons", "children", "below"] as const
+const OWN = ["icon", "name", "onOpen", "openLabel", "field", "stateId", "state", "was", "note", "lead", "tone", "tick", "action", "buttons", "children", "below"] as const
 
 export function ResultRow(given: ResultRowProps) {
   const [props, others] = splitProps(given, OWN)
@@ -64,7 +66,7 @@ export function ResultRow(given: ResultRowProps) {
           </Show>
         </Show>
         <Show when={props.state || props.was?.length || props.note || lead()}>
-          <p class="uc-result-state">
+          <p class="uc-result-state" id={props.stateId}>
             {lead()}<Show when={lead() && (props.state || props.note)}>,</Show>
             <Show when={props.state}><b>{props.state}</b></Show>
             <For each={props.was}>{(was) => <>{" "}<span class="sr-only">instead of </span><s>{was}</s></>}</For>
