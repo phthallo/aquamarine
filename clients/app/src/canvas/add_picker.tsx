@@ -4,10 +4,10 @@
 // keys, in a popover where the card goes, or the palette's dialog on a phone.
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
-import { CalendarDays, ChevronLeft, FileText, Folder, LayoutDashboard, Plus, Repeat, Shapes, User } from "lucide-solid";
+import { CalendarDays, FileText, Folder, LayoutDashboard, Plus, Repeat, Shapes, User } from "lucide-solid";
+import { BackButton } from "~/ui/back-button";
 import { Button } from "~/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
-import { IconButton } from "~/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { SearchField } from "~/ui/search-field";
@@ -136,7 +136,7 @@ export function AddPicker(props: { store: Store; kind: Exclude<AddKind, "link">;
   return (
     <AddFrame spot={props.spot} label={PLACEHOLDER[props.kind]} onClose={props.onClose}>
       <div class="canvas-add-head">
-        <IconButton label="Back to kinds" onClick={props.onBack}><ChevronLeft size={16} /></IconButton>
+        <BackButton title="Back to kinds" onClick={props.onBack} />
         <SearchField
           placeholder={PLACEHOLDER[props.kind]}
           label={PLACEHOLDER[props.kind]}
@@ -181,7 +181,7 @@ export function LinkField(props: { spot: AddSpot; url?: string | undefined; onPi
   return (
     <AddFrame spot={props.spot} label="Paste an address" onClose={props.onClose}>
       <div class="canvas-add-head">
-        <Show when={props.onBack}>{(back) => <IconButton label="Back to kinds" onClick={() => back()()}><ChevronLeft size={16} /></IconButton>}</Show>
+        <Show when={props.onBack}>{(back) => <BackButton title="Back to kinds" onClick={() => back()()} />}</Show>
         <input
           type="url"
           inputmode="url"

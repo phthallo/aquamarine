@@ -43,7 +43,7 @@ stateDiagram-v2
 
 The user opens Settings. It opens on the tab named in the route (`settings/workday` opens "Workday"; the route is the tab's name in lower case, with spaces as hyphens, so `settings/models-and-tools` opens "Models and tools"). A route with a name that is no tab leaves the tab that was last shown. With no tab in the route it opens on the tab last used since the app started, or "General" the first time. Clicking a tab changes the panel but not the route. Each tab's panel starts with the tab's name as a heading.
 
-The tab list is a vertical set of tabs under the four headings above. Down or Right moves to the next tab, Up or Left to the previous, and both wrap around from the last tab to the first and back. The page scrolls as a whole and the list stays in view beside the settings; on e-ink the list scrolls away with the page. In a wider window, a pane less than 640 px wide or 600 px high has the list above the settings, with one line for each heading. A phone-width window or a compact tile has no tab list, only the list of sections and the back link to it. The pane is the one scroll area, with its scroll bar at the pane's edge, and a row is at most 680 px wide in every layout.
+The tab list is a vertical set of tabs under the four headings above. Down or Right moves to the next tab, Up or Left to the previous, and both wrap around from the last tab to the first and back. The page scrolls as a whole and the list stays in view beside the settings; on e-ink the list scrolls away with the page. In a wider window, a pane less than 640 px wide or 600 px high has the list above the settings, with one line for each heading. A phone-width window or a compact tile has no tab list, only the list of sections and the back button to it. The pane is the one scroll area, with its scroll bar at the pane's edge, and a row is at most 680 px wide in every layout.
 
 In the main view the address follows the tab and subpage shown, as `#/settings/<tab>` or `#/settings/<tab>/<subpage>`, so a section can be linked to and comes back on reload, and Back returns to the one before. A Settings pane keeps its own address. Each tab or subpage opens scrolled to its top.
 
@@ -62,7 +62,7 @@ Some tabs show rows that each open a subpage, a page of its own inside the Setti
 
 The route `settings/<tab>/<subpage id>`, for example `settings/integrations/webhooks`, opens the subpage directly. An id that is not one of the tab's subpages opens the tab. The old `settings/workflows` addresses open the Workflows screen ([workflows](../workflows.md)).
 
-In the wide layout, opening a subpage replaces the panel's title with a breadcrumb, "<tab> > <subpage>", and moves focus to the tab's name in it. Pressing the tab's name in the breadcrumb goes back to the tab, as does picking any tab in the list. Going back puts focus on the row that opened the subpage. Escape also goes back, unless focus is in a text field, a drop-down or an editable area, where Escape keeps its own meaning. On a phone or in a compact tile the header's back link reads the tab's name instead of "Settings" while a subpage is open, and the heading is the subpage's name. The back link then returns to the tab, and from the tab to the list of sections.
+In the wide layout, opening a subpage replaces the panel's title with a breadcrumb, "<tab> > <subpage>", and moves focus to the tab's name in it. Pressing the tab's name in the breadcrumb goes back to the tab, as does picking any tab in the list. Going back puts focus on the row that opened the subpage. Escape also goes back, unless focus is in a text field, a drop-down or an editable area, where Escape keeps its own meaning. On a phone or in a compact tile the header has a "Back" button beside the heading, which is the subpage's name while one is open. The button then returns to the tab, and from the tab to the list of sections.
 
 ### Keyboard shortcuts
 
@@ -201,7 +201,7 @@ Off takes the permission back in every tab, so the next use asks again, also aft
 |---|---|---|
 | Keyboard or pointer | Tab and Space or Enter move between and choose segments; arrow keys do not. | No effect. |
 | Dragging a number spinner | Each step commits as it is made; steps fold into the waiting write. | No effect. |
-| Narrow window | At phone width or in a compact tile there is no tab list: a list of sections opens each one, and the "Settings" back link returns to it. In a wider window, a pane less than 640 px wide or 600 px high has the tab list above the settings. | No effect. |
+| Narrow window | At phone width or in a compact tile there is no tab list: a list of sections opens each one, and the "Back" button returns to it. In a wider window, a pane less than 640 px wide or 600 px high has the tab list above the settings. | No effect. |
 | Web app | Same. | No effect. |
 | Desktop app | Same. The "Workspace" tab shows the folder row; the other tabs do not differ. | No effect. |
 | Encrypted workspace | Same. Preferences are not encrypted. | No effect. |
