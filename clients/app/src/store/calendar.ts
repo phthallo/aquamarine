@@ -5,7 +5,7 @@ import { wasmLoaded, wasmReady } from "../wasm";
 import { addDays } from "../calendar";
 import { EVENT_FIELDS } from "../sealing";
 import { writtenEvent } from "../recurrence";
-import { CALENDARS_KEPT, isLocal, localId, placeEvent, withSkip } from "./shared";
+import { CALENDAR_DAYS, CALENDARS_KEPT, isLocal, localId, placeEvent, withSkip } from "./shared";
 import { StoreHolds } from "./holds";
 import { isClosed } from "../task_status";
 import { timesOf } from "../task_times";
@@ -29,8 +29,9 @@ export abstract class StoreCalendar extends StoreHolds {
       const asked = `${generation}|${this.writesSent}|${this.syncedAt?.getTime()}|${key}`;
       let request = this.calendarRequests.get(asked);
       if (!request) {
-        request = this.api.calendar(from, to, zone).then((calendar) => {
-          if (this.stale(generation)) return calendar;
+        request = this.readCalendar(from, to, zone).then((calendar) => {
+          // A year of days, which an export reads, is not kept.
+          if (this.stale(generation) || addDays(from, 2 * CALENDAR_DAYS) <= to) return calendar;
           this.calendars.delete(key);
           this.calendars.set(key, calendar);
           for (const old of this.calendars.keys()) {
@@ -54,6 +55,18 @@ export abstract class StoreCalendar extends StoreHolds {
       if (!wasOffline) this.changed();
       return this.withPendingEvents(this.localCalendar(from, to));
     }
+  }
+
+  private async readCalendar(from: string, to: string, zone?: string): Promise<Calendar> {
+    const parts: Promise<Calendar>[] = [];
+    let start = from;
+    do {
+      const end = addDays(start, CALENDAR_DAYS - 1);
+      parts.push(this.api.calendar(start, end < to ? end : to, zone));
+      start = addDays(end, 1);
+    } while (start <= to);
+    const read = await Promise.all(parts);
+    return read.length === 1 ? read[0] : { ...read[0], to, days: read.flatMap((c) => c.days) };
   }
 
   // The last answer for exactly this range that this device kept, or null.

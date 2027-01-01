@@ -19,6 +19,8 @@ export const FOCUSED_SYNC_EVERY = 5000;
 // prunes the change feed after 90 days, and the page list is capped.
 export const REFRESH_EVERY = 24 * 60 * 60 * 1000;
 export const CALENDARS_KEPT = 12;
+// The most days in one answer from the server, which cuts a longer range.
+export const CALENDAR_DAYS = 31;
 export const RECENT_WORKSPACES = 5;
 export const CONFLICT_COPY = " (conflict copy)";
 // Preferences whose writes do not draw screens again: the pane layout is
