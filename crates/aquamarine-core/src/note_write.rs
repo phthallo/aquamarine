@@ -22,7 +22,9 @@ pub fn appended(body: &str, text: &str) -> String {
     }
     let lines: Vec<&str> = body.lines().collect();
     match table::rows_after(&lines, text) {
-        Some(rows) => format!("{body}\n{rows}\n"),
+        Some(rows) => [&[body.to_string()], &rows[..], &[String::new()]]
+            .concat()
+            .join("\n"),
         None => format!("{body}\n\n{text}\n"),
     }
 }
