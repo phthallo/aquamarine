@@ -113,6 +113,13 @@ fn plain(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Whether `words` are copied from the user's `message`.
+pub(super) fn copies(message: &str, words: &str) -> bool {
+    let words = plain(words);
+    let words = words.trim_matches('"');
+    words.chars().any(char::is_alphanumeric) && plain(message).contains(words)
+}
+
 /// Answers a call of [`TOOL`]: keeps the question it names among `shown`, for
 /// [`close`]. `read`: the run has read outside text, which could have asked
 /// for the call. So could an open note, so the call has to quote `message`.
@@ -137,9 +144,7 @@ pub(super) fn named(
             true,
         );
     }
-    let words = plain(&sent("words"));
-    let words = words.trim_matches('"');
-    if !words.chars().any(char::is_alphanumeric) || !plain(message).contains(words) {
+    if !copies(message, &sent("words")) {
         return (
             "Not done: these words are not in the user's message. Copy them exactly, or leave the question.",
             true,

@@ -2,11 +2,11 @@ import type {
   AccessEdit, AgentAccess, Answer, AskSettings, Autoplan, Calendar, CalendarEvent, CalendarFeed, Change, Device, EarlierEvents, FocusSession, FocusThen, GoogleCalendars, Me, MediaPreview, Members, Notification, Page, PageKind, Parsed, Passkey, PasskeyOptions, Project, Provider, Report, Routine, RoutineAttrs,
   SearchResults, SignInMethodList, StoredAttachment, StoredAttachmentVersion, TagUse, Task, Today, Webhook
 } from "./types";
-import type { PageVersion, PageVersionText, RunAgain } from "./types";
+import type { PageVersion, PageVersionText, RunAgain, SheetPress } from "./types";
 import type { Access, AdminSignups, AdminStats, CrashGroup, LaunchList } from "./types";
 import type { DraftTask, Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
 import type { WebSignInProvider, WebSignInStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AgentInstructionsPanel, AiAction, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, LeftOffItem, AiWebSearch, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceFailure, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, GoalKeeper, ProviderKey, RepeatedRun, Runner, WebWatch } from "./types";
+import type { AgentInstructionsPanel, AiAction, AnswerSheet, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, LeftOffItem, AiWebSearch, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceFailure, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, GoalKeeper, ProviderKey, RepeatedRun, Runner, WebWatch } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { WorkflowVersion } from "./workflow_export";
 import type { Sealing } from "./sealing";
@@ -927,6 +927,8 @@ export class Api {
   goalKeeper(goal: string) { return this.get<GoalKeeper>(`/goals/${goal}/keeper`); }
   switchGoalKeeper(goal: string, on: boolean) { return this.put<GoalKeeper>(`/goals/${goal}/keeper`, { on }); }
   answerGoal(goal: string, run_id: string, text: string) { return this.post<null>(`/goals/${goal}/keeper/answers`, { run_id, text }); }
+  // `age`: how long ago it was pressed, as the clocks of devices differ.
+  pressSheet(run: string, press: SheetPress, age: number) { return this.post<AnswerSheet>(`/ai/runs/${run}/sheet`, { ...press, age }); }
   dismissAiQuestion(id: string) { return this.send<null>("POST", `/ai/runs/${id}/dismiss_question`, { keepalive: true }); }
   // A watch for the same url answers the one already there.
   webWatches() { return this.get<WebWatch[]>("/web/watches"); }

@@ -43,6 +43,7 @@ export abstract class StoreSync extends StoreSession {
       this.workWatch?.changed();
       this.tellRuns(null);
       this.tellChannels(null);
+      this.tellSheets();
     },
     down: () => {
       this.ai.heard();
@@ -91,6 +92,11 @@ export abstract class StoreSync extends StoreSession {
   private tellNotes() {
     for (const tell of [...this.noteWatch]) tell();
   }
+  // The sheets on screen, asked for again where another device may have pressed.
+  readonly sheetWatch = new Set<() => void>();
+  private tellSheets() {
+    for (const tell of this.sheetWatch) tell();
+  }
   private needsAsked = false;
 
   // Proposals and `GET /needs` asked again, once for a burst of run ends.
@@ -100,6 +106,7 @@ export abstract class StoreSync extends StoreSession {
     this.needsAsked = true;
     nextTask(() => {
       this.needsAsked = false;
+      this.tellSheets();
       void this.ai.loadProposals(true);
       void import("../needs").then((m) => m.refreshWaiting(this as unknown as Store));
     });

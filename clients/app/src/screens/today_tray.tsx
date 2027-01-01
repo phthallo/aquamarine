@@ -62,7 +62,7 @@ const WorkflowLine = lazy(() => import("./workflow_line"));
 const AnswerCard = lazy(() => import("./ai_answer").then((m) => ({ default: m.AnswerCard })));
 
 // Whether the tray shows a block of an answer. The rest are for the app.
-export const shows = (b: AiBlock) => !/^(not_journal|filing|workflow|journal|covered)$/.test(b.type) && !(b.type === "text" && !b.text.trim());
+export const shows = (b: AiBlock) => !/^(not_journal|filing|workflow|journal|covered|sheet_at)$/.test(b.type) && !(b.type === "text" && !b.text.trim());
 
 const readingId = (r: ExtensionReading) => `ext:${r.extensionId}:${r.keyword}` as const;
 
@@ -223,7 +223,7 @@ export function DayTray(props: {
   const isOpen = (m: CaptureMessage) => {
     const now = latestOf(m);
     if (now?.run && leadOf(now.run)) return false;
-    return (folded(), chat().folds.get(m.id)) ?? (!doneOf(m) && ((!!now?.run && waiting(now, now.run)) || repliesTo(m).some((o) => o === last())));
+    return (folded(), chat().folds.get(m.id)) ?? (runsOf(m, m.run!).some((r) => r.blocks?.some((b) => b.type === "sheet")) || !doneOf(m) && ((!!now?.run && waiting(now, now.run)) || repliesTo(m).some((o) => o === last())));
   };
   const setOpen = (m: CaptureMessage, open: boolean) => { props.store.captureChat.folds.set(m.id, open); setFolded((n) => n + 1); };
   // Loaded with the first folded reply, so one opened draws at once and can

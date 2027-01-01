@@ -78,6 +78,7 @@ pub mod servers;
 pub(crate) mod service_jobs;
 pub mod settings;
 mod settled;
+pub(crate) mod sheet;
 mod sign_in_offer;
 mod slack_names;
 pub(crate) mod sources;

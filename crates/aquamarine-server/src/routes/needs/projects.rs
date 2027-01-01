@@ -175,6 +175,7 @@ pub(super) async fn add(
                 }
                 "channel_question" => item["channel_question"]["channel"].as_str()?,
                 "channel_plans" | "channel_check" => item["channel"].as_str()?,
+                "sheet" => item["project_id"].as_str()?,
                 // The title of one names it.
                 "access" => return None,
                 "question" => match about(item, "project") {

@@ -22,7 +22,8 @@ use super::saved_views;
 use super::toolbox::Outside;
 use super::{
     actions, blocks, browser, browser::suggest, fixed_step, left_off, line_changes, member_memory,
-    member_questions, pictures, providers, require_ai_enabled, settled, sign_in_offer, whats_new,
+    member_questions, pictures, providers, require_ai_enabled, settled, sheet, sign_in_offer,
+    whats_new,
 };
 use crate::auth::{Controller, Ctx, Rule, User};
 use crate::params::{self, Params};
@@ -56,6 +57,7 @@ pub fn router() -> Router<AppState> {
         .route("/ai/runs/{id}/cancel", post(cancel))
         .route("/ai/runs/{id}/forget_reply", post(forget_reply))
         .route("/ai/runs/{id}/dismiss_question", post(dismiss_question))
+        .route("/ai/runs/{id}/sheet", post(press_sheet))
         .route("/ai/runs/{id}/tool_calls", post(tool_calls))
         .route("/ai/runs/{id}/finish", post(finish))
 }
@@ -949,6 +951,22 @@ async fn dismiss_question(
     }
     member_questions::dismissed(&mut conn, run.id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /ai/runs/:id/sheet`: a press on the sheet of the run's answer.
+/// Answers the sheet as it is then.
+async fn press_sheet(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let run = find_conversation(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
+    let sent: Value = params.parse()?;
+    let sheet = sheet::pressed(&mut tx, run.id, &sent, ctx.zone).await?;
+    tx.commit().await?;
+    Ok(Json(sheet))
 }
 
 /// `GET /ai/runs/:id/conversation`: the latest runs of the conversation,

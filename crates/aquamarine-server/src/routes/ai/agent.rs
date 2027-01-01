@@ -61,7 +61,7 @@ use super::{
     actions, ask, changes_since, corrections, drawing, executor, existing_records, extension_tools,
     fixed_step, left_off, mail, meeting_notes, member_memory, member_rules, near_tasks,
     own_collections, own_style, pictures, relied, same_section, servers, service_jobs, settled,
-    sign_in_offer, step, whats_new, workflow_draft, workspace,
+    sheet, sign_in_offer, step, whats_new, workflow_draft, workspace,
 };
 use crate::ai_hours::Hours;
 use crate::auth::Account;
@@ -1219,7 +1219,7 @@ async fn end(
     keyed: bool,
     outcome: Result<(String, Option<Value>), Stop>,
     mut transcript: Vec<Value>,
-    shown: Vec<Value>,
+    mut shown: Vec<Value>,
     at: RunFailure,
 ) -> Result<bool, sqlx::Error> {
     // A keyed run's transcript holds what it read from encrypted data, so
@@ -1269,6 +1269,7 @@ async fn end(
         (left_out, "") => left_out.to_string(),
         (left_out, said) => format!("{said}\n\n{left_out}"),
     });
+    sheet::settle(&mut tx, id, status == RunStatus::Done, &mut shown).await?;
     let finished = sqlx::query(
         "UPDATE ai_runs SET transcript = $2, status = $3, reply = COALESCE($4, reply), \
          question = COALESCE($5, question), error = $6, updated_at = $7, \
@@ -2481,6 +2482,19 @@ impl Calls<'_> {
                     Err(why) => (why, true),
                 };
                 results.push(result(&call.id, told, error));
+            } else if call.name == sheet::TOOL && self.tools.draws() {
+                let mut conn = pool.acquire().await?;
+                step::store(&mut conn, run.id, sheet::STEP).await;
+                let (told, error) = sheet::show(
+                    &mut conn,
+                    (run.id, run.user_id, run.conversation_id),
+                    (&call.input, &run.prompt, self.tools.has_read_outside()),
+                    (&run.context, ws.zone),
+                    &mut self.seen.sheets_refused,
+                    self.shown,
+                )
+                .await?;
+                results.push(result(&call.id, told, error));
             } else if call.name == settled::TOOL && !self.tools.unanswered().is_empty() {
                 let (told, error) = settled::named(
                     self.tools.unanswered(),
@@ -3352,17 +3366,20 @@ async fn progress(
     text: Option<&str>,
     shown: &[Value],
 ) -> Result<(), sqlx::Error> {
+    let mut shown = shown.to_vec();
+    let mut tx = conn.begin().await?;
+    sheet::keep_pressed(&mut tx, id, &mut shown).await?;
     sqlx::query(
         "UPDATE ai_runs SET reply = $2, blocks = $3, updated_at = $4 \
          WHERE id = $1 AND status = 'running'",
     )
     .bind(id)
     .bind(text)
-    .bind(Value::Array(shown.to_vec()))
+    .bind(Value::Array(shown))
     .bind(time::now())
-    .execute(conn)
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    tx.commit().await
 }
 
 /// Whether an OpenAI-compatible endpoint takes `stream_options`.
@@ -3731,6 +3748,7 @@ async fn first_text(
     let changes = changes_text(conn, run).await?
         + &waiting_elsewhere(conn, run, tools).await?
         + &settled::listing(tools.unanswered())
+        + &sheet::listing(conn, (run.id, run.user_id, run.conversation_id)).await?
         + &done_before(conn, run).await?;
     let now = last_read(conn, run, tools, ws.zone).await? + &replies_to(conn, run).await? + &now;
     let text = if follows {
@@ -3808,7 +3826,8 @@ async fn opening(
     };
     let changes = changes_text(conn, run).await?
         + &waiting_elsewhere(conn, run, tools).await?
-        + &settled::listing(tools.unanswered());
+        + &settled::listing(tools.unanswered())
+        + &sheet::listing(conn, (run.id, run.user_id, run.conversation_id)).await?;
     let replies_to = replies_to(conn, run).await?;
     let said = if replies_to.is_empty() {
         "The user answered:"
@@ -7810,6 +7829,8 @@ struct Seen {
     step: bool,
     /// How many `draw` calls of each kind were refused.
     draws_refused: HashMap<String, usize>,
+    /// The refused calls of `show_sheet`.
+    sheets_refused: usize,
     fetches: usize,
     /// The person's links that the run has read, each with how
     /// ([`opened_as`]), so that a link written five times is requested once.

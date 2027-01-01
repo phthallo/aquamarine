@@ -28,8 +28,9 @@ export abstract class StoreTasks extends StoreCalendar {
   }
 
   // `madeFrom`: the tasks and events whose text it takes over, deleted ones too.
-  // `id`: a local id picked before, for its subtasks to name.
-  async createTask({ id = localId(), ...attrs }: Partial<Task>, madeFrom: string[] = []) {
+  // `id`: a local id picked before, for its subtasks to name. `uid`: the id the
+  // server gives it, so that the same task made twice is one.
+  async createTask({ id = localId(), ...attrs }: Partial<Task>, madeFrom: string[] = [], uid: string = crypto.randomUUID()) {
     // A parent made on this device has no subtasks but those added here.
     const own = !!attrs.parent_id && isLocal(attrs.parent_id);
     if (attrs.parent_id) attrs.parent_id = this.serverId(attrs.parent_id);
@@ -39,7 +40,7 @@ export abstract class StoreTasks extends StoreCalendar {
     if (task.parent_id == null) this.tasks.set(task.id, task);
     else if (own) this.subtasks.set(task.parent_id, [...(this.subtasks.get(task.parent_id) ?? []), task]);
     else this.keepSubtask(task);
-    this.enqueue({ kind: "task.create", id: task.id, uid: crypto.randomUUID(), attrs, ...this.sources(task.id, madeFrom) });
+    this.enqueue({ kind: "task.create", id: task.id, uid, attrs, ...this.sources(task.id, madeFrom) });
     return task;
   }
 

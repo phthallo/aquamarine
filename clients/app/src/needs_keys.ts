@@ -34,7 +34,8 @@ export const cardKey = {
   followUp: (f: FollowUp) => `follow_up:${f.id}`,
   browser: (b: { id: string }) => `browser:${b.id}`,
   channel: (n: ChannelNeed) => `${n.plans ? "plans" : "check"}:${n.id}`,
-  access: (n: { id: string }) => `access:${n.id}`
+  access: (n: { id: string }) => `access:${n.id}`,
+  sheet: (s: { id: string }) => `sheet:${s.id}`
 };
 
 // The key Tomorrow is stored under. A suggestion's own key has its title,

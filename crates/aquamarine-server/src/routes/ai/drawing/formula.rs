@@ -3,7 +3,7 @@
 //! (`clients/app/src/drawing/formula.ts`); here it is checked, so that the
 //! model is told what to put right.
 
-pub(super) const LIMIT: usize = 200;
+pub(in crate::routes::ai) const LIMIT: usize = 200;
 const DEPTH: usize = 20;
 const FUNCTIONS: [(&str, usize); 15] = [
     ("sin", 1),
@@ -25,7 +25,7 @@ const FUNCTIONS: [(&str, usize); 15] = [
 const CONSTANTS: [(&str, f64); 2] = [("pi", std::f64::consts::PI), ("e", std::f64::consts::E)];
 
 /// Whether `name` can stand for a slider's value in a formula.
-pub(super) fn is_variable(name: &str) -> bool {
+pub(in crate::routes::ai) fn is_variable(name: &str) -> bool {
     name.len() <= 16
         && name.starts_with(|c: char| c.is_ascii_alphabetic())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -35,7 +35,7 @@ pub(super) fn is_variable(name: &str) -> bool {
 
 /// `text` with the signs of the language in place of those that a model may
 /// write for them.
-pub(super) fn plain(text: &str) -> String {
+pub(in crate::routes::ai) fn plain(text: &str) -> String {
     text.replace("**", "^")
         .replace(['\u{2212}', '\u{2013}'], "-")
         .replace(['\u{00d7}', '\u{00b7}', '\u{22c5}'], "*")
@@ -48,7 +48,7 @@ pub(super) fn plain(text: &str) -> String {
 
 /// The value of `text` where the variables are `vars`, not finite where it
 /// has none, or what is wrong with it.
-pub(super) fn value(text: &str, vars: &[(&str, f64)]) -> Result<f64, String> {
+pub(in crate::routes::ai) fn value(text: &str, vars: &[(&str, f64)]) -> Result<f64, String> {
     if text.chars().count() > LIMIT {
         return Err(format!("is longer than {LIMIT} characters"));
     }

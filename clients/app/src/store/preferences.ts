@@ -1,4 +1,4 @@
-import type { OnboardingStep, OnboardingUpdate } from "../types";
+import type { OnboardingStep, OnboardingUpdate, SheetPress } from "../types";
 import { QUIET_PREFS, type Entry, type ViewChanges, withApprovals, withViews } from "./shared";
 import { StoreProjects } from "./projects";
 
@@ -75,6 +75,7 @@ export abstract class StorePreferences extends StoreProjects {
     this.outbox = this.outbox.filter((e) => e === this._sending || e.kind !== "need.snooze" || e.key !== key);
     this.enqueue({ kind: "need.snooze", key, back_on });
   }
+  pressSheet(run: string, press: SheetPress) { this.enqueue({ kind: "sheet", run, press }); }
   // The server's list, with the writes still queued laid over it.
   takeSnoozed(list: { key: string; back_on: string }[]) {
     const all = Object.fromEntries(list.map((s) => [s.key, s.back_on]));
