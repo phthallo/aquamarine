@@ -10,7 +10,7 @@ The theme has four parts. The presets are in the "Theme" group on the tab. "Colo
 
 ## The simple case
 
-The user opens Settings, then "Appearance", and finds the "Theme" group. In its "Colours" group of presets they click a palette card. The whole app changes colour at once. A row of variant buttons appears under the groups if the family has more than one. They click "Dark" among the variants and the app switches to the dark variant. Nothing else needs to be done; the choice is saved.
+The user opens Settings, then "Appearance", and finds the "Theme" group. Its "Colours" group of presets starts with "System", "Light" and "Dark", and the named palettes follow. They click a card and the whole app changes colour at once. A row of variant buttons appears under the groups if the palette has more than one. Nothing else needs to be done; the choice is saved.
 
 ## The interaction, event by event
 
@@ -30,7 +30,7 @@ stateDiagram-v2
 
 ### Starting
 
-**Presets.** Two groups of cards: "Colours" (palettes) and "Styles" (palettes that also set their own font or frame colour). Each card draws the variant small, as the app draws it: the frame, a panel, a grey button and the accent button. It shows the variant in use, or of the variant that choosing it would apply (light or dark, following the current scheme). The card for the family in use is pressed. Clicking a pressed card does nothing. Clicking another card applies that family's variant for the scheme on screen.
+**Presets.** Two groups of cards: "Colours" (palettes) and "Styles" (palettes that also set their own font or frame colour). "System", "Light" and "Dark" are the app's own colours, and "System" follows the device. Each card draws the variant small, as the app draws it: the frame, a panel, a grey button and the accent button. It shows the variant in use, or of the variant that choosing it would apply (light or dark, following the current scheme). The card for the family in use is pressed. Clicking a pressed card does nothing. Clicking another card applies that family's variant for the scheme on screen.
 
 When the family in use has more than one variant, a row of buttons for its variants shows below the groups, labelled with the variant's name. Clicking one applies it.
 

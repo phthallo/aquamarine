@@ -14,7 +14,8 @@ import { MoreMenu, Row } from "./row";
 import { TOKENS, applyTheme, cleanSaved, cleanSchemeTokens, isStyle, contrast, type Preset, type Scheme, type PresetFamily, type SchemeTokens, type ThemeSnapshot, type Tokens } from "../../theme";
 import { activeScheme, exportTheme, familyVariant, importTheme, matchingPreset, presetFamilies, presetPrefs, snapshot, snapshotPrefs, swatchColors } from "../../theme_edit";
 
-const families = presetFamilies();
+// The Default family's three are their own tiles, first: System, Light, Dark.
+const families = presetFamilies().flatMap((f) => (f.name === "Default" ? f.presets.map((p) => ({ name: p.variant!, presets: [p] })) : [f]));
 const GROUPS = [
   { label: "Colours", families: families.filter((f) => !f.presets.some(isStyle)) },
   { label: "Styles", families: families.filter((f) => f.presets.some(isStyle)) }
@@ -22,7 +23,7 @@ const GROUPS = [
 
 // Each tile is drawn in its preset's own colours. A preset with one scheme
 // (Paper and Mono are light only) stays in that scheme under any theme, since
-// that is what picking it gives; Default and the families follow the scheme in use.
+// that is what picking it gives; System and the families follow the scheme in use.
 export function PresetButton(props: { preset: Preset; label: string; pressed: boolean; onClick: () => void }) {
   const t = () => swatchColors(props.preset);
   return (
