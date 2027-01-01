@@ -96,7 +96,8 @@ function Chat(props: WidgetProps & { id: string }) {
   // Only a message sent here comes in from the box, not a conversation that opens.
   let sending = false;
   createEffect(on(asked, () => {
-    follow.reveal(true);
+    if (sending || thread().busy) follow.reveal(true);
+    else follow.startAt(() => [...list.querySelectorAll<HTMLElement>(":scope > .ai-run")].at(-1));
     if (!sending) return;
     sending = false;
     if (motionOff()) return;
