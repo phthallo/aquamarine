@@ -135,7 +135,7 @@
 .settings .app-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .settings .pager { display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding-top: 6px; }
 .settings .pager-range { margin-right: 6px; font-size: var(--text-xs); color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.run-row { border-bottom: 1px solid var(--line); }
+.run-row + .run-row { border-top: 1px solid var(--line); }
 .run-row > summary { display: flex; align-items: baseline; gap: 12px; padding: 8px 0; cursor: pointer; font-size: var(--text-sm); color: var(--ink-2); }
 .run-row > summary .ai-run-when { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; color: inherit; }
 .run-row > summary .run-state { flex: none; color: var(--ink-3); }
@@ -204,8 +204,7 @@
 .wf-empty .quiet, .wf-adds .quiet { font-size: var(--text-sm); color: var(--ink-3); }
 .wf-adds .quiet { margin-left: 6px; }
 /* Custom domains (settings) */
-.dns-records { width: 100%; border-collapse: collapse; font-size: var(--text-xs); table-layout: fixed; }
-.dns-records th { text-align: left; font-weight: 500; color: var(--ink-2); padding: 4px 8px 4px 0; }
+.dns-records { table-layout: fixed; }
+.dns-records :is(th, td) { padding: 4px 8px 4px 0; font-size: var(--text-xs); }
 .dns-records th:first-child { width: 56px; }
-.dns-records td { padding: 4px 8px 4px 0; border-top: 1px solid var(--line); vertical-align: top; }
 .dns-records code { overflow-wrap: anywhere; user-select: all; }
