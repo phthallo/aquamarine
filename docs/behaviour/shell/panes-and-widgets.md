@@ -92,7 +92,7 @@ A press that moves past the drag threshold ([actions and input](../foundations/a
 
 Dropping a dragged tab on a pane closes the tab and shows its screen in the pane. Whether the main view is unaffected by a widget showing the same screen is not confirmed.
 
-Widgets that follow what is open: a table of contents, links and tags widget show the note open in the main view.
+Widgets that follow what is open: a table of contents, links and tags widget show the note open in the main view. A heading picked in the table of contents scrolls the note to it. Picked with the keyboard, it also gets the caret, or in Read mode the focus.
 
 ## Modifiers
 

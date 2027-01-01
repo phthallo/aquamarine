@@ -144,8 +144,16 @@ export function TocWidget(props: WidgetProps) {
   createEffect(on(heads, track));
   function jump(e: MouseEvent, index: number) {
     e.preventDefault();
-    const heading = document.querySelectorAll(MAIN_HEADINGS)[index];
-    if (heading) glideTo(heading);
+    const heading = document.querySelectorAll<HTMLElement>(MAIN_HEADINGS)[index];
+    if (!heading) return;
+    glideTo(heading);
+    // Picked with the keyboard, the next key is for the note: the caret goes
+    // there, or in Read mode the focus.
+    if (e.detail) return;
+    const editor = heading.closest<HTMLElement>("[contenteditable]");
+    if (!editor) heading.tabIndex = -1;
+    (editor ?? heading).focus({ preventScroll: true });
+    if (editor) getSelection()?.collapse(heading, 0);
   }
   return (
     <WidgetBody>
