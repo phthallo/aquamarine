@@ -8,8 +8,8 @@ export const targets = database("aquamarine-ink", "targets");
 // The keys under `prefix` whose copy has writes to send.
 export async function waitingKeys(prefix: string): Promise<string[]> {
   return targets.transaction("readonly", async (store) => {
-    const [keys, copies] = await Promise.all([request(store.getAllKeys()), request(store.getAll() as IDBRequest<{ pending: unknown[] }[]>)]);
-    return keys.map(String).filter((key, i) => key.startsWith(prefix) && copies[i].pending.length);
+    const [keys, copies] = await Promise.all([request(store.getAllKeys()), request(store.getAll() as IDBRequest<{ pending: { refused?: string }[] }[]>)]);
+    return keys.map(String).filter((key, i) => key.startsWith(prefix) && copies[i].pending.some((op) => !op.refused));
   });
 }
 

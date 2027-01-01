@@ -105,12 +105,13 @@ On the calendar and in extension views, ink is tied to a box rather than to word
 | Switch workspace | A group not yet saved is saved first, in the workspace it was written in. A stroke that ends after the switch is dropped. Ctrl+Z in the next workspace takes back neither. |
 | Window hidden or closed | A group not yet saved is saved when the page is hidden. |
 | Server unreachable | Groups and erases are kept on the device. They are sent in order at the next sync, or when the app next opens, even if the note stays closed. The device copy is shown meanwhile. |
+| Refused by the server | The group stays on screen and on this device, also after a reload, and is not sent again. An error note says "Couldn't save your handwriting: " with the server's reason; several refused at once give one note. The other groups are still sent. Erasing the group or undoing it removes it. A refused erase brings the group back. |
 | Signed out | Unsent groups and erases stay on the device and are sent when the person who made them next opens that workspace. Anyone else who signs in on the device doesn't see them. If the session ends before the app learns who is signed in, those made in it are deleted ([signing in](../start/sign-in.md#finishing)). |
 | Key unavailable | Writing a group that cannot be sealed keeps it on screen for this session only. Groups that cannot be opened are listed under Loose ink. |
 
 ## Edge cases
 
-- A note, task, event, record or day keeps at most 2,000 groups; the server refuses more with "A page keeps at most 2000 groups of ink; erase some first". A group is at most 64 KB.
+- A note, task, event, record or day keeps at most 2,000 groups; the server refuses more with "A page keeps at most 2000 groups of ink; erase some first". Those stay on the device that drew them (see [Cancel and interrupt](#cancel-and-interrupt)). A group is at most 64 KB.
 - Strokes are kept at 1/64 em and simplified to 0.3 px, keeping every point where the nearest character changes.
 - A group written on another device shows here when the change arrives. When the app fetches everything again, it reads the ink of the open notes, tasks and views again too, and that of a closed one when it next opens. Until that answer it shows the ink it had, so a group erased elsewhere can show for a moment. A read that fails is tried again at the next sync.
 - A group drawn, erased or deleted elsewhere while the app reads ink stays as it now is when the answer is older, and the ink is read once more.
@@ -119,4 +120,4 @@ On the calendar and in extension views, ink is tied to a box rather than to word
 ## Open questions and verification
 
 - **Not built yet.** Ink in a note's edit mode, ink on canvas cards, colours and pen sizes, and searching handwriting.
-- **Known edge.** A group sent sealed under a key that was replaced before it reached the server is refused, and is then gone from this device.
+- **Known edge.** A group sent sealed under a key that was replaced before it reached the server is refused, and then shows only on this device.
