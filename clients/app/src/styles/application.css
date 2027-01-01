@@ -437,6 +437,8 @@ input, select, textarea { font: inherit; }
 /* iOS zooms the page when a field under 16px takes focus. Titles are larger already. The query is NARROW from workspace.tsx. */
 @media (max-width: 767.98px), (pointer: coarse) and (max-height: 500px) {
   :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), select, textarea):not(.title-input, .sheet .field.title :is(input, textarea)) { font-size: calc(16px * var(--text-scale)) !important; }
+  /* Fields drawn by a button or a span, at the size of the inputs beside them. */
+  :is(.when-date > span, .tz-trigger, :is(.erow, .settings) .member-picker) { font-size: calc(16px * var(--text-scale)) !important; }
 }
 /* The outline follows the element's own corners, so a circle stays a circle. */
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -614,6 +616,7 @@ select:not([multiple], [size]), .tz-trigger, .ext-select-button {
   background-position: calc(100% - 14px) 50%, calc(100% - 10px) 50%;
   background-repeat: no-repeat;
 }
+:is(.erow, .settings) .member-picker .chev { width: 12px; height: 12px; color: var(--ink-3); }
 .check { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: var(--text-base); }
 .check input { width: 16px; height: 16px; margin: 0; }
 .choices { display: flex; gap: 6px; flex-wrap: wrap; }
