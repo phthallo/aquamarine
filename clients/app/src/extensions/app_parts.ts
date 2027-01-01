@@ -16,6 +16,7 @@ import { dayOf } from "../zone";
 import { factList, type PressedAt } from "../facts_list";
 import { MERGED, mergedLine } from "../merged_line";
 import { hostFor } from "./hosts";
+import { decideWithUndo } from "~/ui/proposal-row";
 
 const SLUG = "goal-keeper";
 const GOALS = "goals";
@@ -89,6 +90,8 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
   function stepPart(): Node[] | null {
     const [step, ...more] = steps();
     if (!step && !said) return null;
+    // Also with Ctrl+Z, or in another place.
+    if (said?.verb === "undo" && store.ai.latest(said.action!).status === "undone") said = { text: "Undone" };
     const off = store.offline ? { attrs: { "aria-disabled": "true" } } : {};
     return [
       ...(step ? [el("section", "part-step", [
@@ -241,7 +244,7 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
   async function decide(verb: "apply" | "reject", id: string) {
     const action = store.ai.actions.get(id);
     if (!action || action.goal?.id !== goal) return;
-    if (await store.ai.decide(action, verb) && store.ai.latest(action).status !== "proposed") {
+    if (await decideWithUndo(store, action, verb) && store.ai.latest(action).status !== "proposed") {
       const text = verb === "reject" ? "Dismissed" : action.tool === "tasks_update" ? "Due date set" : "Task added";
       said = { text, action, verb: verb === "reject" ? "reopen" : "undo" };
     }
@@ -250,9 +253,10 @@ export function appParts(store: Store, nav: Nav, extensionId: string, post: (m: 
   async function undo() {
     if (!said?.action || !said.verb) return;
     const { action, verb } = said;
+    if (verb === "undo") return void await decideWithUndo(store, action, verb);
     const [error] = await store.ai.bulk(`goal:${goal}`, [store.ai.latest(action)], verb);
     if (error) return void await attempt(() => { throw new Error(error.error); });
-    said = verb === "undo" ? { text: "Undone" } : null;
+    said = null;
   }
 
   return {

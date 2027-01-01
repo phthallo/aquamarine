@@ -13,6 +13,7 @@ import { attempt } from "../notify";
 import { noteTitle } from "../format";
 import { openExternal } from "../platform";
 import { Button } from "~/ui/button";
+import { decideWithUndo } from "~/ui/proposal-row";
 import { openDialog } from "~/ui/dialog";
 import { Sheet } from "~/ui/sheet";
 import { TOUCH_PHONE } from "~/ui/responsive";
@@ -211,7 +212,7 @@ function Ended(props: { store: Store; nav: Go; run: AiRun; section: () => HTMLEl
     setBusy(true);
     try { await act(); } finally { setBusy(false); }
   });
-  const decide = (action: AiAction, verb: "apply" | "reject" | "undo") => busily(() => props.store.ai.decide(action, verb));
+  const decide = (action: AiAction, verb: "apply" | "reject" | "undo") => busily(() => decideWithUndo(props.store, action, verb));
   const again = () => (!onPhone() && (props.run.status === "failed" || (props.run.browser!.ended_reason !== "finished" && !results())) ? props.again : undefined);
   return (
     <>
