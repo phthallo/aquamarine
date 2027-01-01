@@ -3,6 +3,7 @@ import type { Store } from "../../store";
 import type { Unsendable } from "../../store/saved";
 import { ApiError } from "../../api";
 import { Button } from "~/ui/button";
+import { FormActions } from "~/ui/form-actions";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, openDialog } from "~/ui/dialog";
 import { errorText } from "../../notify";
 import { shortList } from "../takedown";
@@ -100,10 +101,7 @@ function deleteAccount(store: Store) {
           <Show when={pending() || refused()} fallback={
             <>
               <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
-              <div class="form-actions">
-                <Button onClick={sendCode} disabled={busy()}>{busy() ? "Sending" : "Email me a code"}</Button>
-                <Button variant="outline" onClick={() => close()}>Cancel</Button>
-              </div>
+              <FormActions submit={busy() ? "Sending" : "Email me a code"} disabled={busy()} onSubmit={() => void sendCode()} onCancel={() => close()} />
             </>
           }>
             {/* Once the server warned of keys left unopened, Enter no longer deletes. */}
@@ -115,20 +113,10 @@ function deleteAccount(store: Store) {
               <Show when={takedown()}><p>{takedown()}</p></Show>
               <Show when={unopened()}><p role="alert">{unopened()}</p></Show>
               <Show when={error()}><p class="error" role="alert">{error()}</p></Show>
-              {/* After that warning, going ahead is the quiet choice, last, as in confirm's quiet dialogs. */}
-              <Show when={unopened()} fallback={
-                <div class="form-actions">
-                  <Button type="submit" variant="destructive" disabled={busy() || !code().trim()}>{busy() ? "Deleting" : "Delete account"}</Button>
-                  <Button ref={cancel} variant="outline" onClick={() => close()}>Cancel</Button>
-                  <Button variant="ghost" size="sm" onClick={sendCode} disabled={busy()}>Send a new code</Button>
-                </div>
-              }>
-                <div class="form-actions">
-                  <Button ref={cancel} variant="outline" onClick={() => close()}>Cancel</Button>
-                  <Button variant="ghost" size="sm" onClick={sendCode} disabled={busy()}>Send a new code</Button>
-                  <Button variant="danger-quiet" disabled={busy() || !code().trim()} onClick={() => void confirmDelete()}>{busy() ? "Deleting" : "Delete anyway"}</Button>
-                </div>
-              </Show>
+              {/* After that warning, going ahead is the quiet choice, as in confirm's quiet dialogs. */}
+              <FormActions submit={busy() ? "Deleting" : unopened() ? "Delete anyway" : "Delete account"} variant={unopened() ? "danger-quiet" : "destructive"} disabled={busy() || !code().trim()}
+                onSubmit={unopened() ? () => void confirmDelete() : undefined} cancelRef={(el) => { cancel = el; }} onCancel={() => close()}
+                start={<Button variant="ghost" size="sm" onClick={sendCode} disabled={busy()}>Send a new code</Button>} />
             </form>
           </Show>
         </DialogContent>

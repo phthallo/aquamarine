@@ -284,6 +284,8 @@ form:not(:has(select[data-picker="choices"] option:checked)) .ext-needs-choice {
 /* ui.mentions with an empty `empty` takes its heading away with it. */
 .section:has(> .ext-mentions > .ext-empty:empty) { display: none; }
 .ext-inline-form > .actions { display: flex; justify-content: flex-end; gap: 6px; }
+/* An extension may use the row outside a form, where it starts at the left. */
+.ext-html .form-actions { justify-content: flex-start; }
 /* Save sits at the right end in every extension form, as in a form page's header. */
 .ext-form > .form-actions { justify-content: flex-end; }
 .ext-autosave { display: flex; flex-direction: column; gap: 4px; }

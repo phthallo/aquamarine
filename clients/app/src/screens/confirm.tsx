@@ -1,6 +1,7 @@
 import { createSignal, Show } from "solid-js";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { FormActions } from "~/ui/form-actions";
 import { ApiError } from "../api";
 import { notAdded } from "../box_entries";
 import { windowNames } from "../silent_windows";
@@ -17,7 +18,7 @@ export interface ConfirmOptions {
   check?: { label: string; checked: boolean };
   // The action stays off until this text is typed.
   typed?: string | undefined;
-  // The action as plain text after Cancel, for going ahead against advice.
+  // The action as plain text, for going ahead against advice.
   quiet?: boolean;
   // Focus Cancel, as for danger, without a red action.
   focusCancel?: boolean;
@@ -176,17 +177,8 @@ export function confirm(title: string, options: ConfirmOptions = {}): Promise<bo
               <input ref={field} type="text" autocomplete="off" spellcheck={false} value={typed()} onInput={(e) => setTyped(e.currentTarget.value)} />
             </label>
           </Show>
-          <Show when={options.quiet} fallback={
-            <div class="form-actions">
-              <Button ref={action} variant={options.danger ? "destructive" : "default"} disabled={!matches()} onClick={() => close(true)}>{options.action || "OK"}</Button>
-              <Button ref={cancel} variant="outline" onClick={() => close(false)}>{options.cancel || "Cancel"}</Button>
-            </div>
-          }>
-            <div class="form-actions">
-              <Button ref={cancel} variant="outline" onClick={() => close(false)}>{options.cancel || "Cancel"}</Button>
-              <Button ref={action} variant="danger-quiet" disabled={!matches()} onClick={() => close(true)}>{options.action || "OK"}</Button>
-            </div>
-          </Show>
+          <FormActions submit={options.action || "OK"} submitRef={(el) => { action = el; }} variant={options.quiet ? "danger-quiet" : options.danger ? "destructive" : "default"} disabled={!matches()} onSubmit={() => close(true)}
+            cancel={options.cancel || "Cancel"} cancelRef={(el) => { cancel = el; }} onCancel={() => close(false)} />
         </DialogContent>
       </Dialog>
     );

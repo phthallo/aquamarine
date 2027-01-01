@@ -1,6 +1,7 @@
 import { createEffect, createResource, createSignal, For, Show } from "solid-js";
 import { BadgeCheck } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { FormActions } from "~/ui/form-actions";
 import { Chip, type ChipTone } from "~/ui/chip";
 import { EmptyState } from "~/ui/empty-state";
 import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
@@ -75,10 +76,7 @@ function chooseScopes(host: ExtensionHost, manifest: Manifest, title: string, ac
               )}</For>
             </fieldset>
             <DialogDescription>{asks(host, effectiveScopes(manifest, picked()))}</DialogDescription>
-            <div class="form-actions">
-              <Button type="submit">{action}</Button>
-              <Button variant="outline" onClick={() => close(null)}>Cancel</Button>
-            </div>
+            <FormActions submit={action} onCancel={() => close(null)} />
           </form>
         </DialogContent>
       </Dialog>
@@ -188,10 +186,7 @@ function reviewUpdate(host: ExtensionHost, state: ExtensionState, next: Manifest
           <li><Chip>Source</Chip> Unchanged, {sourceOf(state).toLowerCase()}</li>
           <For each={lines} fallback={<li><Chip>Access</Chip> No change to access or AI tools</li>}>{([tone, verb, text]) => <li><Chip tone={tone}>{verb}</Chip> {text}</li>}</For>
         </ul>
-        <div class="form-actions">
-          <Button onClick={() => close(true)}>Update</Button>
-          <Button variant="outline" onClick={() => close(false)}>Cancel</Button>
-        </div>
+        <FormActions submit="Update" onSubmit={() => close(true)} onCancel={() => close(false)} />
       </DialogContent>
     </Dialog>
   ));
@@ -393,8 +388,8 @@ export function ExtensionSources(props: { store: Store }) {
             <form class="field" onSubmit={saveIndex} noValidate>
               <div class="row">
                 <input type="url" aria-label="Index URL" placeholder="https://…/index.json" value={indexUrl()!} onInput={(e) => setIndexUrl(e.currentTarget.value)} ref={(el) => queueMicrotask(() => { el.focus(); el.select(); })} />
-                <Button size="sm" type="submit">Save</Button>
                 <Button size="sm" variant="outline" type="button" onClick={() => setIndexUrl(null)}>Cancel</Button>
+                <Button size="sm" type="submit">Save</Button>
               </div>
             </form>
           </Show>

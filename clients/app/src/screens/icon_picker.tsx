@@ -36,8 +36,8 @@ export function pickIcon(title: string, current?: string | null): Promise<string
               aria-label="Icon"
               onInput={(e) => setCustom(e.currentTarget.value)}
             />
-            <Button type="submit" size="sm">Set</Button>
             <Button type="button" size="sm" variant="outline" disabled={!current} onClick={() => close("")}>Remove</Button>
+            <Button type="submit" size="sm">Set</Button>
           </form>
         </DialogContent>
       </Dialog>

@@ -266,8 +266,8 @@ export async function autoplanSheet(store: Store, from?: string, to?: string, ta
           <Show when={!n}>
             {/* Nothing placed: planning the next work day is the one filled button. */}
             <div class="form-actions">
-              <Show when={plan.past} fallback={<Button onClick={planNext}>{planNextLabel(store, plan.to)}</Button>}><Button disabled>{addLabel(0)}</Button></Show>
               <Button variant="outline" onClick={() => close()}>{plan.past ? "Cancel" : "Close"}</Button>
+              <Show when={plan.past} fallback={<Button onClick={planNext}>{planNextLabel(store, plan.to)}</Button>}><Button disabled>{addLabel(0)}</Button></Show>
             </div>
             <Show when={!over}><LeftForLater unplaced={plan.unplaced} said /></Show>
           </Show>

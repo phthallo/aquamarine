@@ -1,5 +1,6 @@
 import { Show, createSignal } from "solid-js";
 import { Dialog, DialogContent, DialogTitle, DialogDescription, openDialog } from "~/ui/dialog";
+import { FormActions } from "~/ui/form-actions";
 import { Button } from "~/ui/button";
 import { TextField, TextFieldInput, TextFieldLabel } from "~/ui/text-field";
 import type { ValuesSpec } from "./ai_values";
@@ -37,10 +38,7 @@ export function askValuesSpec(current: ValuesSpec | null, goalOnly: boolean): Pr
               <TextFieldLabel>Goal (optional)</TextFieldLabel>
               <TextFieldInput autocomplete="off" maxLength={MAX_GOAL} placeholder="400 mg a day" autofocus={goalOnly} />
             </TextField>
-            <div class="form-actions">
-              <Button type="submit" disabled={!ready()}>Save</Button>
-              <Button variant="outline" onClick={() => close(null)}>Cancel</Button>
-            </div>
+            <FormActions submit="Save" disabled={!ready()} onCancel={() => close(null)} />
           </form>
         </DialogContent>
       </Dialog>

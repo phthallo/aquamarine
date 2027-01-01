@@ -345,11 +345,11 @@ function PublishPanel(props: { store: Store; page: Page }) {
                   if (e.key === "Enter") { e.preventDefault(); setOrChangePassword(); }
                   if (e.key === "Escape" && changingPassword()) { e.preventDefault(); e.stopPropagation(); setPassword(""); setChangingPassword(false); }
                 }} />
-              <Show when={published() && password()}>
-                <Button size="sm" variant="outline" onClick={setOrChangePassword}>Set</Button>
-              </Show>
               <Show when={changingPassword()}>
                 <Button size="sm" variant="outline" onClick={() => { setPassword(""); setChangingPassword(false); }}>Cancel</Button>
+              </Show>
+              <Show when={published() && password()}>
+                <Button size="sm" variant="outline" onClick={setOrChangePassword}>Set</Button>
               </Show>
             </>
           }>
