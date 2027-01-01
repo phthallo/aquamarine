@@ -97,11 +97,16 @@ impl Last {
 
     /// Why the next run's changes wait when this one's did.
     pub(crate) fn wait_reason(&self) -> String {
-        self.context["wait_reason"]
-            .as_str()
-            .unwrap_or("Waits for you because the session's last run asked first.")
-            .to_string()
+        wait_reason(&self.context)
     }
+}
+
+/// [`Last::wait_reason`] of a run with this context.
+pub(crate) fn wait_reason(context: &Value) -> String {
+    context["wait_reason"]
+        .as_str()
+        .unwrap_or("Waits for you because the session's last run asked first.")
+        .to_string()
 }
 
 /// The last run of the session that is due for the workflow `row`, read
@@ -142,10 +147,34 @@ pub(crate) async fn next(
     account: Uuid,
     last: &Last,
 ) -> Result<Option<Next>, ApiError> {
-    let Some(plan_id) = plan_of(&last.context) else {
+    if last.runs >= MAX_RUNS {
+        return Ok(None);
+    }
+    planned(conn, account, (last.session, last.runs + 1), &last.context).await
+}
+
+/// The run of the session `id` with this context again, which failed.
+pub(crate) async fn same(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+    context: &Value,
+) -> Result<Option<Next>, ApiError> {
+    let number = context["session"]["run"].as_i64().unwrap_or(MAX_RUNS);
+    planned(conn, account, (id, number), context).await
+}
+
+/// Run `number` of the session `id`, with the plan that `context` names.
+async fn planned(
+    conn: &mut PgConnection,
+    account: Uuid,
+    (id, number): (Uuid, i64),
+    context: &Value,
+) -> Result<Option<Next>, ApiError> {
+    let Some(plan_id) = plan_of(context) else {
         return Ok(None);
     };
-    if last.runs >= MAX_RUNS || notes_sealed(conn, account).await? {
+    if notes_sealed(conn, account).await? {
         return Ok(None);
     }
     let plan: Option<Option<String>> = sqlx::query_scalar(
@@ -159,11 +188,11 @@ pub(crate) async fn next(
         return Ok(None);
     };
     Ok(Some(Next {
-        id: last.session,
-        number: last.runs + 1,
+        id,
+        number,
         plan_id,
         plan: plan.unwrap_or_default().chars().take(PLAN_CHARS).collect(),
-        outside: agent::passed_on(&last.context),
+        outside: agent::passed_on(context),
     }))
 }
 

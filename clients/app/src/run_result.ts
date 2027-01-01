@@ -8,7 +8,7 @@ const USE_AI = { label: "Behaviour", href: "#/settings/behaviour" };
 
 // Causes that the same request meets again: the page that fixes each, or none.
 const FIXES: Partial<Record<FailureCause, { label: string; href: string } | null>> = {
-  key: MODELS, model: MODELS, balance: MODELS, limit: LIMITS, ai_off: USE_AI, access: null, too_long: null, refused: null,
+  key: MODELS, model: MODELS, balance: MODELS, limit: LIMITS, ai_off: USE_AI, access: null, gone: null, too_long: null, refused: null,
   sign_in: { label: "MCP servers", href: "#/settings/models-and-tools/mcp-servers" }
 };
 // The server's refusal of an ask or an add that needs a setting first ("Add an

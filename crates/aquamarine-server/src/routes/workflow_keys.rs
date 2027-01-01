@@ -458,8 +458,8 @@ pub(crate) async fn verdict(
     }))
 }
 
-/// The keys of a keyed run's context: exactly those `begin` writes, and
-/// `read_encrypted`, which `agent` adds once a keyed read opened a copy.
+/// The keys of a keyed run's context: exactly those `begin` writes,
+/// `retry_of`, and `read_encrypted`, which `agent` adds once a keyed read opened a copy.
 const RUN_CONTEXT: &[&str] = &[
     "unattended",
     "saves",
@@ -474,6 +474,7 @@ const RUN_CONTEXT: &[&str] = &[
     "presence",
     "reached",
     "asked",
+    "retry_of",
     super::workflows::HELD_SCOPES,
     "wait_reason",
 ];
