@@ -270,9 +270,10 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
   // A view made of boxes draws each proposed task in its box.
   const boxed = () => BOX_VIEWS.includes(shownView());
   const proposals = createMemo(() => (boxed() ? pendingTasks(store(), proposedHere) : []));
+  const saidAbove = () => (filter().project_id ? ["project_id"] : undefined);
   const drawProposed = (id: string) => {
     const action = createMemo((last: AiAction) => proposals().find((a) => pendingTask(a).id === id) ?? last, proposals().find((a) => pendingTask(a).id === id)!);
-    return <PendingTaskRow store={props.store} action={action()} />;
+    return <PendingTaskRow store={props.store} action={action()} above={saidAbove()} />;
   };
   // In a tile the view is a child of the tile's own box, whose height it fills.
   const Panel = (p: { children: JSX.Element }) => <Show when={!props.compact} fallback={p.children}><div {...viewPanel(tabsId, savedId() ?? projectRow.value())}>{p.children}</div></Show>;
@@ -321,7 +322,7 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
       <Show when={showFilter()}>
         <FilterBar store={props.store} filter={filter()} adding={adding()} tags={tagNames(tasks()).filter((name) => !store().heldTags.has(name))} onChange={setFilter} field={(el) => { searchField = el; }} />
       </Show>
-      <Show when={!boxed()}><PendingTasks store={props.store} bulkKey="tasks" where={proposedHere} /></Show>
+      <Show when={!boxed()}><PendingTasks store={props.store} bulkKey="tasks" where={proposedHere} above={saidAbove()} /></Show>
       <Show when={!props.own && filterActive(filter()) && tasks().length > 0 && drawn().length === 0}>
         <Show when={onlyProject(filter()) && !filterTasks(allTasks(), filter(), clock()).length} fallback={
           <NothingMatches words={filter().text} filters={filterActive({ ...filter(), text: "" })} onClear={!(showFilter() && filter().text.trim()) && (() => setFilter({ ...EMPTY_FILTER }))} />
