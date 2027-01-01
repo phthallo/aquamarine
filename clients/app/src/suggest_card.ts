@@ -304,9 +304,20 @@ function trimmed(text: string, from: number, to: number, first: boolean, last: b
 
 const STYLES = [/\*\*\*/g, /(?<!\*)\*\*(?!\*)/g,/(?<!\*)(?:(?<=\S)\*|\*(?=\S))(?!\*)/g, /~~/g, /==/g, /(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu];
 
-// The text at [from, to) without its paired Markdown marks.
+// A mark at the edge of a word whose other half is missing, as in "**call mum".
+const LONE = /(?<![^\s*~=])(?:\*{2,3}|~~|==)(?=[^\s*~=])|(?<=[^\s*~=])(?:\*{2,3}|~~|==)(?![^\s*~=])/g;
+
+// The marks of each style in `text`, in order. "***" is bold and italic at
+// once, and each may end on its own.
+function marksOf(text: string) {
+  const [both, bold, italic, ...rest] = STYLES.map((style) => [...text.matchAll(style)]);
+  return [[...both, ...bold], [...both, ...italic], ...rest].map((list) => list.sort((a, b) => a.index! - b.index!));
+}
+
+// The text at [from, to) without its Markdown marks.
 function unmarked(text: string, from: number, to: number) {
-  const marks = STYLES.map((style) => [...text.matchAll(style)]).filter((list) => list.length % 2 === 0).flat();
+  const paired = marksOf(text).filter((list) => list.length % 2 === 0).flat();
+  const marks = [...new Map([...text.matchAll(LONE), ...paired].map((m) => [m.index!, m])).values()];
   let out = "";
   let at = from;
   for (const m of marks.filter((m) => m.index! >= from && m.index! + m[0].length <= to).sort((a, b) => a.index! - b.index!)) {
@@ -321,8 +332,8 @@ function unmarked(text: string, from: number, to: number) {
 // mark, and "call **mum" takes in the rest of the bold words. Inline code is
 // taken whole.
 function paired(text: string, [from, to]: [number, number]): [number, number] {
-  for (const style of STYLES) {
-    const marks = [...text.matchAll(style)].map((m) => ({ from: m.index!, to: m.index! + m[0].length }));
+  for (const list of marksOf(text)) {
+    const marks = list.map((m) => ({ from: m.index!, to: m.index! + m[0].length }));
     const within = marks.filter((m) => m.from >= from && m.to <= to);
     if (within.length % 2 === 0) continue;
     const before = marks.filter((m) => m.from < from);
