@@ -9,8 +9,8 @@ import type { Workflow } from "../src/types";
 const now = { name: "Weekly review", instructions: "List it by project.", tool: null, tool_arguments: null, fetches: false, remote_server_ids: [], starts: [], conditions: null };
 const earlier = { ...now, instructions: "List what I finished." };
 
-// Opens the history of a workflow with one earlier version and restores it.
-async function restored() {
+// Opens the history of a workflow with one earlier version.
+async function opened() {
   const server = fakeServer({ workflows: [{ id: "w1", level: "ask", enabled: true, failures: 0, last_run: null, next_run_at: null, ...now }] });
   const fetch = (async (url: string, init: RequestInit = {}) => (new URL(url).pathname.endsWith("/workflows/w1/versions")
     ? new Response(JSON.stringify([{ id: "v1", replaced_at: "2026-12-10T08:05:00.000Z", settings: earlier }]))
@@ -20,9 +20,13 @@ async function restored() {
   void openWorkflowHistory(store, workflow as Workflow, () => {});
   const restore = () => [...document.querySelectorAll("button")].find((b) => b.textContent === "Restore this version");
   await vi.waitFor(() => expect(restore()).toBeDefined());
-  restore()!.click();
+  return { store, instructions: () => server.state.workflows[0]?.instructions, server, restore: () => restore()! };
+}
+async function restored() {
+  const app = await opened();
+  app.restore().click();
   await vi.waitFor(() => expect(document.querySelector(".note-history")).toBeNull());
-  return { store, instructions: () => server.state.workflows[0]?.instructions, server };
+  return app;
 }
 const said = () => document.getElementById("note")!.textContent;
 
@@ -52,6 +56,20 @@ describe("workflow history", () => {
     await redoLast();
     expect(second.instructions()).toBe(now.instructions);
     expect(said()).toContain("This was edited after the undo, so redo would lose that edit.");
+  });
+
+  it("keeps an edit from another device, shows it in the comparison, and restores on the next press", async () => {
+    const { server, instructions, restore } = await opened();
+    server.state.workflows[0].instructions = "List what I read.";
+    restore().click();
+    await vi.waitFor(() => expect(said()).toContain("Not restored: this workflow changed on another device."));
+    expect(instructions()).toBe("List what I read.");
+    expect(document.querySelector(".note-history-diff")!.textContent).toContain("read");
+    restore().click();
+    await vi.waitFor(() => expect(instructions()).toBe(earlier.instructions));
+    await vi.waitFor(() => expect(document.querySelector(".note-history")).toBeNull());
+    await undoLast();
+    expect(instructions()).toBe("List what I read.");
   });
 
   it("says that the workflow was deleted when its restore is undone", async () => {
