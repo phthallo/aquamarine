@@ -341,8 +341,13 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
         for reading in &mut out {
             reading.score = reading.score.min(PROSE);
         }
-    } else if lines.len() == 1 && !item && out.iter().all(|r| r.score < SURE) && asks(text, &words)
+    } else if lines.len() == 1
+        && !item
+        && (asks_help(&words) || (out.iter().all(|r| r.score < SURE) && asks(text, &words)))
     {
+        for reading in &mut out {
+            reading.score = reading.score.min(SURE - 1);
+        }
         out.push(Reading {
             score: 80,
             intent: Intent::Ask,
@@ -1559,6 +1564,50 @@ fn asks_ai(text: &str) -> bool {
     verb && (names || to_me)
 }
 
+/// The words of a request, without "please" and "can you".
+fn request(words: &[Word]) -> Vec<&str> {
+    let words: Vec<&str> = words
+        .iter()
+        .map(|w| w.lower.trim_matches(PUNCTUATION))
+        .filter(|w| !matches!(*w, "please" | "pls"))
+        .collect();
+    match words.as_slice() {
+        ["can" | "could" | "would" | "will", "you", rest @ ..] => rest.to_vec(),
+        _ => words,
+    }
+}
+
+/// "Help me plan a dinner on Friday": a request even when it names a day.
+/// Only with work that the assistant can do, so "help me move on Saturday"
+/// keeps its other reading. English only.
+fn asks_help(words: &[Word]) -> bool {
+    const WORK: &[&str] = &[
+        "plan",
+        "decide",
+        "choose",
+        "pick",
+        "write",
+        "draft",
+        "prepare",
+        "understand",
+        "learn",
+        "study",
+        "revise",
+        "figure",
+        "think",
+        "brainstorm",
+        "compare",
+        "prioritise",
+        "prioritize",
+        "organise",
+        "organize",
+    ];
+    match request(words).as_slice() {
+        ["help", "me", "to", verb, _, ..] | ["help", "me", verb, _, ..] => WORK.contains(verb),
+        _ => false,
+    }
+}
+
 /// Whether a line asks the assistant for something and can hardly be a chore
 /// or a journal line. The request word alone is too little ("find a plumber",
 /// "draft the lease", "compare prices"): what follows must show that the words
@@ -1579,15 +1628,7 @@ fn asks(text: &str, words: &[Word]) -> bool {
     if text.contains([':', ';']) || text.contains(". ") || text.contains("! ") {
         return false;
     }
-    let words: Vec<&str> = words
-        .iter()
-        .map(|w| w.lower.trim_matches(PUNCTUATION))
-        .filter(|w| !matches!(*w, "please" | "pls"))
-        .collect();
-    let words = match words.as_slice() {
-        ["can" | "could" | "would" | "will", "you", rest @ ..] => rest,
-        all => all,
-    };
+    let words = request(words);
     // "Explain how it works to Sam" is for the member to do. "Explain what to
     // do" is not.
     let to_someone = || {
@@ -1595,7 +1636,7 @@ fn asks(text: &str, words: &[Word]) -> bool {
             (1..=2).contains(&(words.len() - at - 1)) && !QUESTION.contains(&words[at - 1])
         })
     };
-    match words {
+    match words.as_slice() {
         ["explain", _, .., "to", "me"] => true,
         ["explain", first, _, ..] if QUESTION.contains(first) => !to_someone(),
         ["explain", first, ..] if THESE.contains(first) => !to_someone(),
