@@ -1,0 +1,182 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ask AI from your daily note</title><meta name="claude:search" content="A working mockup of asking the AI from the daily note in Aquamarine. The answer is a sheet inside the note with parts to press, shown beside two other options: answers in the margin and a chat with threads."><style>:root{color-scheme:light;
+--bg:#f7f7f5;--surface:#eeeeeb;--surface-2:#e2e2de;--line:#d9d9d5;--line-strong:#75787e;--ink:#1c1d20;--ink-2:#4a4d53;--ink-3:#5d6067;
+--case:#c7c7c3;--case-ink:#1c1d20;--case-ink-3:#535354;--case-line:#6d6e6e;--case-fill:#dbdbd8;--case-key:#acaca9;
+--now-bg:#fff;--accent:#c4520f;--accent-text:#a3450e;--gap-fill:#dccdc3;
+--shadow:0 1px 2px rgba(10,22,51,.08),0 4px 16px rgba(10,22,51,.07)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;
+--bg:#1c1e21;--surface:#24262a;--surface-2:#2e3035;--line:#34373c;--line-strong:#8b8f97;--ink:#ececea;--ink-2:#c1c3c8;--ink-3:#a6a9b0;
+--case:#0e0e10;--case-ink:#ececea;--case-ink-3:#a3a6ad;--case-line:#6b6e75;--case-fill:#2f3237;--case-key:#323233;
+--now-bg:#26292d;--accent-text:#ef9f6a;--gap-fill:#30241e;
+--shadow:0 1px 2px rgba(4,6,10,.45),0 6px 20px rgba(4,6,10,.4)}}
+:root[data-theme="dark"]{color-scheme:dark;
+--bg:#1c1e21;--surface:#24262a;--surface-2:#2e3035;--line:#34373c;--line-strong:#8b8f97;--ink:#ececea;--ink-2:#c1c3c8;--ink-3:#a6a9b0;
+--case:#0e0e10;--case-ink:#ececea;--case-ink-3:#a3a6ad;--case-line:#6b6e75;--case-fill:#2f3237;--case-key:#323233;
+--now-bg:#26292d;--accent-text:#ef9f6a;--gap-fill:#30241e;
+--shadow:0 1px 2px rgba(4,6,10,.45),0 6px 20px rgba(4,6,10,.4)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/20px ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;-webkit-text-size-adjust:100%}
+h1,h2,h3,p,ul,table{margin:0;padding:0}ul{list-style:none}
+svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;display:block}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:0;padding:0;text-align:left}
+:focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+/* page */
+.wrap{max-width:1432px;margin:0 auto;padding:36px 32px 72px}
+h1{font-size:28px;line-height:34px;letter-spacing:-.01em}h2{font-size:22px;line-height:28px}
+.lead{font-size:16px;line-height:24px;color:var(--ink-2);max-width:72ch;margin-top:4px}
+.bar{display:flex;flex-wrap:wrap;gap:4px 8px;margin:18px 0 12px}
+.bar button{min-height:36px;padding:0 12px;border-radius:10px;color:var(--ink-2)}
+.bar button[aria-pressed=true]{background:var(--surface-2);color:var(--ink);font-weight:600}
+.bar #again{margin-left:auto}
+section{margin-top:52px}
+.alt{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px}
+.alt .f{margin-top:14px;height:350px;padding:8px}
+.ports{display:grid;grid-template-columns:1fr 1fr;gap:12px 48px;margin-top:12px}.ports h3{font-size:16px;margin-bottom:4px}.ports li{padding:9px 0;border-top:1px solid var(--line)}.ports li:first-child{border:0}
+.src{margin-top:12px;color:var(--ink-2);max-width:80ch}.src a{color:var(--accent-text)}
+/* app */
+.f{position:relative;overflow:hidden;background:var(--case);border-radius:14px}
+.scroll{overflow-x:auto;border-radius:14px}
+.dt{min-width:1000px;height:690px;display:grid;grid-template:44px minmax(0,1fr) 10px/56px minmax(0,1fr)}
+.head{grid-column:1/-1;display:flex;align-items:center;gap:12px;color:var(--case-ink);padding-right:14px}
+.logo{width:18px;height:18px;border-radius:4px;margin:0 16px 0 19px;flex:none;background:linear-gradient(180deg,#0a1633 0%,#1e3d6e 45%,#8294a8 68%,#ebae7e 84%,#e66c27 100%)}
+.ws{display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px}.ws svg{width:12px;height:12px}
+.find{margin:0 auto;width:320px;height:30px;border-radius:8px;background:var(--case-fill);display:flex;align-items:center;gap:8px;padding:0 10px;font-size:13px;color:var(--case-ink-3)}
+.icons{display:flex;flex-direction:column;align-items:center;color:var(--case-ink-3);padding-top:4px}
+.icons i{display:grid;place-items:center;width:44px;height:44px;border-radius:50%}.icons .on{background:var(--case-fill);color:var(--case-ink)}.icons svg{width:20px;height:20px}
+.pn{background:var(--bg);border-radius:18px;margin-right:8px;display:grid;grid-template-columns:320px minmax(0,1fr);min-height:0;overflow:hidden}
+.side{padding:20px 20px 20px 24px;overflow:auto}
+.side h3{font-size:22px;line-height:28px;margin-bottom:14px}
+.tabs{display:flex;gap:18px;margin-bottom:10px}.tabs button{padding:4px 0;border-bottom:2px solid transparent;color:var(--ink-2);min-height:32px}.tabs button[aria-selected=true]{border-color:var(--ink);color:var(--ink);font-weight:600}.tabs em{font-style:normal;color:var(--accent-text);font-weight:600}
+.tl{display:flex;gap:12px;padding:8px 0;font-size:13px;color:var(--ink-3)}.tl b{flex:1;font-weight:500;font-size:14px;color:var(--ink)}.tl .d{width:44px;flex:none}
+.tl .c{width:16px;height:16px;border:1.5px solid var(--line-strong);border-radius:50%;margin:2px 14px 0;flex:none}
+h4{margin:18px 0 4px;font-size:13px;font-weight:600;color:var(--ink-2)}
+.ask1{width:100%;padding:10px 12px;border-radius:10px;background:var(--surface)}.ask1 b{display:block;font-weight:600}.ask1 span{color:var(--ink-2)}
+.main{display:flex;flex-direction:column;min-height:0;padding:20px 24px 14px 28px}
+.notes{flex:1;min-height:0;overflow:auto;padding-right:8px;scrollbar-width:thin}
+.e{display:flex;gap:14px;padding:6px 0}.e>time{color:var(--ink-3);font-size:13px;width:52px;flex:none}
+/* the sheet */
+.sheet{margin:4px 0 12px 66px;max-width:660px;background:var(--now-bg);box-shadow:var(--shadow);border-radius:14px;padding:14px 18px 14px}
+.sh{display:flex;align-items:center;min-height:28px}.sh h3{flex:1;font-size:16px;line-height:24px}.sh span{color:var(--ink-3);font-size:13px}
+.sh button,.lnk{font-weight:600;color:var(--accent-text);padding:4px 6px;margin-left:4px;font-size:13px}
+.q{font-weight:600;margin:12px 0 4px}
+.ax{display:flex;justify-content:space-between;margin-left:118px;font-size:12px;color:var(--ink-3);padding:0 2px}
+.dayr{display:flex;align-items:center;width:100%;border-radius:10px;padding:5px 8px 5px 10px;min-height:40px}
+.dayr:hover{background:var(--surface)}.dayr>b{width:86px;flex:none;font-weight:500}.dayr::before{content:"";width:14px;height:14px;box-sizing:border-box;border-radius:50%;border:1.5px solid var(--line-strong);margin-right:8px;flex:none}.dayr[aria-checked=true]::before{border:4px solid var(--accent)}
+.tr{position:relative;flex:1;height:26px}
+.tr i{position:absolute;top:0;bottom:0;border-radius:6px;font-style:normal;font-size:12px;line-height:26px;padding:0 7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--surface-2);color:var(--ink)}
+.tr i.cl{background:none;box-shadow:inset 0 0 0 1px var(--line-strong);color:var(--ink-2)}
+.dayr[aria-checked=true]{background:var(--surface)}.dayr[aria-checked=true]>b{font-weight:600}.dayr[aria-checked=true] .op{background:var(--accent);color:#fff}
+.done .dayr[aria-checked=false]{opacity:1;color:var(--ink-3)}.done .dayr[aria-checked=false] .tr i{color:var(--ink-3)}
+.two{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:0 28px;margin-top:4px}
+.row{display:flex;align-items:center;gap:8px;min-height:36px;border-top:1px solid var(--line)}.row.first{border:0}
+.row>button.t{flex:1;min-width:0;min-height:36px}.row>button.t:hover{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line-strong)}
+.row .who{color:var(--ink-2);padding:4px 6px;border-radius:7px;font-size:13px}.row button.who:hover{background:var(--surface)}
+.pick{display:flex;gap:4px}.pick button{padding:4px 9px;border-radius:8px;background:var(--gap-fill);font-size:13px;font-weight:600}
+.un{padding:0 0 8px;color:var(--ink-2)}.un form{display:flex;background:var(--surface);border-radius:9px;align-items:center;padding-right:4px}
+input[type=text]{font:inherit;color:var(--ink);background:none;border:0;outline:0;width:100%;min-width:0;height:36px;padding:0 10px}input::placeholder{color:var(--ink-3);opacity:1}
+.big{font-size:22px;line-height:28px;font-weight:600}.sub{color:var(--ink-2);font-size:13px}
+svg.g{width:100%;height:84px;display:block;stroke:none;margin:4px 0}
+input[type=range]{width:100%;accent-color:var(--accent);height:24px;margin:0}
+.ft{display:flex;align-items:center;gap:12px;margin-top:12px}
+.go{background:var(--accent);color:#fff;font-weight:600;border-radius:10px;padding:0 14px;min-height:36px}
+.box{display:flex;align-items:center;gap:6px;background:var(--surface);border-radius:12px;padding:0 6px 0 6px;margin-top:10px}.box:focus-within{background:var(--surface-2)}
+.box input{height:44px}.chip{display:flex;align-items:center;gap:4px;background:var(--now-bg);border-radius:8px;padding:0 4px 0 10px;white-space:nowrap;font-size:13px;font-weight:600;min-height:30px;margin-left:4px}
+.ib{display:grid;place-items:center;width:32px;height:32px;border-radius:8px;color:var(--ink-2);flex:none}.ib:hover{background:var(--surface-2)}.chip .ib{width:26px;height:26px}
+/* phone */
+.phr{display:grid;grid-template-columns:390px minmax(0,1fr);gap:28px 48px;align-items:center}
+.ph{width:100%;max-width:390px;height:760px;display:flex;flex-direction:column}.ph .main{flex:1;background:var(--bg);border-radius:18px 18px 0 0;padding:16px 16px 14px}
+.phead{display:flex;align-items:center;gap:12px;padding:14px 16px;color:var(--case-ink)}.phead b{flex:1}
+.ph .sheet{margin:4px 0 12px;padding:12px 14px}.ph .two{grid-template-columns:minmax(0,1fr)}.ph .ax{margin-left:68px}.ph .dayr{padding:9px 4px;min-height:44px}.ph .dayr>b{width:42px}.ph .money{margin-top:14px;order:2}.ph .e>time{width:44px}
+.ph .pick button,.ph .row,.ph .row>button.t,.ph .go,.ph .who{min-height:44px}.ph .who{display:flex;align-items:center}.ph .ib{width:44px;height:44px}.ph input[type=text]{font-size:16px;height:44px}
+@media(pointer:coarse){.bar button,.pick button,.row>button.t,.who,.go,.sh button{min-height:44px}}
+/* B and C */
+.in{background:var(--bg);border-radius:12px;height:100%;padding:20px 22px;overflow:hidden}
+.mg{display:grid;grid-template-columns:minmax(0,1fr) 210px;gap:0 24px}.mg p{padding:9px 0}.mg p:nth-child(even){font-size:13px;color:var(--ink-2);padding-top:10px}.mg u{text-decoration-color:var(--accent-text);text-underline-offset:4px;text-decoration-thickness:1.5px}.in h3{font-size:16px;line-height:24px;margin-bottom:6px}
+.ch{display:grid;grid-template-columns:minmax(0,1fr) 230px;padding:0}.ch>div{padding:18px 18px}.ch>div+div{border-left:1px solid var(--line)}
+.me{background:var(--surface-2);border-radius:12px;padding:7px 12px;margin:10px 0 10px auto;width:fit-content;max-width:88%}.rp{color:var(--accent-text);font-weight:600;font-size:13px}.rp span{color:var(--ink-3);font-weight:400}
+@media(max-width:1000px){.wrap{padding:28px 16px 56px}.alt,.phr,.ports{grid-template-columns:minmax(0,1fr)}.bar #again{margin-left:0}}
+@media(max-width:600px){.scroll{display:none}.mg,.ch{grid-template-columns:minmax(0,1fr) 128px;gap:0 14px}.ch{gap:0}.alt .f{height:450px}.in{padding:16px 14px}.ch>div{padding:14px 12px}}
+
+:root{color-scheme:light dark}
+.ph .tr .cl{padding:0 2px;font-size:11px;letter-spacing:-.02em;text-overflow:clip;text-align:center}
+</style></head><body><svg style="display:none"><symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></symbol><symbol id="cal" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M8 14h.01M12 14h.01M16 14h.01"/></symbol><symbol id="list" viewBox="0 0 24 24"><path d="m4 6 1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6h8M12 12h8M12 18h8"/></symbol><symbol id="chat" viewBox="0 0 24 24"><path d="M5 4h14a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H9l-5 4V5a1 1 0 0 1 1-1z"/></symbol><symbol id="file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></symbol><symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol><symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol><symbol id="bell" viewBox="0 0 24 24"><path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7zM10 20.5h4"/></symbol><symbol id="grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/></symbol><symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="al" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol><symbol id="ar" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol><symbol id="panel" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 4v16M15 9l-3 3 3 3"/></symbol><symbol id="sync" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.500-3.500L4 9M4 4v5h5M4 13a8 8 0 0 0 14.500 3.500L20 15M20 20v-5h-5"/></symbol><symbol id="burger" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol><symbol id="ok" viewBox="0 0 24 24"><path d="m5 12.500 4.500 4.500L19 7.500"/></symbol><symbol id="up" viewBox="0 0 16 16"><path d="M8 13V3M4 7l4-4 4 4"/></symbol><symbol id="back" viewBox="0 0 16 16"><path d="M6 4 2.5 7.5 6 11M2.5 7.5H9a4.5 4.5 0 0 1 4.5 4.5"/></symbol></svg><div class="wrap">
+<h1>Ask AI from your daily note</h1>
+<p class="lead">The answer is a sheet in the note. You press the parts that are missing, and it redraws. Try it, or use the steps.</p>
+<h2 style="margin-top:28px">A. Sheet in the note <span style="font-weight:400;color:var(--ink-2)">(recommended)</span></h2>
+<div class="bar" role="group" aria-label="Steps"><button data-s="1">1. Ask</button><button data-s="2">2. Pick the day</button><button data-s="3">3. Change your mind</button><button data-s="4">4. Ask about one line</button><button data-s="5">5. Add the tasks</button><button id="again">Start over</button></div>
+<div class="scroll"><div class="f dt">
+<header class="head"><span class="logo"></span><span class="ws">Rowan's workspace <svg><use href="#down"/></svg></span><span class="find"><svg><use href="#search"/></svg>Search or run a command</span><svg><use href="#grid"/></svg><svg><use href="#bell"/></svg></header>
+<nav class="icons" aria-hidden="true"><i class="on"><svg><use href="#sun"/></svg></i><i><svg><use href="#cal"/></svg></i><i><svg><use href="#list"/></svg></i><i><svg><use href="#chat"/></svg></i></nav>
+<div class="pn"><div class="side" id="side"></div><div class="main" id="day"></div></div>
+</div></div>
+
+<section class="phr"><div class="f ph"><div class="phead"><svg><use href="#burger"/></svg><b>Thursday 7 January</b><svg><use href="#search"/></svg></div><div class="main" id="phone"></div></div>
+<div><h2>What this replaces</h2><ul class="ports" style="display:block">
+<li><b>Threads under old messages.</b> Every question stays on the sheet, so you go back by pressing its answer.</li>
+<li><b>One card in Needs you for each question.</b> The sheet has one row there, and it goes when the last blank is filled.</li>
+<li><b>Scrolling back for the latest version.</b> The sheet is always the latest, with Undo for the last change.</li>
+</ul><p class="lead" style="margin-top:14px">A short answer stays one line of text under your entry. A sheet appears only when there is something to choose, compare or tick off.</p></div></section>
+
+<section><div class="alt">
+<div><h2>B. Answers in the margin</h2><p class="lead">Your note keeps its own lines. Good for questions about text, weak for planning.</p>
+<div class="f"><div class="in"><h3>Thursday 7 January</h3><div class="mg">
+<p>Plant fair this weekend. <u>Which day is better for us?</u></p><p>Sunday. Swim class is on Saturday until 10:00.</p>
+<p>Sam might have <u>a folding table</u>.</p><p>Sam lent it to Priya on 12 December.</p>
+<p>40 plants, <u>$6 each</u> after the $35 stall.</p><p>$205 if they all sell.</p>
+<p>Text the nursery about trays.</p><p></p></div></div></div></div>
+<div><h2>C. Chat with threads beside it</h2><p class="lead">Threads open in their own column, as they do in Channels. It's familiar, and it keeps the long scroll.</p>
+<div class="f"><div class="in ch"><div><h3>Plant fair</h3><p class="me">help me get ready for the plant fair</p><p>Which day are you going?</p><p class="rp">2 replies <span>5 min ago</span></p><p class="me">saturday</p><p>Who brings the folding table?</p><p class="me">sam</p><p>Then you need labels, trays and a cash box.</p></div>
+<div><h3>Thread</h3><p>Which day are you going?</p><p class="me">what if we go sunday</p><p>Doors open at 11:00, and you miss nothing on your calendar.</p></div></div></div></div>
+</div></section>
+
+<section><h2>Between Ask AI and Channels</h2><div class="ports"><div><h3>From Channels to Ask AI</h3><ul><li>What the AI waits for is always above the write box.</li><li>The box names what it writes to, with an × to leave.</li><li>A question that was settled elsewhere says so and closes.</li></ul></div>
+<div><h3>From Ask AI to Channels</h3><ul><li>Agents can post a sheet, so a plan is approved by pressing its parts.</li><li>Each change an agent made has its own Undo.</li><li>You can ask about one line of a message.</li></ul></div></div></section>
+
+<section><h2>Research</h2><p class="src">In <a href="https://arxiv.org/html/2509.09840v3">a study of AI margin notes</a>, 23 of 30 people ranked choosing the text themselves first, which is why you press a line to ask about it. In <a href="https://arxiv.org/html/2605.15848">a five-day study of branching chats</a>, people were unsure what a branch knew and couldn't join branches again, so A has none. <a href="https://arxiv.org/html/2508.19227v2">A study of generated interfaces</a> found that people preferred chat for short questions and simple how-to requests, so those stay text.</p></section>
+</div>
+<script>
+{const $=(s,r=document)=>r.querySelector(s),esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]),ic=n=>`<svg aria-hidden="true"><use href="#${n}"/></svg>`
+const H=t=>(t-8)/8*100,D={sat:{n:"Sat 9 Jan",s:"Sat",o:10,c:14,h:"10:00 to 14:00"},sun:{n:"Sun 10 Jan",s:"Sun",o:11,c:15,h:"11:00 to 15:00"}}
+let S,side="tl"
+const fresh=()=>({asked:0,day:"",table:"",n:40,line:"",ans:{},extra:[],added:0,back:null,to:1,log:[],step:0})
+const blanks=()=>(S.day?0:1)+(S.table?0:1),keep=()=>{const{back,...o}=S;S.back=JSON.parse(JSON.stringify(o))}
+const items=()=>[["table","Folding table",S.table],["trays",`${Math.ceil(S.n/10)} trays`,"You"],["labels",`${S.n} labels`,"You"],["cash",S.ans.cash?"Cash box, $70 in change":"Cash box","You"],...S.extra.map((t,i)=>["x"+i,t,"You"])]
+const money=()=>S.n*6-35
+function sheet(p){const d=S.day
+return `<article class="sheet ${d?"done":""}" aria-label="Plant fair"><div class="sh"><h3>Plant fair</h3>${S.back?`<button data-undo>Undo</button>`:""}</div>
+<p class="q" id="${p}q">${d?`${D[d].n}, ${D[d].h}`:"Which day?"}</p>
+<div class="ax" aria-hidden="true"><span>8:00</span><span>10:00</span><span>12:00</span><span>14:00</span><span>16:00</span></div>
+<div role="radiogroup" aria-labelledby="${p}q">${Object.entries(D).map(([k,v])=>`<button class="dayr" role="radio" aria-checked="${d===k}" data-day="${k}" aria-label="${v.n}, open ${v.h}${k==="sat"?", swim class until 10:00":""}"><b>${p==="p"?v.s:v.n}</b><span class="tr">${k==="sat"?`<i class="cl" style="left:${H(9)}%;width:${H(10)-H(9)-.6}%">Swim</i>`:""}<i class="op" style="left:${H(v.o)}%;width:${H(v.c)-H(v.o)}%">Open</i></span></button>`).join("")}</div>
+<div class="two"><div><p class="q">Bring</p>${items().map(([k,t,w],i)=>`<div class="row ${i?"":"first"}"><button class="t" data-line="${k}" aria-expanded="${S.line===k}">${esc(t)}</button>${k==="table"&&!w?`<span class="pick" role="group" aria-label="Who brings the folding table?"><button data-who="Sam">Sam</button><button data-who="Priya">Priya</button></span>`:k==="table"?`<button class="who" data-who="" aria-label="Change who brings the folding table">${w}</button>`:`<span class="who">${w}</span>`}</div>${S.line===k||S.ans[k]?`<div class="un">${S.ans[k]?`<p>${esc(S.ans[k])}</p>`:`<form data-f="${k}"><input type="text" id="${p}l" aria-label="Ask or change: ${esc(t)}" placeholder="Ask or change this"><button class="ib" aria-label="Send">${ic("up")}</button></form>`}</div>`:""}`).join("")}</div>
+<div class="money"><p class="q">If they all sell</p><p class="big" data-m>${cash()}</p><svg class="g" data-g role="img" aria-label="Money made for each number of plants sold"></svg><label class="sub" for="${p}r"><span data-n>${S.n}</span> plants at $6, after the $35 stall</label><input type="range" id="${p}r" min="0" max="60" value="${S.n}" data-r></div></div>
+<div class="ft">${S.added?`<span>${S.added} tasks added</span><button class="lnk" data-un>Undo</button>`:`<button class="go" data-add>Add ${items().length} tasks</button>`}</div></article>`}
+const cash=()=>(money()<0?"−$":"$")+Math.abs(money())
+function graph(){document.querySelectorAll("[data-g]").forEach(g=>{const w=g.clientWidth||240,h=84,X=n=>6+n/60*(w-12),Y=m=>8+(325-m)/360*(h-16)
+g.setAttribute("viewBox",`0 0 ${w} ${h}`);g.innerHTML=`<line x1="0" x2="${w}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line-strong)"/><text x="${w}" y="${Y(0)-5}" text-anchor="end" font-size="12" fill="var(--ink-3)">$0</text><path d="M${X(0)} ${Y(-35)}L${X(60)} ${Y(325)}" stroke="var(--line-strong)" stroke-width="1.5" fill="none"/><path d="M${X(0)} ${Y(-35)}L${X(S.n)} ${Y(money())}" stroke="var(--accent-text)" stroke-width="2.5" fill="none"/><circle cx="${X(S.n)}" cy="${Y(money())}" r="5" fill="var(--accent-text)"/>`})}
+function day(p){return `${p==="d"?"":""}<div class="notes" tabindex="0" aria-label="Notes of Thursday 7 January"><div class="e"><time>8:12</time><p>Repotted the ferns. Two need more light.</p></div>${S.asked?`<div class="e"><time>9:40</time><p>help me get ready for the plant fair</p></div>${sheet(p)}`:""}${S.log.map(t=>`<div class="e"><time>9:41</time><p>${esc(t)}</p></div>`).join("")}</div>
+<form class="box" data-box>${S.asked&&S.to?`<span class="chip">Plant fair<button type="button" class="ib" data-off aria-label="Stop writing to Plant fair">${ic("x")}</button></span>`:""}<input type="text" id="${p}b" aria-label="${S.asked&&S.to?"Add to Plant fair":"Write or ask"}" placeholder="${S.asked&&S.to?(p==="p"?"Add or change":"Add or change something"):"Write or ask"}"><button class="ib" aria-label="Send">${ic("up")}</button></form>`}
+function left(){const b=S.asked?blanks():0,t=[["9:00","Water the seedlings"],["13:00","Lunch with Priya"],["16:30","Dentist"]]
+return `<h3>Thursday 7 January</h3><div class="tabs" role="tablist"><button role="tab" aria-selected="${side==="tl"}" data-tab="tl">Timeline</button><button role="tab" aria-selected="${side==="ny"}" data-tab="ny">Needs you${b?` <em>1</em>`:""}</button></div>`+(side==="ny"?(b?`<button class="ask1" data-jump><b>Plant fair</b><span>${[S.day?"":"Which day?",S.table?"":"Who brings the table?"].filter(Boolean).join(" ")}</span></button>`:`<p class="sub">Nothing needs you.</p>`):t.map(([h,x])=>`<div class="tl"><span class="d">${h}</span><b>${x}</b></div>`).join("")+(S.added?`<h4>Tomorrow</h4>${items().slice(0,S.added).map(([,x,w])=>`<div class="tl"><span class="c"></span><b>${esc(x)}</b><span>${w==="You"?"":w||"No one yet"}</span></div>`).join("")}`:"")+(S.asked&&S.day?`<h4>${D[S.day].n}</h4><div class="tl"><span class="d">${D[S.day].o}:00</span><b>Plant fair</b></div>`:""))}
+function draw(f){const y=[...document.querySelectorAll(".notes")].map(n=>n.scrollTop),fid=f||document.activeElement?.id;$("#side").innerHTML=left();$("#day").innerHTML=day("d");$("#phone").innerHTML=day("p");document.querySelectorAll(".notes").forEach((n,i)=>n.scrollTop=y[i]||0);graph()
+document.querySelectorAll("[data-s]").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.s===S.step));if(fid){const e=document.getElementById(fid);e?.focus({preventScroll:true})}}
+const reply=(k,t)=>{S.ans[k]=k==="cash"?"At $6 each, someone paying with $20 needs $14 back. $70 covers five of them.":"Changed to: "+t;S.line=""}
+function step(n){S=fresh();S.step=n;side="tl";S.asked=1
+if(n>1){keep();S.day="sat"}if(n>2){S.table="Sam";keep();S.day="sun"}if(n>3){keep();reply("cash","")}if(n>4){S.added=items().length;S.back=null}
+if(n===1)side="ny";draw()}
+document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset,p=b.closest("#phone")?"p":"d",sel=Object.entries(d).filter(([k])=>k!=="s").map(([k,v])=>`[data-${k}="${v}"]`)[0]
+if(b.id==="again"){S=fresh();side="tl";return draw("db")}
+if(d.s)return step(+d.s)
+if(d.tab){side=d.tab;draw();return $(`[data-tab="${d.tab}"]`).focus()}
+if("jump"in d){const r=$(S.day?"#day [data-who]":"#day [data-day]");r?.focus();r?.scrollIntoView({block:"nearest"});return}
+if(d.day){keep();S.day=d.day}else if("who"in d){keep();S.table=d.who}else if(d.line){S.line=S.line===d.line?"":d.line;delete S.ans[d.line==="cash"?"":d.line];return draw(p+"l")}
+else if("undo"in d){S=S.back;S.back=null}else if("add"in d)S.added=items().length;else if("un"in d)S.added=0;else if("off"in d){S.to=0;return draw(p+"b")}else return
+draw();(sel&&$(`${p==="p"?"#phone":"#day"} ${sel}`))?.focus({preventScroll:true})})
+document.addEventListener("submit",e=>{e.preventDefault();const i=$("input",e.target),t=i.value.trim(),p=e.target.closest("#phone")?"p":"d";if(!t)return
+if(e.target.dataset.f){keep();reply(e.target.dataset.f,t);return draw(p+"b")}
+if(S.asked&&S.to){keep();S.extra.push(t)}else if(!S.asked&&/fair|help|plan|\?/i.test(t))S.asked=S.to=1;else S.log.push(t);draw(p+"b")})
+document.addEventListener("input",e=>{if(!("r"in e.target.dataset))return;S.n=+e.target.value
+document.querySelectorAll("[data-r]").forEach(r=>r.value=S.n);document.querySelectorAll("[data-m]").forEach(m=>m.textContent=cash());document.querySelectorAll("[data-n]").forEach(m=>m.textContent=S.n);document.querySelectorAll('[data-line="trays"]').forEach(m=>m.textContent=items()[1][1]);document.querySelectorAll('[data-line="labels"]').forEach(m=>m.textContent=items()[2][1]);graph()})
+addEventListener("keydown",e=>{if(e.key==="Escape"&&S.line){const k=S.line;S.line="";draw();$(`#day [data-line="${k}"]`)?.focus()}if(e.key.startsWith("Arrow")&&e.target.dataset?.day){e.preventDefault();e.target.closest("[role=radiogroup]").querySelector(`[data-day="${e.target.dataset.day==="sat"?"sun":"sat"}"]`).click()}})
+const ro=new ResizeObserver(graph);ro.observe(document.body);step(1)}
+</script></body></html>
