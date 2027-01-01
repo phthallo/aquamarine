@@ -2,7 +2,8 @@ import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, 
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown, referenceOver } from "../references";
 import { BLANK, contextDay, dayGone, dayInContext, daysNamed, lineAt, MASK, maskText, noteStructure, plainLine, refKey, saysEnough, taskAt, TASK_AT, timeLabel, typedText, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
-import { fmtDate, fmtDay, fmtDayMonth, fmtFullDate, fmtWeekday, isoDate, localDay, noteTitle, workspaceToday } from "../format";
+import { addDays } from "../calendar";
+import { fmtDate, fmtDay, fmtDayMonth, fmtFullDate, fmtWeekday, isoDate, localDay, noteTitle, workspaceToday, workspaceZone } from "../format";
 import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
@@ -47,6 +48,7 @@ import type { Component } from "solid-js";
 import { noteLinkParts } from "../note_links";
 import { proseDates } from "../note_dates";
 import { openTwin } from "../task_twin";
+import { madeLines, sameRecords, type MadeRecord, type Plan } from "../made_lines";
 import { isClosed } from "../task_status";
 
 // The margin key of a kept answer.
@@ -113,9 +115,12 @@ export interface SuggestSource {
   make: (kind: AiSuggestion["kind"], fields: Fields, refs?: string[]) => Promise<Made | null>;
   // The open task of this title, if any: the AI then proposes no new one.
   openTask: (title: string) => Made | null;
-  // The times in the stamps of this note's journal entries that a task was
-  // made from, open or closed.
-  filed: Accessor<string[]>;
+  // The tasks made from this note, open or closed, and the events that link to
+  // it. Under a journal every event, as Capture's AI links none to the note.
+  // Those in `accepted` are left to it, with its offer to update them.
+  madeHere: Accessor<MadeRecord[]>;
+  // The same, read from the store again.
+  madeNow: () => MadeRecord[];
   // Whether the AI is on, which then reads the whole of an entry in Capture.
   captureReads: () => boolean;
   // Whether the record still exists and, for a task, is not finished.
@@ -275,6 +280,8 @@ function peopleNamed(records: Entry[], name: string): Entry[] {
 const entryRef = (r: Entry): Extract<SuggestionRef, { kind: "record" }> => ({ kind: "record", extensionId: r.extensionId, recordId: r.recordId, name: r.name, prefix: r.prefix, saved: r.saved, collection: r.collection, person: r.person });
 const entryId = (r: { extensionId: string; recordId: string }) => `${r.extensionId}/${r.recordId}`;
 const RELATED_LIMIT = 5;
+// How far after a journal's day its events are read.
+const EVENT_DAYS = 31;
 const SETTLE_MS = 10_000;
 
 type Names = Known["notes"];
@@ -339,12 +346,46 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
   const notes = createMemo<Names>(() => watched().noteNames().map(({ page: p, aliases }) => ({ id: p.id, title: p.title, aliases })), [], { equals: sameNames });
   const tags = createMemo(() => (watched(), knownTags(store)), [], { equals: sameList });
   const self = createMemo(() => page.self().map((s) => s.trim()).filter(Boolean), [], { equals: sameList });
-  const filed = createMemo(() => {
+  // Capture's events, which link to no note, are told by their day. This
+  // device may not hold that day yet.
+  const journalDay = createMemo(() => (/^##\s+journal\s*$/im.test(page.note?.().body ?? "") ? page.anchor?.() ?? null : null));
+  const [eventsRead, setEventsRead] = createSignal(0);
+  createEffect(on([() => (enabled() || ai().on ? journalDay() : null), () => watched().calendarVersion], ([day]) => {
+    if (day && !moved()) void store.calendar(day, addDays(day, EVENT_DAYS)).then(() => setEventsRead((n) => n + 1), () => {});
+  }));
+  // Read again on every key.
+  const clocks = new Map<string, string>();
+  const clock = (iso: string | null | undefined) => {
+    const key = `${workspaceZone()} ${iso}`;
+    let at = clocks.get(key);
+    if (at === undefined) clocks.set(key, at = localStamp(iso));
+    return at;
+  };
+  const readMade = (): MadeRecord[] => {
     const id = page.pageId();
     if (!id) return [];
     const note = store.serverId(id);
-    return [...watched().tasks.values()].flatMap((t) => (t.source_anchor && t.page_id && store.serverId(t.page_id) === note ? [t.source_anchor] : []));
-  }, [], { equals: sameList });
+    const { tasks, subtasks } = watched();
+    const daily = !!journalDay();
+    const refs = new Set([coreRef("note", id), coreRef("note", note)]);
+    // A locked task has no title on this device.
+    const title = (x: { title: string | null }) => x.title ?? "";
+    const out: MadeRecord[] = [];
+    for (const t of [...tasks.values(), ...[...subtasks.values()].flat()]) {
+      if (!t.page_id || store.serverId(t.page_id) !== note) continue;
+      const at = clock(t.scheduled_at);
+      // The day of a repeating task moves on.
+      out.push({ type: "task", id: t.id, title: title(t), day: t.recurrence ? null : t.due_on || at.slice(0, 10) || null, time: at.slice(11, 16) || null, entry: t.source_anchor ?? null, open: !isClosed(t), linked: true });
+    }
+    for (const e of store.cachedEvents()) {
+      const linked = !!e.record_refs?.some((r) => refs.has(r));
+      if (e.locked || !(linked || daily)) continue;
+      const at = clock(e.starts_at);
+      out.push({ type: "event", id: e.id, title: title(e), day: at.slice(0, 10), time: e.all_day ? null : at.slice(11, 16), entry: null, open: true, linked });
+    }
+    return out;
+  };
+  const madeHere = createMemo<MadeRecord[]>(() => (eventsRead(), readMade()), [], { equals: sameRecords });
   const recordsVersion = createMemo(() => watched().extensionRecordsVersion);
   // On a reload the note opens before the extensions with collections start.
   const collections = createMemo(() => (watched(), hostFor(store)?.references().map((c) => `${c.extensionId} ${c.prefix}`).join("\n")));
@@ -399,6 +440,10 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       saveAccepted(store, id, sealed(), list, account);
       loaded = null;
     }
+  };
+  const notAdded = (list: MadeRecord[]) => {
+    const added = new Set(list.length ? accepted.load().map((a) => store.serverId(a.made.id)) : []);
+    return added.size ? list.filter((m) => m.entry || !added.has(m.id)) : list;
   };
 
   return {
@@ -481,7 +526,8 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       void eventEditor(store, { title: f.title ?? "", parseTitle: false, start, end, recordRefs: [...(pageId ? [coreRef("note", pageId)] : []), ...refs], onCreated: made(onCreated) });
     },
     make: (kind, fields, refs) => makeRecord(store, kind, fields, page.pageId(), refs),
-    filed,
+    madeHere: () => notAdded(madeHere()),
+    madeNow: () => notAdded(readMade()),
     captureReads: () => store.aiEnabled,
     openTask: (title) => { const twin = openTwin(store, title); return twin ? { type: "task", id: twin.id } : null; },
     live(m) {
@@ -753,23 +799,6 @@ const labelled = (text: string) => text.replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$
 // The words of `item` without inline code that the editor masks, so that no
 // day or pipe in it is read.
 const maskedText = ({ block, from, to }: AiShown) => block.text.slice(from - block.from, to - block.from);
-
-// A line that Capture makes a task from without the AI, ticked off or not.
-const CHECKBOX = /^\s*(?:-\s*)?\[[ xX]?\]\s+\S/;
-
-// How many of those lines each journal entry has, by the time in its stamp.
-// A blank line doesn't end the entry here, because Capture read past it.
-function entryBoxes(blocks: Block[]) {
-  const out = new Map<string, number>();
-  let entry: string | null = null;
-  for (const b of blocks) {
-    entry = b.entry ?? (b.heading != null && b.heading <= 2 ? null : entry);
-    if (!entry) continue;
-    const lines = b.box || b.ticked ? 1 : b.text.split("\n").filter((line) => CHECKBOX.test(line)).length;
-    out.set(entry, (out.get(entry) ?? 0) + lines);
-  }
-  return out;
-}
 
 // The words in [start, end) of `block`, with its links as the words they
 // show.
@@ -1421,7 +1450,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   createEffect(on(() => source()?.ai().on ?? false, (on) => { if (!on) ai.reset(); edit.refresh(); }, { defer: true }));
   createEffect(on(() => source()?.autonomy(), () => edit.refresh(), { defer: true }));
   createEffect(on(dismissals, () => edit.refresh(), { defer: true }));
-  createEffect(on(() => source()?.filed(), () => edit.refresh(), { defer: true }));
+  // What is being made refreshes once it is linked (see whileMaking).
+  createEffect(on(() => source()?.madeHere(), () => { if (!making.size) edit.refresh(); }, { defer: true }));
   // The note's Suggestions choice and the reading of what kind of note it is.
   const anyway = createMemo(() => source()?.anyway());
   const noteKind = createMemo(() => source()?.context().kind);
@@ -1474,15 +1504,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const c = owner != null ? (owner >= OWNER_AT ? 1 : owner) : block ? contextAt(ctx, typedText(block), from - block.from) : ctx.score;
       return s.anyway() && c > 0 && c < 1 ? Math.max(c, OVERRIDDEN) : c;
     };
-    // Without the AI, Capture reads only an entry's checkbox lines. It read
-    // the whole entry when it made more tasks than those. An event isn't
-    // linked to its entry, so with the AI on every entry counts as read.
-    const filed = s.filed();
-    const boxes = filed.length && !s.captureReads() ? entryBoxes(frame.blocks) : null;
-    const isFiled = ({ entry, text, from }: Block, at: number) => {
-      const made = entry ? filed.filter((x) => x === entry).length : 0;
-      return made > 0 && (made > (boxes?.get(entry!) ?? 0) || CHECKBOX.test(lineAt(text, at - from)));
-    };
+    const lines = linesRead(s);
     places = noteStructure(frame.blocks);
     todoMap = todoLines(frame.blocks);
     opened ??= new Set(frame.blocks.map((b) => b.text));
@@ -1494,7 +1516,6 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (gone(v, () => ({ key: localQuote(v), kind: v.kind === "date" ? "task" : "link", text: v.text, about: localSubject(v) }))) return false;
       const block = blockAt(v.from);
       if (v.kind === "date" && block) {
-        if (isFiled(block, v.from)) return false;
         // A task or event made here can't repeat yet.
         if (isRepeat(block.text, v.from - block.from, v.to - block.from)) return false;
         if (isMaking("task", v.text, block) || datedByLink(s, block, v.from, v.to, v.refs[0] as DateRef)) return false;
@@ -1503,7 +1524,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
         // A link can't cross a table's cells, and a day alone in a cell is
         // about the rest of its row.
         if (block.row && (cellPipes(block.text.slice(start - block.from, end - block.from)).length || daysIn(block).some((d) => !d.made && !localTitle(block.from + d.from, block.from + d.to)))) return false;
-        if (madeFrom(s, typedText(block).slice(start - block.from, end - block.from), date ?? (time ? s.anchor() ?? today : null))) return false;
+        const on = date ?? (time ? s.anchor() ?? today : null);
+        if (lines.wasRead(block, v.from, () => ({ texts: [localTitle(v.from, v.to)], day: on, time }))) return false;
+        if (madeFrom(s, typedText(block).slice(start - block.from, end - block.from), on)) return false;
       }
       const kind = localKind(v, block, frame.blocks, places);
       const p = kind === "task" && block ? Math.min(taskAt(frame.blocks, places[frame.blocks.indexOf(block)], block, v.from, v.to, !!(v.refs[0] as DateRef).time, daysIn(block)), v.confidence + 0.15) : v.confidence;
@@ -1555,7 +1578,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (item.block.done || (item.block.row && cellPipes(maskedText(item)).length)) continue;
       // Inline code names no note, person or entry.
       if (sug.kind !== "task" && sug.kind !== "event" && !/[\p{L}\p{N}]/u.test(maskedText(item))) continue;
-      if ((sug.kind === "task" || sug.kind === "event") && isFiled(item.block, item.from)) continue;
+      if ((sug.kind === "task" || sug.kind === "event") && lines.wasRead(item.block, item.from, () => aiPlan(item))) continue;
       // A line already made into a task or event, by the device or an
       // earlier answer, gets no second one.
       const repeated = (a: Accepted) => repeats(s, a, fieldsDay(taskFields(item)));
@@ -1909,7 +1932,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (block === caretBlock || ai.answer(block, list) !== "answered") continue;
       if (answered.some((a) => a.block === block && (a.suggestion.kind === "task" || a.suggestion.kind === "event"))) continue;
       if (base.visible.some((v) => v.kind === "date" && v.from >= block.from && v.to <= block.from + block.text.length)) continue;
-      const start = block.text.match(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|>\s*)?/)![0].length;
+      const start = block.text.match(/^\s*(?:>\s*|(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?)/)![0].length;
       const end = block.text.trimEnd().length;
       if (end <= start) continue;
       const title = sentenceTitle(block.text, start, start, [], block.words);
@@ -2205,13 +2228,24 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   const madeFrom = (s: SuggestSource, text: string, day: string | null, kind?: CardKind): Made | null =>
     s.accepted.load().find((a) => a.quote === text && (!kind || a.made.type === kind) && repeats(s, a, day))?.made ?? null;
 
+  // The note's lines beside what was made from it.
+  function linesRead(s: SuggestSource, made = s.madeHere()) {
+    return madeLines(blocks, made, s.captureReads(), s.anchor() ?? workspaceToday(), s.dateOrder());
+  }
+
+  const aiPlan = (item: AiShown): Plan => {
+    const f = taskFields(item);
+    return { texts: [f.title ?? "", item.text], day: fieldsDay(f), time: (f.starts_at || f.scheduled_at || "").slice(11, 16) || null };
+  };
+
   // The record that adding `c` would repeat: one being made or made from its
   // words, or an open task of its title, unless the person saw that `twin`.
   // Another window's may be known only by its title.
-  const alreadyMade = (s: SuggestSource, c: Pick<Card, "kind" | "title" | "day" | "text" | "from">, twin = false): Made | "making" | null => {
+  const alreadyMade = (s: SuggestSource, c: Pick<Card, "kind" | "title" | "when" | "day" | "text" | "from">, twin = false): Made | "making" | null => {
     const block = blockAt(c.from);
     if (block && isMaking(c.kind, c.text, block)) return "making";
-    return madeFrom(s, c.text, c.day || null, c.kind) ?? (c.kind === "task" && !twin ? s.openTask(c.title) : null);
+    const at = { day: c.when.slice(0, 10) || null, time: c.when.slice(11, 16) || null };
+    return madeFrom(s, c.text, c.day || null, c.kind) ?? (block && linesRead(s, s.madeNow()).record(block, { texts: [c.title, c.text], ...at })) ?? (c.kind === "task" && !twin ? s.openTask(c.title) : null);
   };
 
   // Whether `text` is in the note outside a link: once it is the text of a
@@ -2766,7 +2800,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const linked = linkedAs(c.text);
     const made = linked || retitled(c) ? null : alreadyMade(src, c, c.twin);
     if (linked || made) {
-      notice({ text: `Already in ${MADE_PLACE[linked ?? c.kind]}` });
+      notice({ text: `Already in ${MADE_PLACE[linked ?? (made && made !== "making" ? made.type : c.kind)]}` });
       if (made && made !== "making") void linkMade(src, made, c.title, c).then((done) => { if (done) { c.linked(); remember(block, "Linked", c.text, done); } });
       return;
     }
