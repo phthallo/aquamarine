@@ -96,7 +96,11 @@ Within a group, cards are ordered by day, then scheduled time, then position. Th
 
 **Matrix.** Four cells: "Urgent and important", "Important", "Urgent" and "Neither". A task is important at medium priority or higher and urgent when its day is today, overdue or within the next two days; a task with no day is not urgent. Only unfinished tasks. A task made here gets the cell's priority and day. Each cell accepts drops ([drag tasks](drag-tasks.md)).
 
-**Calendar.** A month grid of six weeks, starting on the "Week starts" day, headed with the month and year ("November 2026"). Days outside the month are dimmed and today is marked. Each task with a day appears as a compact card on it, finished or not (as far as the filter allows). Clicking a day away from a card adds a task due that day. Each day accepts drops, which move the task to that day. This is the month of due dates; the calendar screen with events is described in [calendar views](../calendar/calendar-views.md).
+**Calendar.** A month grid of six weeks, starting on the "Week starts" day, headed with the month and year ("November 2026"). Days outside the month are dimmed and today is marked. Each task with a day appears as a compact card on it, finished or not (as far as the filter allows). Clicking a day away from a card adds a task due that day. Each day accepts drops, which move the task to that day.
+
+On a screen narrower than 560px (more with larger text), a day shows its number, and a dot if it has tasks. Under the month stand the tasks of one day as in List, with their number and "+", which adds a task due that day, or "No tasks". That day is today at first. Pressing a day picks it, and a day outside the month also opens its month. Back and Forward pick the first day of the month they open, or today in today's month, and "Today" picks today.
+
+This is the month of due dates; the calendar screen with events is described in [calendar views](../calendar/calendar-views.md).
 
 A card shows changes the AI proposed for that task under its details: the field diff (for a rename, the old title struck and the new one marked) with Accept and Skip, and "Undo" on an accepted change. Undo shows on hover or focus. Compact cards (the month's day cells in Calendar) do not show them. A new task that the AI proposes is [a row](../ai/proposed-actions.md#row) with "Add" and "Dismiss". In Matrix, Kanban, Grid, Planner, Skyline, Stream and Workload it stands in the box where it would go, and the box's count leaves it out; in List and Calendar it stands above the view. In Planner one with no day, or with a day outside the week shown, stands in a box "Other or no date" before the days, which shows only while there is one and takes no drops; one from before today stands in "Overdue". In a tile, a box less than 240 px tall doesn't show it, and its card in [Needs you](../today/needs-you.md) or the open conversation has the buttons. When every waiting change is on a card, the AI bar folds its group to one line ending "shown in Tasks" ([proposed actions](../ai/proposed-actions.md)).
 
@@ -110,7 +114,7 @@ Clicking a tag chip on a card opens that tag's screen. Clicking a project chip o
 | "Task view" preference (per member) | Decides the view when the route names none. | Changing it elsewhere does not change a screen already open. |
 | "Week starts" preference | Decides where the week ends in List and Skyline, and the first column of Calendar. | Takes effect on the next draw. |
 | "Clock" and workspace time zone | Decide the clock times and the day of a scheduled task. | Take effect on the next draw. |
-| Narrow window | Boards become a strip that scrolls sideways. | No effect. |
+| Narrow window | Boards become a strip that scrolls sideways. Calendar lists one day's tasks under a small month. | The view follows the new width. |
 | Pane widget (compact) | No header; a "Filters" toggle shows the row of filters. The view and filter belong to the widget. | Changing them does not change the preference. |
 | Offline | Same; changes are saved locally. | Same. |
 | Encrypted workspace | Same; tasks are not encrypted. | No effect. |
