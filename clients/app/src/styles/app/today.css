@@ -227,6 +227,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-progress-today { display: none; }
 .tl { --tl-time: calc(44px * var(--text-scale)); list-style: none; margin: 0; padding: 0; position: relative; }
 .tl[data-clock="12h"] { --tl-time: calc(64px * var(--text-scale)); }
+/* E-ink text is larger. :where() leaves the routine widget its zero width. */
+:where(:root[data-eink="on"]) .tl { --tl-time: calc(64px * var(--text-scale)); }
+:where(:root[data-eink="on"]) .tl[data-clock="12h"] { --tl-time: calc(88px * var(--text-scale)); }
 /* The track: a 2px fill centred on the dot column, never a border. */
 .tl::before { content: ""; position: absolute; left: calc(var(--tl-time) + 9px); top: 12px; bottom: 12px; width: 2px; border-radius: 1px; background: var(--line); }
 .day-hours ~ .tl::before { display: none; }
