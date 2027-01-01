@@ -159,13 +159,13 @@ export function OpenButton(props: { head: () => HTMLElement | undefined; label: 
 // A widget's view settings: one ⋯ button in the pane's header, with the
 // settings of the screen the widget comes from. The items draw only while
 // the menu is open, so they can come from the screen's lazy chunk.
-export function WidgetMenu(props: { head: () => HTMLElement | undefined; label?: string; onCloseAutoFocus?: (e: Event) => void; children: JSX.Element }) {
+export function WidgetMenu(props: { head: () => HTMLElement | undefined; label?: string; children: JSX.Element }) {
   return (
     <Show when={props.head()}>{(el) => (
       <Portal mount={el()}>
         <DropdownMenu>
           <DropdownMenuTrigger as={IconButton} class="widget-settings" label={props.label ?? "View settings"}><Ellipsis size={16} aria-hidden="true" /></DropdownMenuTrigger>
-          <DropdownMenuContent class="widget-settings-menu" onCloseAutoFocus={(e: Event) => props.onCloseAutoFocus?.(e)}><Suspense>{props.children}</Suspense></DropdownMenuContent>
+          <DropdownMenuContent class="widget-settings-menu"><Suspense>{props.children}</Suspense></DropdownMenuContent>
         </DropdownMenu>
       </Portal>
     )}</Show>
