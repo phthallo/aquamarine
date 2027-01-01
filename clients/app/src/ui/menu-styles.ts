@@ -1,4 +1,5 @@
 import { cn } from "~/lib/utils"
+import { nextTask } from "~/next_task"
 import { COARSE, NARROW, useMedia } from "~/ui/responsive"
 import { menuPadding } from "~/ui/safe_edges"
 
@@ -11,6 +12,13 @@ export function useMenuSheet(title: () => string | undefined) {
   const coarse = useMedia(COARSE)
   const sheet = () => (narrow() && coarse() ? title() : undefined)
   return { get "data-menu-sheet"() { return sheet() }, get "aria-label"() { return sheet() } }
+}
+
+// For a menu's onOpenAutoFocus: its first item is picked at once. After the
+// menu's own focus, which picks none.
+export function pickFirst(e: Event) {
+  const menu = e.currentTarget as HTMLElement
+  nextTask(() => menu.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true }))
 }
 
 // A menu opens on pointerdown and shows at the window's top left for a moment

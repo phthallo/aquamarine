@@ -17,6 +17,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut,
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger
 } from "~/ui/dropdown-menu";
+import { pickFirst } from "~/ui/menu-styles";
 import { attempt } from "../notify";
 import { isClosed, isWontDo } from "../task_status";
 import { doneLabel, laterTime, timesOf } from "../task_times";
@@ -56,6 +57,8 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
   const [now, setNow] = createSignal(Date.now());
   const [busy, setBusy] = createSignal(false);
   const [actionsOpen, setActionsOpen] = createSignal(false);
+  // Opened with "/", the menu starts on its first item.
+  let actionsByKey = false;
   const [extendOpen, setExtendOpen] = createSignal(false);
   const tick = setInterval(() => setNow(Date.now()), 1000);
   onCleanup(() => clearInterval(tick));
@@ -275,7 +278,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
     else if (e.key === "+" || e.key === "=") stretch(STEP);
     else if (e.key === "-") stretch(-STEP);
     else if (key === "a") toggleAuto();
-    else if (e.key === "/") setActionsOpen(true);
+    else if (e.key === "/") { actionsByKey = true; setActionsOpen(true); }
     else if (e.key === " " && !onControl && running()!.task_id) finish("pause");
     else if (e.key === "Enter" && !onControl) editTask();
     else handled = false;
@@ -417,9 +420,9 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
                     <SwitchControl size="sm"><SwitchThumb /></SwitchControl>
                     <SwitchLabel>Auto-extend <kbd>A</kbd></SwitchLabel>
                   </Switch>
-                  <DropdownMenu open={actionsOpen()} onOpenChange={setActionsOpen}>
+                  <DropdownMenu open={actionsOpen()} onOpenChange={(open) => { if (!open) actionsByKey = false; setActionsOpen(open); }}>
                     <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "sm" })}>Actions <kbd>/</kbd></DropdownMenuTrigger>
-                    <DropdownMenuContent class="focus-actions">
+                    <DropdownMenuContent class="focus-actions" onOpenAutoFocus={(e: Event) => { if (actionsByKey) pickFirst(e); }}>
                       <Show when={s().task_id}>
                         <DropdownMenuItem onSelect={() => finish("done")}>{worked() ? doneLabel(worked()!, tz(), now()) : "Done"}<DropdownMenuShortcut>E</DropdownMenuShortcut></DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => finish("done_now")}>Done now<DropdownMenuShortcut>{MOD}E</DropdownMenuShortcut></DropdownMenuItem>
