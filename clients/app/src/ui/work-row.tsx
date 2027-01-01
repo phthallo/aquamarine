@@ -137,7 +137,7 @@ export function FinishedRow(props: {
           </span>
           <For each={props.facts}>{(fact) => <span class="uc-work-fact">{fact}</span>}</For>
         </span>
-        <span class="uc-work-result">{props.result}</span>
+        <Show when={props.result}><span class="uc-work-result">{props.result}</span></Show>
         <span class="uc-work-when">{props.when}</span>
         <Show when={props.detail}>
           <span class="uc-work-detail"><span>{props.detail}</span><Show when={props.also}><span> {props.also}</span></Show><Show when={props.more}><span class="uc-work-more">, and {props.more} more</span></Show></span>

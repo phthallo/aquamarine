@@ -12,7 +12,7 @@ import { plainText } from "../markdown";
 import { textScale } from "../text_size";
 import { shownSummary } from "../ai_session";
 import { changeText } from "../done_words";
-import { asSentence, changes, runResult, type RunResult } from "../run_result";
+import { asSentence, changes, NO_CHANGES, runResult, type RunResult } from "../run_result";
 import { laterKey, setCardToShow, setTodayTab } from "../needs";
 import { attempt } from "../notify";
 import { isStopping, moreWorking, stopWork, watchWorking, working, writerName, type FinishedItem, type WorkItem } from "../working";
@@ -133,7 +133,8 @@ const resultOf = (item: FinishedItem) => runResult({ saving: 0, undone: 0, dismi
 
 // The conversations that wait for an answer, which have not finished.
 const waits = (items: FinishedItem[]) => items.filter((item) => item.asks);
-const over = (items: FinishedItem[]) => items.filter((item) => !item.asks);
+// Those with something to review come first.
+const over = (items: FinishedItem[]) => { const rest = items.filter((item) => !item.asks); return [...rest.filter((item) => item.proposed), ...rest.filter((item) => !item.proposed)]; };
 
 // What came of a run that ended, with the change or the error for a second
 // line. What else came of it follows an error and stands before a change.
@@ -143,7 +144,8 @@ function outcomeOf(item: FinishedItem): { result: string; tone?: RunResult["tone
   const line = change ? changeText(change, !item.proposed && !item.failed && !item.saving) : plainText(item.summary);
   const error = item.status === "failed" && line;
   return {
-    result: text,
+    // A run that left nothing says nothing.
+    result: text === NO_CHANGES ? "" : text,
     ...(tone && { tone }),
     ...(error && also ? { detail: asSentence(error), also } : { detail: [also, line].filter(Boolean).join(". ") }),
     ...(change && { more: (item.proposed || item.failed || item.made) - 1 })

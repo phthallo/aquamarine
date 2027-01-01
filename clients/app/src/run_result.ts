@@ -71,6 +71,8 @@ export const changes = (n: number) => `${n} change${n === 1 ? "" : "s"}`;
 // An error that more text follows: "No model key. 2 to review".
 export const asSentence = (error: string) => (/[.!?…]$/.test(error) ? error : `${error}.`);
 
+export const NO_CHANGES = "No changes";
+
 // The first of these that applies.
 export function runResult(run: RunFacts): RunResult {
   const review = run.proposed ? `${run.proposed} to review` : undefined;
@@ -89,5 +91,5 @@ export function runResult(run: RunFacts): RunResult {
   if (run.dismissed) return { text: "Dismissed", tone: "quiet" };
   if (run.undone) return { text: "Undone", tone: "quiet" };
   if (sent) return { text: "Notified you" };
-  return { text: "No changes", tone: "quiet" };
+  return { text: NO_CHANGES, tone: "quiet" };
 }
