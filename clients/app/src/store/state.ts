@@ -15,7 +15,7 @@ import type { TrayDraft } from "../tray_draft";
 import { Attachments } from "../attachments";
 import { type OutboxDb } from "../outbox_db";
 import { prefOf, preferencesOf } from "../preferences";
-import { QUIET_PREFS, QUIET_CHANGE, FOCUS_MINUTES, type Storage, COPY, COPY_FORGOTTEN, type CopyForgotten, type CopyPart, type LinkEdges, type PageWrite, type SavedSeal, type Held, type Entry, type ExtensionRecordSender, copyKind, baseOf, UNKNOWN_PERSON } from "./shared";
+import { QUIET_PREFS, QUIET_CHANGE, FOCUS_MINUTES, type Storage, COPY, COPY_FORGOTTEN, type CopyForgotten, type CopyPart, type LinkEdges, type PageWrite, type SavedSeal, type Held, type Entry, type ExtensionRecordSender, copyKind, isLocal, baseOf, UNKNOWN_PERSON } from "./shared";
 
 // Every field of Store is declared here, in one class, so the fields are set
 // in the order they are written before Store's constructor body runs. Each
@@ -87,6 +87,11 @@ export abstract class StoreState extends EventTarget {
       })().catch(() => {});
     },
     editMessage: (markdown, next) => this.captureChat.relinkFile(markdown, next),
+    findNotes: async (uploads) => {
+      const lost = uploads.filter(({ page }) => page == null || (isLocal(page) && !this.pages.has(this.serverId(page))));
+      if (!lost.length) return { later: [], gone: [] };
+      return import("../lost_files").then((m) => m.findNotes(this.store, lost)).catch(() => ({ later: lost, gone: [] }));
+    },
     place: () => {
       if (!this._outboxKey) return undefined;
       const place = baseOf(this._outboxKey);

@@ -367,7 +367,7 @@ function PageEditor(props: PageViewProps) {
   // maps it to the server's once the create has gone through.
   const [pageId, setPageId] = createSignal(props.id);
   // Files added before the note was first saved, so had no note id.
-  const unplaced: Upload[] = [];
+  const [unplaced, setUnplaced] = createSignal<Upload[]>([]);
   const serverId = () => { const id = pageId(); return id ? store().serverId(id) : null; };
   const page = () => { const id = serverId(); return id ? store().pages.get(id) : undefined; };
   // On e-ink the mode switch is labelled and Writing mode moves into the
@@ -618,7 +618,8 @@ function PageEditor(props: PageViewProps) {
           savedTitle = attrs.title;
           created = true;
           setPageId(made.id);
-          for (const upload of unplaced.splice(0)) props.store.attachments.place(upload, made.id);
+          for (const upload of unplaced()) props.store.attachments.place(upload, made.id);
+          setUnplaced([]);
           if (!disposed) props.nav.replace(`page/${made.id}`);
         }
       });
@@ -1156,7 +1157,7 @@ function PageEditor(props: PageViewProps) {
   }
 
   function uploads() {
-    return <UploadSummary store={props.store} uploads={(store(), props.store.attachments.uploads.filter((u) => (u.page == null || pageId() == null ? u.page === pageId() : props.store.serverId(u.page) === props.store.serverId(pageId()!))))} />;
+    return <UploadSummary store={props.store} uploads={(store(), props.store.attachments.uploads.filter((u) => (u.page == null || pageId() == null ? unplaced().includes(u) : props.store.serverId(u.page) === props.store.serverId(pageId()!))))} />;
   }
 
   // A canvas fills the pane edge to edge and never scrolls; its title,
@@ -1251,7 +1252,7 @@ function PageEditor(props: PageViewProps) {
           pageId={serverId()}
           noteId={pageId()}
           account={account}
-          onUnplaced={(upload) => unplaced.push(upload)}
+          onUnplaced={(upload) => setUnplaced((list) => [...list, upload])}
           source={mode() === "source"}
           body={body()}
           onBody={(next) => { setBody(next); changed(); }}
