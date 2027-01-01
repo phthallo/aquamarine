@@ -91,7 +91,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   /* Only the box is left, or it answers a question: no panel around it. */
   .today-timeline:is([data-note="box"], [data-needs]):not([data-low]) > .today-tray { padding: 0 0 var(--tray-foot, 0px); border: 0; border-radius: 0; background: none; }
   .today-timeline[data-needs]:not([data-low]) > .today-tray { padding: 8px 0 var(--tray-foot, 0px) 24px; border-left: 1px solid var(--line); }
-  .today-timeline:not([data-low]) > .today-tray .tray-log { flex: 1; overflow-x: hidden; overflow-y: auto; padding-inline: 4px; }
+  .today-timeline:not([data-low]) > .today-tray .tray-log { flex: 1; overflow-x: hidden; overflow-y: auto; margin-inline: -4px; padding-inline: 4px; }
 }
 /* Under 760px the note sits under the timeline, on the pane's bottom edge
    however short the day. The rest of today's hours spread over the spare
