@@ -403,7 +403,8 @@ pub(super) async fn skips(
 
 /// The days a title names, and the times where they change: `at` for new clock
 /// times, `all_day` for an event that had times, `until` for a last day when it
-/// lasts another number of days.
+/// lasts another number of days. With `at` or `all_day`, `was` has the clock
+/// times until now, none for an event that was all day.
 fn moved(series: &Series, was: Times, args: &Map<String, Value>, home: Tz) -> Option<Value> {
     let own = args.get("timezone").and_then(Value::as_str);
     let zone = recurrence::zone(own, home);
@@ -424,23 +425,29 @@ fn moved(series: &Series, was: Times, args: &Map<String, Value>, home: Tz) -> Op
     let (to, last) = days((start, end), all_day, own);
     let mut out = json!({ "from": from.to_string(), "to": to.to_string() });
     let length = |first: NaiveDate, last: NaiveDate| -> TimeDelta { last - first };
+    let clock = |(start, end): Times| {
+        [start, end].map(|at| time::wall(at, home).format("%H:%M").to_string())
+    };
     if all_day {
         if !series.all_day {
             out["all_day"] = json!(true);
+            out["was"] = json!(clock(was));
         }
         if last > to && (!series.all_day || length(from, was_last) != length(to, last)) {
             out["until"] = json!(last.to_string());
         }
         return Some(out);
     }
-    let clock = |(start, end): Times| {
-        [start, end].map(|at| time::wall(at, home).format("%H:%M").to_string())
-    };
     if series.all_day
         || clock(was) != clock((start, end))
         || length(from, was_last) != length(to, last)
     {
         out["at"] = json!(clock((start, end)));
+        out["was"] = if series.all_day {
+            json!([])
+        } else {
+            json!(clock(was))
+        };
     }
     Some(out)
 }

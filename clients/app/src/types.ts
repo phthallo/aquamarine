@@ -1051,7 +1051,9 @@ export interface WorkflowRecordKind {
   fields?: { field: string; label: string; type: "text" | "number" | "bool" | "date" }[];
 }
 
-export interface Moves { id: string; series: string; on: string; from: string; to: string; title: string | null; at?: [string, string]; all_day?: boolean; until?: string }
+// `was`: the clock times until now where they change, none of an all-day event.
+// An older server leaves it out.
+export interface Moves { id: string; series: string; on: string; from: string; to: string; title: string | null; at?: [string, string]; was?: string[]; all_day?: boolean; until?: string }
 
 // A goal's Goal keeper, as routes/goal_keeper.rs answers it. `state`: why it
 // can't run, whatever the switch says.
