@@ -230,7 +230,8 @@ export function DayTray(props: {
   const latestOf = (m: CaptureMessage) => [m, ...repliesTo(m)].filter((o) => o.run).at(-1);
   // The message that a further reply is to: one whose run failed was never read.
   const answeredBy = (m: CaptureMessage) => [m, ...repliesTo(m).filter((o) => o.run?.status !== "failed")].filter((o) => o.run).at(-1);
-  const fold = (m: () => CaptureMessage, run: () => AiRun): Fold => ({
+  // `text`: the entry as the note has it. A message from before a reload has none.
+  const fold = (m: () => CaptureMessage, run: () => AiRun, text: () => string): Fold => ({
     runs: () => runsOf(m(), run()),
     latest: () => latestOf(m())?.run ?? undefined,
     asks: () => { const now = latestOf(m()); return !!now?.run && asks(now, now.run); },
@@ -239,7 +240,7 @@ export function DayTray(props: {
     talk: (skip, left) => <>{replyFor(m, run, (b) => skip(run(), b), () => left(run()))}{repliesFor(() => repliesTo(m()), skip, left)}</>,
     reply: () => {
       const to = answeredBy(m());
-      return to && to.run!.status !== "running" && !asks(to, to.run!) ? () => replyInTray(props.store, to.run!, to.run!.question?.text || m().text) : undefined;
+      return to && to.run!.status !== "running" && !asks(to, to.run!) ? () => replyInTray(props.store, to.run!, to.run!.question?.text || m().text || text()) : undefined;
     },
     lead: () => { const now = latestOf(m())?.run; return now ? leadOf(now) : undefined; },
     made: () => runsOf(m(), run()).flatMap((r) => r.actions).flatMap((a) => (a.tool === "tasks_create" ? props.store.serverId(store().ai.latest(a).result?.id ?? "") : [])),
@@ -739,7 +740,7 @@ export function DayTray(props: {
                 const message = e().message, now = replyOf(message);
                 return message && now && (message !== was.message || now !== was.run) ? { message, run: now } : was;
               }, { message: e().message!, run: run() });
-              const f = fold(() => had().message, () => had().run);
+              const f = fold(() => had().message, () => had().run, () => e().text);
               return (
                 <Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} pageId={props.offset < 0 ? page()?.id : undefined} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} asTask={asTask(e().anchor)} day={e().day} focusBox={() => input?.focus()} fold={f} />
               );
