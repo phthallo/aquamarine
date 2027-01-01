@@ -30,6 +30,9 @@
 .card-text > .card-said { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; white-space: pre-line; color: var(--ink); }
 .card-text > .card-said[data-open] { display: block; }
 .card-records { margin: 0 8px; }
+.card-record { display: flex; align-items: center; gap: 8px; }
+.card-record > .page-row { flex: 1; min-width: 0; }
+.card-record > button:not(.page-row) { flex: none; }
 .card-check { display: flex; flex-wrap: wrap; gap: 0 16px; }
 .card-refused { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 .card-reply { min-width: 0; margin: 4px 0 0; padding: 0; border: 0; }
@@ -41,7 +44,7 @@
 @media (pointer: coarse) {
   .card-row { min-height: 44px; }
   .card-tick::before { content: ""; position: absolute; inset: -12px -14px; }
-  :is(.channel-card > .needs-actions, .card-actions) > button, .card-done > .link { min-height: 44px; }
+  .card-record > button, :is(.channel-card > .needs-actions, .card-actions) > button, .card-done > .link { min-height: 44px; }
   .card-text > p > .link, .channel-card > .needs-question > .link { position: relative; }
   .card-text > p > .link::before, .channel-card > .needs-question > .link::before { content: ""; position: absolute; inset: -12px -4px; }
 }
