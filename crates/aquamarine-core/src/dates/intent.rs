@@ -17,7 +17,7 @@ use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
 use super::past;
-use super::phrases::{adjacent, day_name, moves, weekday_from};
+use super::phrases::{adjacent, day_name, is_question, moves, weekday_from};
 use super::{
     Candidate, DateOrder, DayKind, Parsed, candidates, event_line, parse_candidate, parse_line,
     phrases, strip,
@@ -251,7 +251,7 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
         if words.len() > 14 {
             task_score -= 25;
         }
-        if text.ends_with('?') {
+        if is_question(text) {
             task_score -= 30;
         }
     }
@@ -517,7 +517,7 @@ fn unsure(part: &str, s: &Settings) -> bool {
 /// The task of a part that can stand alone: it names its own day, from today
 /// on, and other words that name none.
 fn deadline(part: &str, s: &Settings) -> Option<Task> {
-    if part.ends_with('?') || unsure(part, s) {
+    if is_question(part) || unsure(part, s) {
         return None;
     }
     let read = task(part, s);
@@ -744,7 +744,7 @@ fn deadlines(text: &str, s: &Settings) -> Vec<(String, Task)> {
         {
             last.end = range.end;
             *task = self::task(&format!("{lead}{}", &text[last.clone()]), s);
-            if part.ends_with('?') || !has_day_ahead(task, s) {
+            if is_question(part) || !has_day_ahead(task, s) {
                 return Vec::new();
             }
             continue;
@@ -1194,7 +1194,7 @@ fn event(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
     let planned = event.time.is_some()
         && range
         && same
-        && !(priority || gone || moves(text) || text.ends_with('?'));
+        && !(priority || gone || moves(text) || is_question(text));
     let value = match (noun, when) {
         (true, true) if told => 65,
         (true, true) => 75,
@@ -3662,6 +3662,7 @@ mod tests {
             "saw sam friday and went to the gym saturday",
             "finished the essay monday, quiz went badly tuesday",
             "is the essay due friday, and the quiz monday?",
+            "is the essay due friday, and the quiz monday? https://example.com/essay",
             "show tasks due friday and tasks due monday",
             "move errands from friday to monday, and essay to tuesday",
             "read \"Friday, Monday\" by monday",

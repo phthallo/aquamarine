@@ -502,8 +502,7 @@ describe("the AI beside what it is about, on a wide window", () => {
     expect(shown().map((c) => c.hasAttribute("data-folded"))).toEqual([false, false]);
 
     location.hash = "#/page/p1";
-    await wait(50);
-    button(card(), "Show the conversation").click();
+    await vi.waitFor(() => button(card(), "Show the conversation").click());
     await wait();
     expect(card().hasAttribute("data-folded")).toBe(false);
 

@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use chrono::{Days, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Timelike};
 use regex::Regex;
 
-use super::phrases::{DatePhrase, possessive};
+use super::phrases::{DatePhrase, is_question, possessive};
 use crate::typo;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -759,7 +759,7 @@ fn took_time(text: &str, words: &[(Range<usize>, String)]) -> bool {
         "within",
         "yesterday",
     ];
-    if text.ends_with('?')
+    if is_question(text)
         || DEADLINE.is_match(text)
         || words.iter().any(|(_, word)| AHEAD.contains(&word.as_str()))
     {
