@@ -332,7 +332,7 @@ describe("an open answer after a reload, on a narrow window", () => {
     fireEvent.keyDown(document.activeElement || document, { key: "j", ctrlKey: true });
     await found(".today-tray textarea");
     type(box(), text);
-    await vi.waitFor(() => expect(document.querySelector(".ai-answer .ai-prompt")?.textContent).toBe(text));
+    await vi.waitFor(() => expect(document.querySelector(".ai-answer-head > p")?.getAttribute("title")?.toLowerCase()).toBe(text.toLowerCase()));
   };
 
   it("shows above the write box again without opening the keyboard, and stays away once closed", async () => {
@@ -372,7 +372,7 @@ describe("Today's write box", () => {
     if (!narrow) await found(".ai-pill-ask");
     await press("Ask AI");
     type(box(), "plan my day");
-    await vi.waitFor(() => expect(answer()?.querySelector(".ai-prompt")?.textContent).toBe("plan my day"));
+    await vi.waitFor(() => expect(answer()?.querySelector(".ai-answer-head > p")?.textContent).toBe("Plan my day"));
     expect(card()).toBeNull();
     w.finish("r1", "Which part?");
     await vi.waitFor(() => expect(answer()!.textContent).toContain("Which part?"));
@@ -1020,9 +1020,9 @@ describe("Today's write box", () => {
     await vi.waitFor(() => expect(answer()?.textContent).toContain("Answer 40"));
     await press("39 earlier", () => answer()!);
     const prompts = () => [...answer()!.querySelectorAll(".ai-prompt")].map((p) => p.textContent);
-    await vi.waitFor(() => expect(prompts()).toHaveLength(30));
+    await vi.waitFor(() => expect(prompts()).toHaveLength(29));
     await press("10 earlier", () => answer()!);
-    await vi.waitFor(() => expect(prompts()).toEqual(Array.from({ length: 40 }, (_, i) => `message ${i + 1}`)));
+    await vi.waitFor(() => expect(prompts()).toEqual(Array.from({ length: 39 }, (_, i) => `message ${i + 1}`)));
     expect(labelled("10 earlier", answer()!)).toBeUndefined();
   });
 });
