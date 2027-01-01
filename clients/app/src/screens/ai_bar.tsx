@@ -19,12 +19,10 @@ import { QuestionLead } from "../one_place_links";
 import { keepQuestion } from "../needs_talk";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
-import { ResultList } from "~/ui/result-row";
-import { Decide, TimePassed } from "~/ui/proposal-row";
-import { bulkWithUndo, heldReason, ProposalRow } from "~/ui/proposal-item";
-import { ChangeSet } from "~/ui/change-set";
+import { Choices, ResultList } from "~/ui/result-row";
 import { NARROW, useMedia } from "~/ui/responsive";
-import { todayOf } from "../needs";
+import { dismissQuestion, todayOf } from "../needs";
+import { attempt } from "../notify";
 import { saysDay, type RefKey } from "../ai_refs";
 import { placedViews } from "../extensions/placed";
 import { ActionArgs, askedLine, hasDetails, isTask, taskText } from "./ai_args";
@@ -476,7 +474,7 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
 }
 
 // A run's answer in the order the server gives: the reply, record lists,
-// its proposed changes as one card, then the next steps it offers, which
+// its proposed changes as rows, then the next steps it offers, which
 // show only under the latest answer. A run from before answers had blocks
 // shows its reply and changes. A block type this client does not know
 // shows its text, if it has any, but a journal block never does: in an older
@@ -547,7 +545,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
           <Show when={props.latest}>
             <div class="ai-next" role="group" aria-label="Next steps">
               <For each={(block() as Extract<AiBlock, { type: "actions" }>).items}>{(item) => (
-                <Chip size="md" class="ai-chip" title={!item.open && item.prompt !== item.label ? item.prompt : undefined} onClick={() => (item.open === "workflows" ? props.nav.go(item.draft ? `workflows?draft=${encodeURIComponent(JSON.stringify(item.draft))}` : workflowRequestQuery(props.store, props.run)) : item.open ? props.nav.go(item.open) : props.send(item.prompt))}>{item.label}</Chip>
+                <Button variant="link" tone="quiet" size="sm" title={!item.open && item.prompt !== item.label ? item.prompt : undefined} onClick={() => (item.open === "workflows" ? props.nav.go(item.draft ? `workflows?draft=${encodeURIComponent(JSON.stringify(item.draft))}` : workflowRequestQuery(props.store, props.run)) : item.open ? props.nav.go(item.open) : props.send(item.prompt))}>{item.label}</Button>
               )}</For>
             </div>
           </Show>
@@ -576,11 +574,11 @@ function Question(props: { store: Store; run: AiRun; question: QuestionBlock; la
     <div class="ai-question" ref={setEl}>
       <Show when={asks() && place.elsewhere(questionKey(props.run.id))} fallback={<>
         <p>{proseDates(props.question.text)}</p>
-        <Show when={props.latest && (props.question.options.length || props.other)}>
-          <div class="ai-next" role="group" aria-label={proseDates(props.question.text)}>
-            <For each={props.question.options}>{(option) => <Chip size="md" class="ai-chip" onClick={() => props.send(option)}>{proseDates(option)}</Chip>}</For>
-            <Show when={props.other}>{(other) => <Chip size="md" class="ai-chip other" onClick={() => other()()}>Other</Chip>}</Show>
-          </div>
+        <Show when={asks()}>
+          <Show when={props.question.options.length || props.other}>
+            <Choices label={proseDates(props.question.text)} of={[...props.question.options.map((option) => ({ label: proseDates(option), run: () => props.send(option) })), ...(props.other ? [{ label: "Other", run: props.other }] : [])]} />
+          </Show>
+          <Button variant="ghost" size="sm" class="ai-question-end" onClick={() => void attempt(() => dismissQuestion(props.store, props.run.id))}>Dismiss</Button>
         </Show>
       </>}>{(spot) => <QuestionLead spot={spot()} run={props.run.id} />}</Show>
     </div>

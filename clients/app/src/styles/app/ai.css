@@ -66,36 +66,8 @@
 .ai-reply.prose > .ai-link { padding-left: 0; }
 .ai-group { margin: 2px 0; min-width: 0; }
 .ai-to-rows { max-width: 100%; }
-:is(.ai-group-head, .ai-question, .uc-foot) > .ai-to-rows { margin-left: calc(-1 * var(--btn-pad-sm)); }
-.ai-group-head .chev { flex: none; color: var(--ink-3); transition: transform var(--t-state) var(--ease-out); }
-.ai-group-head .toggle[aria-expanded="true"] .chev { transform: rotate(90deg); }
-.ai-applied { display: inline-flex; align-items: center; gap: 8px; flex: none; color: var(--ink-3); white-space: nowrap; }
-.ai-items { list-style: none; margin: 0; padding: 0 0 0 16px; }
-.ai-group:not(:has(.ai-group-head)) .ai-items { padding-left: 0; }
-.ai-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; min-height: 28px; max-width: 100%; border-radius: var(--radius-sm); }
-.ai-item .name { flex: 1 1 0; min-width: 0; padding: 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; overflow-wrap: break-word; }
-@media (hover: hover) and (pointer: fine) { .ai-item .name:hover { text-decoration: underline; text-underline-offset: 2px; } }
-.ai-item .state, .ai-item .err { flex: none; font-size: var(--text-xs); color: var(--ink-3); }
-.ai-item .err { flex: 0 1 auto; min-width: 0; color: var(--danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-item[data-status="rejected"] .name, .ai-item[data-status="undone"] .name { color: var(--ink-3); text-decoration: line-through; }
-/* Under "Undo all", a row's own Undo waits for the pointer or focus. */
-@media (hover: hover) and (pointer: fine) { .uc-set[data-undo-all] .ai-item[data-status="applied"]:not(:hover, :focus-within) > .ai-decide { opacity: 0; } }
-/* What the change sets, in one or two lines under the name. */
-.ai-item > .detail { order: 1; flex: 1 0 100%; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); overflow-wrap: anywhere; }
-.ai-item > .detail + .detail { margin-top: -4px; }
-.ai-item > .uc-tick ~ .detail { padding-left: 24px; }
-.ai-item .ai-args { order: 1; flex-basis: 100%; }
-/* A phone's Add and Dismiss don't fit beside the name, so they go below that line. */
-:root[data-phone="on"] .ai-item[data-status="proposed"]:has(> .detail) > :is(.ai-decide, .ai-args) { order: 2; }
-/* The tray column is narrow: a title wraps to a second line before it's cut. */
-.tray-reply .ai-item .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.ai-more { flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-3); font: inherit; cursor: pointer; }
-.ai-more[aria-expanded="true"] { color: var(--ink); background: var(--state-hover); }
-@media (hover: hover) and (pointer: fine) { .ai-more:hover { color: var(--ink); background: var(--state-hover); } }
-.ai-more .chev { transition: transform var(--t-state) var(--ease-out); }
-.ai-more[aria-expanded="true"] .chev { transform: rotate(90deg); }
+:is(.ai-group, .ai-question, .uc-foot) > .ai-to-rows { margin-left: calc(-1 * var(--btn-pad-sm)); }
 .ai-question > p { margin: 6px 0 0; font-weight: 600; }
-.ai-chip.other { border: 1px dashed var(--line-strong); background: none; }
 .ai-to-canvas { display: flex; align-items: center; gap: 4px; margin: 0 0 4px -4px; }
 .ai-grip { cursor: grab; touch-action: none; }
 .ai-records { margin: 6px 0; min-width: 0; container: ai-records / inline-size; }
@@ -122,26 +94,18 @@
 }
 .ai-records-more { margin-top: 4px; }
 @media (hover: hover) and (pointer: fine) { .ai-ref:hover { background: var(--state-hover); } }
-.ai-ref:focus-visible, .ai-chip:focus-visible, .ai-due:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ai-ref:focus-visible, .ai-due:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .ai-ref.done .t { color: var(--ink-3); text-decoration: line-through; }
 .ai-records.chips .ai-ref { margin: 0; min-height: 22px; color: var(--link); background: var(--surface-2); }
 .ai-records.chips .ai-ref .ref-icon { color: inherit; }
-.ai-next { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
-.ai-chip { text-align: left; white-space: normal; border-radius: var(--radius); }
-@media (pointer: coarse) { :is(.ai-next > .chip.ai-chip, .ai-records.chips .ai-ref, .ai-records > .ai-records-more) { min-height: 44px; } }
-.ai-convo .ai-group { margin: 6px 0; padding: 2px 8px; border: 1px dashed var(--accent); border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 4%, transparent); }
-/* Dashed means waiting on a decision, so a group with none left drops its box. */
-.ai-convo .ai-group[data-settled] { border-color: transparent; background: none; }
-.ai-group-head > .ai-decide { margin-left: auto; }
-.ai-convo .ai-group-head > .ai-decide { margin-left: 0; }
-.ai-convo .ai-item { gap: 4px 8px; padding-block: 2px; }
-.ai-convo .ai-item:not([data-status="proposed"]):not(:has(> :is(.ai-args, .detail, .own-result))) { flex-wrap: nowrap; }
-.ai-convo .ai-item .name { flex: 0 1 auto; }
-/* Leaves the tick (16px) and the gap, so a long name wraps beside the tick. */
-.ai-convo .ai-item > .uc-tick + .name { max-width: calc(100% - 24px); }
-/* And for the details arrow (22px), so it stays on the name's line. */
-.ai-convo .ai-item > .uc-tick + .name:has(~ .ai-more) { max-width: calc(100% - 54px); }
-.wait-reason { flex: 1 0 100%; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); }
+/* Links, so that they don't look like the answers of a question. */
+.ai-next { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 6px 0 2px; }
+.ai-next > button { height: auto; min-height: 24px; text-align: start; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); white-space: normal; }
+@media (pointer: coarse) { :is(.ai-next > button, .ai-records.chips .ai-ref, .ai-records > .ai-records-more) { min-height: 44px; } }
+.ai-question > .uc-choices { margin-top: 6px; }
+.ai-question-end { margin: 4px 0 0 calc(-1 * var(--btn-pad-sm)); }
+.ai-convo .ai-group { margin: 6px 0; }
+.wait-reason { flex: 1 0 100%; display: block; min-width: 0; font-size: var(--text-xs); color: var(--ink-3); overflow-wrap: anywhere; }
 .wait-reason.passed { color: var(--ink-2); }
 p.wait-reason { margin: 0; }
 .wait-reason.err { color: var(--danger); }
