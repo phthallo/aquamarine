@@ -396,6 +396,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .today-tray .composer-box { min-height: 46px; }
 .today-tray .composer textarea { align-self: stretch; }
 .tray-more { align-self: flex-start; }
+.tray-fold { display: none; }
 .tray-question { display: grid; gap: 6px; margin: 0; font-size: var(--text-sm); }
 .tray-question p { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 .tray-question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }

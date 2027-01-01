@@ -25,6 +25,7 @@ import type { PolicyKind } from "../suggest_policy";
 import { askDetail, askTitle, dismissAskLater } from "../ask_later";
 import { isTyping, overlayOpen } from "../keys";
 import { nextTask } from "../next_task";
+import { textScale } from "../text_size";
 import { openTwin } from "../task_twin";
 import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
@@ -136,6 +137,26 @@ function firstCards(keys: string[], was: string[], n: number, inUse: (key: strin
   return keys.filter((key) => shown.has(key));
 }
 
+// What the member uses in the column, which has the room while the rest is folded:
+// a card, or a thing in the day's note. `open`: the card that had the focus then.
+// At most `n` cards show, no higher than all were before (`most`), or the note
+// would get less room than it had.
+interface Lead { el: Element; card: boolean; open: Element | null; n: number; most: number }
+
+// The cards that show folded: those that did (`was`), with the next one in the
+// place of one that went. A new one moves nothing, and shows in the count.
+function foldedCards(keys: string[], was: string[], n: number) {
+  const shown = new Set(was.filter((key) => keys.includes(key)));
+  for (const key of keys) if (shown.size < n) shown.add(key);
+  return keys.filter((key) => shown.has(key));
+}
+
+// What the member can use in the day's note, the closest first.
+const THINGS = ".answer-sheet, .ai-question, .uc-set, .ai-drawing, .tray-reply, .ai-answer";
+const CONTROLS = "button, a, input, select, textarea, label";
+// It was finished, dismissed or folded, or it is gone.
+const ended = (el: Element) => !el.isConnected || !isDrawn(el) || el.matches("[data-done], [data-folded], [data-settled]") || !el.querySelector(CONTROLS);
+
 // Built anew for each workspace: the page can stay open through a switch, and
 // nothing of the last one may show, also once an answer it waited for comes.
 export default function NeedsYou(props: NeedsProps) {
@@ -188,7 +209,8 @@ function Waiting(props: NeedsProps) {
   const rows = createMemo(() => (listed() || !live().size ? (store(), now(), needRows(props.store)) : new Map<string, NeedRow>()));
 
   // Beside the timeline, the first cards.
-  const top = createMemo((was: string[]) => (props.compact ? firstCards(cardKeys(), was, props.compact, (key) => holds(key)) : []), [], { equals: (a, b) => a.join("\n") === b.join("\n") });
+  const [lead, setLead] = createSignal<Lead | null>(null);
+  const top = createMemo((was: string[]) => (!props.compact ? [] : lead() ? foldedCards(cardKeys(), was, lead()!.n) : firstCards(cardKeys(), was, props.compact, (key) => holds(key))), [], { equals: (a, b) => a.join("\n") === b.join("\n") });
 
   // On the page, the card that is open. In a narrow one it takes the list's
   // place, once `inCard`.
@@ -479,10 +501,12 @@ function Waiting(props: NeedsProps) {
     }
   };
   // Beside the timeline, shows the cards that fit whole, and the first one
-  // always. The day's note gives way to that one: to its heading and box
-  // (`data-note="head"`), then to its box. Reads only sizes that the outcome
-  // leaves as they are, so that it can't go back and forth.
-  const sizes = typeof ResizeObserver === "function" ? new ResizeObserver(() => fit()) : null;
+  // always. The day's note gives way to that one: to one line and its box
+  // (`data-note="fold"`), or in a short tile to its heading and box ("head"), then
+  // to its box. While the member uses something (`lead`), the other cards are
+  // folded, and the note too where that is a card. Reads only sizes that the
+  // outcome leaves as they are, so that it can't go back and forth.
+  const sizes = typeof ResizeObserver === "function" ? new ResizeObserver(() => { fit(); steady(false); }) : null;
   const watched = new WeakSet<Element>();
   const watchSize = (el: Element) => { if (!watched.has(el)) { watched.add(el); sizes?.observe(el); } };
   const fit = () => {
@@ -503,7 +527,12 @@ function Waiting(props: NeedsProps) {
   };
   const place = () => {
     const columns = list.closest<HTMLElement>(".today-timeline");
+    const short = !columns?.hasAttribute("data-columns");
+    if (untrack(lead) && (short || !compact() || props.hidden)) setLead(null);
+    const on = untrack(lead);
     const all = [...list.querySelectorAll<HTMLElement>("[data-need]")];
+    for (const c of all) foldCard(c, !!on && c !== on.el && c !== on.open);
+    columns?.toggleAttribute("data-lead", !!on && !on.card);
     const height = compact() && !props.hidden && list.getClientRects().length ? columns!.clientHeight : 0;
     const composer = columns?.querySelector<HTMLElement>(":scope > .today-tray > .composer");
     if (columns) [columns, ...all, ...(composer ? [composer] : [])].forEach(watchSize);
@@ -516,25 +545,129 @@ function Waiting(props: NeedsProps) {
     const above = list.getBoundingClientRect().top - section.getBoundingClientRect().top;
     const room = height - above - PAD - (parseFloat(getComputedStyle(section).paddingBottom) || 0) - (line ? line.offsetHeight + GAP : 0);
     const whole = (c: HTMLElement) => c.scrollHeight + c.offsetHeight - c.clientHeight;
-    const note = Math.max(height * 0.36, 226);
+    const size = (c: HTMLElement) => (c.hasAttribute("data-folded") ? titleEnd(c) : whole(c));
+    // The one line of the note, its heading and box, and what the card in use keeps.
+    const note = on?.card ? (composer?.offsetHeight ?? 0) + 72 * textScale() + Math.min(whole(on.el as HTMLElement), LEAST) + GAP : Math.max(height * 0.36, 226);
     let used = 0, shown = 0, full = false;
-    const later = all.findIndex((c, i) => i > 0 && inUse(c));
+    const later = on ? -1 : all.findIndex((c, i) => i > 0 && inUse(c));
     all.forEach((c, i) => {
+      if (on?.card && c === on.el) return c.removeAttribute("inert");
       const at = used ? used + GAP : 0;
       // The one in use shrinks under those before it, while that leaves it room.
       const first = later > 0 && i < later ? at + whole(c) + GAP + LEAST <= room - note : !i;
-      const show = first || i === later || (!full && shown < props.compact! && at + whole(c) <= room - note);
+      const show = first || i === later || (!full && shown < (on?.n ?? props.compact!) && at + size(c) <= Math.min(room - note, on?.most ?? Infinity));
       c.toggleAttribute("inert", !show);
       if (!show) return void (full = true);
-      used = at + whole(c);
+      used = at + size(c);
       shown++;
     });
-    const last = all.filter((c) => !c.hasAttribute("inert")).at(-1);
+    const last = on?.card ? on.el : all.filter((c) => !c.hasAttribute("inert")).at(-1);
     for (const c of all) c.toggleAttribute("data-last", c === last);
     const status = list.querySelector(":scope > .needs-status");
     const wanted = Math.min(used || (status?.scrollHeight ?? 0), LEAST);
-    if (wanted <= room - note) columns!.removeAttribute("data-note");
-    else columns!.dataset.note = wanted <= room - (composer?.offsetHeight ?? 0) - NOTE_HEAD ? "head" : "box";
+    if (on ? !on.card : wanted <= room - note) columns!.removeAttribute("data-note");
+    else columns!.dataset.note = !short ? "fold" : wanted <= room - (composer?.offsetHeight ?? 0) - NOTE_HEAD ? "head" : "box";
+  };
+
+  // The thing whose folded cards the member opened. They stay open until
+  // another one is used.
+  let spared: Element | null = null;
+  // The press that moved the column, whose second press decides nothing else.
+  let shifted = { at: 0, by: null as Element | null };
+  let frame = 0, moving: Animation[] = [], keeps: ResizeObserver | undefined;
+  // Where the log's top rests while it has the room. A card that goes or comes
+  // over it moves what is in the log only as far as it can't scroll.
+  let rest = 0;
+  const logOf = () => tray()?.querySelector<HTMLElement>(":scope > .ai-answer") ?? tray()?.querySelector<HTMLElement>(":scope > .tray-log");
+  const steady = (scroll: boolean) => {
+    const log = logOf();
+    if (!log || moving.length || !untrack(lead)) return;
+    const { top } = log.getBoundingClientRect();
+    if (scroll && top !== rest) log.scrollTop += top - rest;
+    rest = top;
+  };
+  const gridRows = () => getComputedStyle(page()).gridTemplateRows;
+  // The column as it is, which a press is measured by before it does its work.
+  const look = (card?: Element | null) => ({
+    rows: gridRows(), heights: new Map(cards().map((c) => [c, c.offsetHeight])),
+    scrolls: [logOf(), card as HTMLElement].filter((el) => !!el?.getClientRects().length).map((el) => ({ el: el!, top: el!.getBoundingClientRect().top, at: el!.scrollTop }))
+  });
+  // Turns the room over to `next`. What scrolls keeps its place on the screen as
+  // its top moves, as far as it can scroll.
+  const turn = (next: Lead | null, by: Element | null = null, before = look(untrack(lead)?.card ? untrack(lead)!.el : null)) => {
+    const was = untrack(lead), log = logOf();
+    for (const a of moving) a.cancel();
+    cancelAnimationFrame(frame);
+    settle();
+    setLead(next);
+    fit();
+    const keep = () => before.scrolls.every(({ el, top, at }) => {
+      if (!el.getClientRects().length) return true;
+      const to = at + el.getBoundingClientRect().top - top;
+      el.scrollTop = to;
+      return Math.abs(el.scrollTop - to) < 2;
+    });
+    // By the layout as it ends up.
+    if (!keep()) shifted = { at: Date.now(), by };
+    const ease = { duration: 200, easing: "cubic-bezier(0.23, 1, 0.32, 1)" };
+    const now = cards().map((c) => [c, before.heights.get(c) ?? 0, c.offsetHeight] as const).filter(([, from, to]) => from !== to);
+    moving = document.documentElement.dataset.motion === "off" || !list.animate ? [] : [
+      (page() as HTMLElement).animate([{ gridTemplateRows: before.rows }, { gridTemplateRows: gridRows() }], ease),
+      ...now.map(([c, from, to]) => c.animate([{ height: `${from}px` }, { height: `${to}px` }], ease))
+    ];
+    const step = () => {
+      keep();
+      if (moving.some((a) => a.playState === "running")) return void (frame = requestAnimationFrame(step));
+      moving = [];
+      keeps?.disconnect();
+      steady(false);
+      // The smaller log still shows what has the focus, such as the last Undo.
+      nextTask(() => reveal());
+    };
+    const reveal = () => {
+      const at = log?.contains(document.activeElement) ? document.activeElement : was && !by ? was.el.querySelector(".asheet-foot") : null;
+      if (at && log?.contains(at)) at.scrollIntoView?.({ block: "nearest" });
+    };
+    // Made here, so that it has the last word after keepEnd (lib/keep_end.ts).
+    keeps?.disconnect();
+    if (moving.length && log) (keeps = new ResizeObserver(() => { keep(); })).observe(log);
+    step();
+  };
+  const most = (heights: Iterable<number>) => [...heights].reduce((sum, height) => sum + height + GAP, -GAP);
+  const fewest = () => Math.min(3, untrack(cardKeys).length);
+  const unfold = (at: HTMLElement) => {
+    spared = untrack(lead)?.el ?? null;
+    // First, as the cards to show go by it.
+    at.focus({ preventScroll: true });
+    turn(null, at);
+  };
+  // The note's one line: what it gave way to gives way to it.
+  const openNote = (by: Element) => {
+    spared = untrack(lead)?.el ?? null;
+    if (spared) turn(null, by);
+    const log = tray()?.querySelector<HTMLElement>(":scope > .tray-log");
+    if (page().hasAttribute("data-note") && log) turn({ el: tray()!, card: false, open: null, n: fewest(), most: most(cards().map((c) => c.offsetHeight)) }, by);
+    if (log) { log.tabIndex = -1; log.focus({ preventScroll: true }); }
+  };
+  // A press or a typed key in something that has to scroll gives it the room,
+  // once the press has done its work. A slider counts when it is let go.
+  const used = (e: Event) => {
+    const at = e.target as Element, note = tray();
+    if (e.defaultPrevented || !compact() || props.hidden || !at.closest || !page().hasAttribute("data-columns") || (e.type === "input" && at.matches("[type=range]"))) return;
+    if (note?.contains(at) && at.closest(".tray-fold")) return openNote(at);
+    const card = list.contains(at) ? at.closest("[data-need]:not([data-folded])") : null;
+    const thing = card ?? (note?.contains(at) ? at.closest(THINGS) : null);
+    if (!thing || (thing.matches(".tray-reply, .ai-answer") && !at.closest(CONTROLS))) return;
+    const by = at.closest(CONTROLS) ?? at, before = look(card);
+    nextTask(() => {
+      const on = lead();
+      if (!list.isConnected || thing === spared || on?.el === thing || ended(thing)) return;
+      spared = null;
+      const box = card ?? thing.closest(".tray-log, .ai-answer");
+      if (on && !on.card && !card) return void setLead({ ...on, el: thing });
+      if (!box || box.scrollHeight - box.clientHeight < 2) return;
+      turn({ el: thing, card: !!card, open: current(), n: fewest(), most: card ? Infinity : most(before.heights.values()) }, by, before);
+    });
   };
   const onPage = (at: EventTarget | null) => at === document.body || (at instanceof Node && (list.closest(".page") ?? list).contains(at));
   const press = (selector: string) => {
@@ -553,6 +686,12 @@ function Waiting(props: NeedsProps) {
     // Words still typed after an answer went out, or a key still held.
     if (settling() && (e.key.length === 1 || e.repeat)) settle();
     if (e.defaultPrevented) return;
+    const shut = document.activeElement?.closest<HTMLElement>("[data-folded][data-need]");
+    if (shut && list.contains(shut)) {
+      if ((e.key === "Enter" || e.key === " ") && !e.repeat) unfold(shut);
+      if (e.key === "Enter" || e.key === " ") e.preventDefault();
+      return;
+    }
     // The focus can move to another button while Enter is down, and each
     // repeat would click it.
     if (e.repeat && e.key === "Enter" && e.target instanceof Node && list.contains(e.target)) return e.preventDefault();
@@ -629,11 +768,21 @@ function Waiting(props: NeedsProps) {
     // nothing.
     const guard = (e: MouseEvent) => {
       const target = e.target as Element;
+      if (e.detail && tray()?.contains(target) && Math.abs(Date.now() - shifted.at) < MOVED_MS && !shifted.by?.contains(target)) {
+        e.preventDefault();
+        return e.stopPropagation();
+      }
+      if (e.type !== "click") return;
       const decides = compact() ? list.contains(target) : page().contains(target) && !!target.closest(".needs-box, .needs-foot, .needs-done, .today-tray");
       if (!decides) return;
       if (!settling() || (e.detail === 1 && target.closest(".needs-done"))) {
+        const shut = target.closest<HTMLElement>("[data-folded][data-need]");
+        if (shut) {
+          e.preventDefault();
+          e.stopPropagation();
+          unfold(shut);
         // The button can go before its card does, and take the focus with it.
-        if (compact() && target.closest("button:not([aria-expanded], [aria-haspopup], [data-key=e])")) current()?.focus({ preventScroll: true });
+        } else if (compact() && target.closest("button:not([aria-expanded], [aria-haspopup], [data-key=e])")) current()?.focus({ preventScroll: true });
         return;
       }
       e.preventDefault();
@@ -653,11 +802,20 @@ function Waiting(props: NeedsProps) {
     const listeners = new AbortController();
     const { signal } = listeners;
     document.addEventListener("keydown", onKey, { signal });
-    document.addEventListener("click", guard, { capture: true, signal });
+    for (const press of ["mousedown", "click"] as const) document.addEventListener(press, guard, { capture: true, signal });
+    for (const use of ["click", "change", "input"]) document.addEventListener(use, used, { capture: true, signal });
     document.addEventListener("focusin", focusIn, { signal });
     document.addEventListener("focusout", moved, { signal });
     list.addEventListener("focusout", later, { signal });
-    const watch = new MutationObserver(() => { fit(); later(); });
+    const over = () => { const on = lead(); if (on && ended(on.el)) turn(null); };
+    const watch = new MutationObserver(() => { over(); fit(); steady(true); later(); });
+    // While something has the room, until it ends.
+    const ends = new MutationObserver(over);
+    createEffect(() => {
+      const on = lead(), note = tray();
+      if (on && !on.card && note) ends.observe(note, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-folded", "data-done", "data-settled", "hidden"] });
+      else ends.disconnect();
+    });
     // The attributes: an open message, and the rows of a draft being edited.
     watch.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-open", "rows"] });
     const size = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
@@ -668,9 +826,12 @@ function Waiting(props: NeedsProps) {
     onCleanup(() => {
       listeners.abort();
       watch.disconnect();
+      ends.disconnect();
+      keeps?.disconnect();
+      cancelAnimationFrame(frame);
       size?.disconnect();
       sizes?.disconnect();
-      list.closest(".today-timeline")?.removeAttribute("data-note");
+      for (const name of ["data-note", "data-lead"]) list.closest(".today-timeline")?.removeAttribute(name);
       if (!props.store.stale(generation)) sendAll();
     });
   });
@@ -693,6 +854,7 @@ function Waiting(props: NeedsProps) {
     else {
       const at = undo ?? (compact() ? cards().find((c) => c.dataset.card === key) : null);
       if (!at) return false;
+      if (at.hasAttribute("data-folded")) unfold(at);
       at.focus({ preventScroll: true });
       at.scrollIntoView?.({ block: "nearest" });
       flash(at);
@@ -939,6 +1101,33 @@ function WorkflowStatus(props: { store: Store; nav: Nav; workflow: PausedWorkflo
       </span>
     )}</Show>
   </>;
+}
+
+// A folded card is the same card, cut under its title, and one button. What is
+// in it stays as it was.
+function foldCard(card: HTMLElement, on: boolean) {
+  if (!on && !card.hasAttribute("data-folded")) return;
+  for (const part of card.children) part.toggleAttribute("inert", on);
+  card.toggleAttribute("data-folded", on);
+  card.tabIndex = on ? 0 : -1;
+  if (on) {
+    card.scrollTop = 0;
+    card.setAttribute("role", "button");
+    card.setAttribute("aria-expanded", "false");
+    if (!card.matches("[aria-label], [aria-labelledby]")) { card.dataset.labelled = ""; card.setAttribute("aria-label", titleText(card)); }
+    card.style.setProperty("--fold", `${titleEnd(card)}px`);
+    return;
+  }
+  for (const name of ["role", "aria-expanded", ...(card.hasAttribute("data-labelled") ? ["aria-label", "data-labelled"] : [])]) card.removeAttribute(name);
+}
+// The height of a card that ends under its title. One in a row has the same
+// space under it as over it.
+function titleEnd(card: HTMLElement) {
+  const title = titleIn(card), { top } = card.getBoundingClientRect(), at = title?.getBoundingClientRect();
+  if (!title || !at) return card.offsetHeight;
+  const detail = title.querySelector(".needs-detail, .needs-open-note"), { paddingBottom, borderBottomWidth } = getComputedStyle(card);
+  const under = card.matches(".needs-small") ? at.top - top : (parseFloat(paddingBottom) || 0) + (parseFloat(borderBottomWidth) || 0);
+  return (detail ? detail.getBoundingClientRect().top : at.bottom) - top + card.scrollTop + under;
 }
 
 // Marks a card's element with its key.
