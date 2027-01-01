@@ -152,7 +152,7 @@ type PendingRow = { kind: "ai"; at: number; title: string; action: AiAction };
 
 // The height of Today's two columns, or 0 while CSS (styles/app/today.css) has
 // one: the breakpoint is read from it, so that the two can't disagree. One
-// column in a short tile is marked `data-low`. A phone on its side is short
+// column in a short tile is marked `data-low`, and two in a higher one `data-columns`. A phone on its side is short
 // and wide, and keeps one.
 function useColumns(el: () => HTMLElement | undefined) {
   const [height, setHeight] = createSignal(0);
@@ -164,6 +164,7 @@ function useColumns(el: () => HTMLElement | undefined) {
       node.toggleAttribute("data-low", short && document.documentElement.dataset.phone === "on");
       const grid = getComputedStyle(node).display === "grid";
       if (short && !grid) node.toggleAttribute("data-low", true);
+      node.toggleAttribute("data-columns", grid && !short);
       setHeight(grid ? node.clientHeight || Infinity : 0);
     };
     read();
