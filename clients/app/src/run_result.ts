@@ -25,6 +25,8 @@ export const fixOf = (run: { failure?: RunFailure | null }) => {
   if (cause === "sign_in" && service) return { label: "Reconnect", href: `#/settings/integrations/${service}` };
   return cause && FIXES[cause];
 };
+// An error that stands beside a link to the page in Settings that it names.
+export const withoutPage = (error: string) => error.replace(/ in Settings (?:> (?:Models and tools|Behaviour)|› Integrations › [^.]+)(?=[.,])/, "");
 
 // Whether "Try again" is offered for a run: it failed on something that can
 // pass, and a new run would not make changes a second time that are in place
