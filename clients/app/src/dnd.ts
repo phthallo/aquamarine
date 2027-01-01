@@ -132,6 +132,8 @@ const loadKeys = () => (keys ??= import("./ui/drag-keys"));
 export function draggable(payload: Payload | (() => Payload), label: string | (() => string), handle = false) {
   return {
     get "data-ref"() { return refOf(typeof payload === "function" ? payload() : payload); },
+    // Which of a task's several times this is, for the right-click menu.
+    get "data-time"() { const p = typeof payload === "function" ? payload() : payload; return p.type === "task" ? p.time_id ?? undefined : undefined; },
     get "data-drag"() { return (typeof payload === "function" ? payload() : payload).type; },
     // No aria-keyshortcuts: it would replace the element's own (Delete on
     // tabs). Move is in the Keyboard shortcuts list.
