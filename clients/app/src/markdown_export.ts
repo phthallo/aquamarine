@@ -2,6 +2,7 @@ import { strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import type { Store } from "./store";
 import { isNote } from "./page_kind";
 import { pageMarkdown, pagePath } from "./vault";
+import { todayOf } from "./needs_keys";
 
 // The workspace name as the server writes it in file names.
 function slug(name: string) {
@@ -42,7 +43,7 @@ export async function markdownExport(store: Store) {
       files[path] = strToU8(pageMarkdown(full));
     }
     const name = slug(store.accounts.find((a) => a.id === store.accountId)?.name || "");
-    const date = store.today?.date || new Date().toLocaleDateString("en-CA");
+    const date = todayOf(store);
     filename = `${name}-notes-${date}.zip`;
   }
   for (const attachment of store.attachments.list()) {

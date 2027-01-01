@@ -12,7 +12,7 @@ import { addedTasks, attempt, deleteNote, errorText, finishTask, notice, skipTas
 import { isClosed, isWontDo } from "../task_status";
 import { convertRecord, type ConvertMode, type RecordKind } from "../convert";
 import { ConvertItems } from "./convert_menu";
-import { fmtDate, fmtMinutes, isoDate } from "../format";
+import { fmtDate, fmtMinutes } from "../format";
 import { formatRule, parseRule } from "../recurrence";
 import { repeatLabel, taskRepeatToRule } from "../repeat";
 import { grow, RecordForm } from "./record_form";
@@ -32,7 +32,7 @@ import { DateButton, TimeInput } from "./when_field";
 import { timeId } from "../task_times";
 import { AddTime, TaskTimeRows, taskTimes } from "./task_times_field";
 import { nextTask } from "../next_task";
-import { replyOf } from "../needs";
+import { replyOf, todayOf } from "../needs";
 import { PRIORITIES, REPEATS, durationChoices } from "../task_choices";
 import { parseLine } from "../quick_parse";
 import { discardDraft } from "./tasks";
@@ -637,7 +637,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   const shows = (key: Extra) => opened().includes(key) || has[key]();
   // A rule that isn't one of the words shows as Custom, with its form.
   const repeatChoice = () => (REPEATS.some(([value]) => value === recurrence()) ? recurrence() : "custom");
-  const repeatStart = () => dueOn() || scheduled().slice(0, 10) || isoDate(new Date());
+  const repeatStart = () => dueOn() || scheduled().slice(0, 10) || todayOf(props.store);
   // What a reminder counts back from, as the server does (reminders.rs).
   const reminderBase = () => scheduled() || (dueOn() ? `${dueOn()}T${store().pref("work_start") || "09:00"}` : "");
   const pickRepeat = (value: string) =>

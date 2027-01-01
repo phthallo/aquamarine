@@ -6,6 +6,8 @@ import { hostFor, type ReferenceEntry } from "../extensions/host";
 import { coreRef } from "../link_search";
 import { restoredFields } from "../task_restore";
 import { isClosed } from "../task_status";
+import { instant, toInput } from "../zone";
+import { workspaceZone } from "../format";
 
 // The records an accepted note suggestion made, read back and changed in
 // the suggestion's own field names: title, due_on, scheduled_at, starts_at,
@@ -22,21 +24,15 @@ export function peopleClaim(store: Store): ReferenceEntry | null {
   return hostFor(store)?.references().find((c) => c.extensionId === PEOPLE) ?? null;
 }
 
-const pad = (n: number) => String(n).padStart(2, "0");
+// A time as "YYYY-MM-DDTHH:MM" on the workspace's clock, or blank.
+export const localStamp = (iso: string | null | undefined) => (iso ? toInput(new Date(iso), workspaceZone()) : "");
 
-export function localStamp(iso: string | null | undefined) {
-  if (!iso) return "";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-// A "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM" value as a local time; a day alone
+// A "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM" value on the workspace's clock; a day alone
 // is at `dayStart` ("HH:MM").
 export function fromStamp(value: string, dayStart = "09:00") {
   const [day, time = dayStart] = value.split("T");
-  const [y, m, d] = day.split("-").map(Number);
   const [hh, mm] = time.split(":").map(Number);
-  return new Date(y, m - 1, d, hh || 0, mm || 0);
+  return instant(day, hh || 0, mm || 0, workspaceZone());
 }
 
 // When an event with a day and no time starts: with the workday, or when its

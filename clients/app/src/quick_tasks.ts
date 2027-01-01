@@ -1,7 +1,7 @@
 // What an entry's checkbox lines became, loaded only when it is needed: capture.ts is loaded at startup.
 import { taskLines, type CaptureMessage } from "./capture";
 import { taskAttrs } from "./composer_readings";
-import { isoDate } from "./format";
+import { toInput } from "./zone";
 import { parseLine, type taskLinesOf } from "./quick_parse";
 import { captureLines } from "./store/shared";
 import { decisionsRead, recordDecision, removeDecisions, UNDONE_LINE } from "./suggest_decisions";
@@ -66,8 +66,7 @@ export function dismissLine(store: Store, message: CaptureMessage, line: string,
   const pageId = message.written ? message.pageId : null;
   if (!pageId) return { pageId, rows: [] };
   const at = task?.scheduled_at ? new Date(task.scheduled_at) : null;
-  const day = at ? isoDate(at) : task?.due_on ?? null;
-  const time = at ? at.toTimeString().slice(0, 5) : null;
+  const [day, time = null] = at ? toInput(at, store.timezone).split("T") : [task?.due_on ?? null];
   // The note reads each sentence by itself.
   const rows = line.split(/(?<=[.!?]["')\]]?)\s+/).map((sentence) => {
     const text = cut(sentence);

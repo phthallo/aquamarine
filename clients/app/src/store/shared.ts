@@ -1,5 +1,5 @@
 import type { Calendar, CalendarEvent, FocusThen, JournalSource, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SheetPress, Task, TaskTime } from "../types";
-import { clockNow, isoDate, parseTime } from "../format";
+import { clockNow, parseTime, workspaceToday } from "../format";
 import type { OutboxDb } from "../outbox_db";
 import { EVENT_FIELDS, PAGE_FIELDS } from "../sealing";
 import { occurrencesIn } from "../recurrence";
@@ -448,7 +448,7 @@ export const withViews = (current: unknown, changes: ViewChanges) => {
   return next;
 };
 // Page#rendered_body on the server.
-export const renderTemplate = (body: string, title: string, date = isoDate(new Date())) => body.replaceAll("{{date}}", date).replaceAll("{{title}}", title);
+export const renderTemplate = (body: string, title: string, date = workspaceToday()) => body.replaceAll("{{date}}", date).replaceAll("{{title}}", title);
 
 // Accepting a device run's change after its note or record changed, as the
 // server's actions.rs refuses it.

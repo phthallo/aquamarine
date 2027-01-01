@@ -15,6 +15,7 @@ import { shiftDay } from "./recurrence";
 import { allDayDays, validTimezone } from "./zone";
 import { wasmReady } from "./wasm";
 import { csv_write, ics_write } from "./wasm/aquamarine_wasm.js";
+import { todayOf } from "./needs_keys";
 
 export type NoteFormat = "md" | "html" | "pdf";
 export type TaskFormat = "csv" | "md" | "ics";
@@ -221,7 +222,7 @@ export async function exportEvents(store: Store, events: CalendarEvent[], name =
 // The calendar from 60 days ago to 400 days ahead, the span a view's feed
 // covers.
 export async function exportCalendar(store: Store) {
-  const today = store.today?.date ?? new Date().toLocaleDateString("en-CA");
+  const today = todayOf(store);
   const shift = (days: number) => new Date(Date.parse(`${today}T12:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
   const calendar = await store.calendar(shift(-60), shift(400), store.timezone);
   await exportEvents(store, calendar.days.flatMap((d) => d.events), "Calendar");
