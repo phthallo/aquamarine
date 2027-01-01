@@ -42,6 +42,10 @@
   .gate.with-band .onboarding > .stack { flex: 1 0 auto; }
   .gate.with-band .onboarding > .stack > .gate-actions { margin-top: auto; padding-top: 24px; }
 }
+.onb-workday { margin-top: 16px; }
+/* No wider than the dialog, or its fields push Add out of it on a phone. */
+.onb-bring > .stack { min-width: 0; }
+.onb-bring h2 + * { margin-top: 4px; }
 .onb-answer { width: 100%; resize: vertical; min-height: 64px; padding: 10px 12px; color: var(--ink); font: inherit; }
 .onb-looks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .onb-look { display: block; min-width: 0; padding: 0; border: 0; border-radius: var(--radius-lg); background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
