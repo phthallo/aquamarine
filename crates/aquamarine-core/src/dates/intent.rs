@@ -19,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use super::past;
 use super::phrases::{adjacent, day_name, is_question, moves, weekday_from};
 use super::{
-    Candidate, DateOrder, DayKind, Parsed, candidates, event_line, parse_candidate, parse_line,
-    phrases, strip,
+    Candidate, DateOrder, DayKind, Parsed, candidates, change, event_line, parse_candidate,
+    parse_line, phrases, strip,
 };
 use crate::recurrence::{self, Freq};
 use crate::typo;
@@ -74,8 +74,11 @@ pub enum Intent {
     Filter(Filter),
     BulkMove(BulkMove),
     /// A request to the assistant without a question mark, such as "summarise
-    /// my week".
+    /// my week", or a line that says something existing changed.
     Ask,
+    /// An event with something else written after it, for the journal, where
+    /// the AI makes each thing out of it.
+    Journal,
 }
 
 impl Intent {
@@ -88,6 +91,7 @@ impl Intent {
             Intent::Filter(_) => 4,
             Intent::BulkMove(_) => 5,
             Intent::Ask => 6,
+            Intent::Journal => 7,
         }
     }
 }
@@ -196,6 +200,14 @@ const PROSE: u8 = 60;
 /// The least that a reading picked over the journal scores.
 const SURE: u8 = 70;
 
+/// The score of a reading that only the AI can act on, over every other. The
+/// others keep theirs, for a member without the AI.
+const FOR_AI: u8 = 90;
+
+/// The most words of a line that is looked through for a change or for what
+/// follows an event.
+const LONGEST: usize = 100;
+
 /// The most words a part of a long line has before the line reads as prose.
 const LONG_PART: usize = 8;
 
@@ -231,6 +243,8 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
     let workflow = (lines.len() == 1)
         .then(|| workflow(text, &words, s))
         .flatten();
+
+    let moved = bulk.is_some();
 
     let mut task_score: i32 = 60;
     let mut tasks = line_tasks(&lines, s);
@@ -341,7 +355,9 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
         for reading in &mut out {
             reading.score = reading.score.min(PROSE);
         }
-    } else if lines.len() == 1
+    }
+    if !told
+        && lines.len() == 1
         && !item
         && (asks_help(&words) || (out.iter().all(|r| r.score < SURE) && asks(text, &words)))
     {
@@ -352,6 +368,17 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
             score: 80,
             intent: Intent::Ask,
         });
+    } else if lines.len() == 1
+        && !boxed
+        // "Moved all my errands to saturday" says it too.
+        && (strongest < 80 || told && moved)
+        && words.len() <= LONGEST
+        && let Some(intent) = for_ai(text, &words, told, &out, s)
+    {
+        out.push(Reading {
+            score: FOR_AI,
+            intent,
+        });
     }
     out.sort_by(|a, b| {
         b.score
@@ -359,6 +386,34 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
             .then(a.intent.rank().cmp(&b.intent.rank()))
     });
     out
+}
+
+/// What a line is for that says something existing changed, or that goes on
+/// about something else after its event. `out` is its other readings.
+fn for_ai(text: &str, words: &[Word], told: bool, out: &[Reading], s: &Settings) -> Option<Intent> {
+    let found = adjacent(text, s.today, s.order);
+    let mut days = found.iter().filter_map(|p| p.date).peekable();
+    let gone = days.peek().is_some() && days.all(|day| day < s.today)
+        || past::own_day(text, s.today, &found).is_some();
+    // Prose that no reading is sure of stays in the journal.
+    let prose = words.len() > 14 && out.iter().all(|r| r.score < SURE);
+    if !(gone || prose || is_question(text) || told && found.is_empty())
+        && change::says_changed(text, &found)
+    {
+        return Some(Intent::Ask);
+    }
+    if told {
+        return None;
+    }
+    let is_event = |head: &str| {
+        !past::to_do(head)
+            && event(head, &self::words(head), s).is_some_and(|r| match r.intent {
+                Intent::Event(e) => !e.title.is_empty() && (r.score >= 65 || e.time.is_some()),
+                _ => false,
+            })
+    };
+    let is_dated = |said: &str| dated_event(said, s).is_some();
+    change::event_and_more(text, is_event, is_dated).then_some(Intent::Journal)
 }
 
 /// The line without its list marker or task box when `text` is one line.
@@ -613,7 +668,7 @@ const THINGS: &[&str] = &[
 ];
 
 /// Whether `word` names something to do: "laundry", "gardening", "check-in".
-fn is_thing(word: &str) -> bool {
+pub(super) fn is_thing(word: &str) -> bool {
     let lists = [THINGS, EVENT_WORDS, REACH];
     let ends = |ends: &[&str]| ends.iter().any(|end| word.ends_with(end));
     lists.iter().any(|l| l.contains(&word))
@@ -623,7 +678,7 @@ fn is_thing(word: &str) -> bool {
 
 /// Whether `text` can be a person: "sam", "Ana Lee", "uncle bob". "The
 /// dentist" is one, and "dentist" alone is an appointment.
-fn is_person(text: &str) -> bool {
+pub(super) fn is_person(text: &str) -> bool {
     const TITLES: &[&str] = &[
         "aunt", "auntie", "aunty", "cousin", "grandma", "grandpa", "granny", "nana", "uncle", "dr",
         "miss", "mr", "mrs", "ms", "prof",
@@ -858,7 +913,8 @@ pub fn readings_on(text: &str, s: &Settings, day: NaiveDate) -> Vec<Reading> {
         }
         if day < s.today
             && !names_day
-            && matches!(reading.intent, Intent::Task { .. } | Intent::Event(_))
+            && (reading.score == FOR_AI
+                || matches!(reading.intent, Intent::Task { .. } | Intent::Event(_)))
         {
             reading.score = reading.score.min(PROSE);
         }
@@ -3792,8 +3848,6 @@ mod tests {
             "did 30 min of yoga",
             "didn't sleep, up at 3am",
             "submited the grant application 2pm",
-            "cancelled gym on monday",
-            "moved all my errands to saturday",
             "I've paid rent monthly since may",
             "sat through a long talk",
             "sat down with a coffee",
@@ -3874,17 +3928,19 @@ mod tests {
             ("plumber booked for friday 3pm", "event"),
             ("plumber friday 3pm booked", "event"),
             ("friday 3pm plumber booked", "event"),
-            ("moved standup to monday 10am", "event"),
-            ("standup moved to monday 10am", "event"),
-            ("moved the plumber to monday 10am", "event"),
-            ("rescheduled the plumber for monday 10am", "event"),
-            ("plumber rescheduled to monday 10am", "event"),
+            ("moved standup to monday 10am", "ask"),
+            ("standup moved to monday 10am", "ask"),
+            ("moved the plumber to monday 10am", "ask"),
+            ("rescheduled the plumber for monday 10am", "ask"),
+            ("plumber rescheduled to monday 10am", "ask"),
+            ("cancelled gym on monday", "ask"),
+            ("moved all my errands to saturday", "ask"),
             ("scheduled the boiler check tomorrow 9am", "event"),
             ("invited sam over saturday 7pm", "event"),
             ("told sam lunch friday 1pm", "event"),
             ("booked plumber friday", "task"),
             ("plumber booked for friday", "task"),
-            ("moved the errands to saturday", "task"),
+            ("moved the errands to saturday", "ask"),
             ("sat 5pm dentist", "event"),
             ("sat lunch with sam 1pm", "event"),
             ("sun 5pm dentist", "event"),
@@ -3897,6 +3953,7 @@ mod tests {
             let read = match first {
                 Intent::Event(_) => "event",
                 Intent::Task { .. } => "task",
+                Intent::Ask => "ask",
                 _ => "other",
             };
             assert_eq!(read, kind, "{text}");

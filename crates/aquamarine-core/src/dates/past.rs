@@ -101,7 +101,7 @@ pub(crate) fn literal(text: &str) -> Vec<Range<usize>> {
 
 /// The words of `text` outside quotes: a quoted day is a name ("watch
 /// "Yesterday" 7pm").
-fn words(text: &str) -> Vec<(Range<usize>, String)> {
+pub(super) fn words(text: &str) -> Vec<(Range<usize>, String)> {
     static WORD: LazyLock<Regex> = LazyLock::new(|| re(r"[\p{L}\p{N}]+"));
     let quoted = quoted(text);
     WORD.find_iter(text)
