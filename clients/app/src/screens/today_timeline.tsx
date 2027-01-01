@@ -953,7 +953,9 @@ export function QuietRow(props: {
   const gaps = () => [...(props.gaps ?? [])].sort((a, b) => Number(b.until === props.id) - Number(a.until === props.id));
   const toggle = () => {
     props.free?.toggle(props.id!);
-    if (!open()) return;
+    if (open()) show();
+  };
+  const show = () => {
     // The note's tray sticks over the bottom of a narrow pane.
     const tray = row.closest(".today-timeline")?.querySelector<HTMLElement>(".today-tray");
     row.style.scrollMarginBottom = tray && getComputedStyle(tray).position === "sticky" ? `${tray.offsetHeight}px` : "";
@@ -969,7 +971,9 @@ export function QuietRow(props: {
       <time>{props.at == null ? "" : clock(props.at, store().timeFormat, store().pref("timezone") || undefined)}</time><i />
       <Show when={props.label}>
         <Show when={count()} fallback={<span class="tl-fold">{props.label}</span>}>
-          <button type="button" class="tl-fold" ref={button} aria-expanded={open()} data-focus-key={`free:${props.id}`} onClick={toggle}>
+          <button type="button" class="tl-fold" ref={button} aria-expanded={open()} data-focus-key={`free:${props.id}`} onClick={toggle}
+            // Not for a press, which would miss a row that moved.
+            onFocus={(e) => { if (e.currentTarget.matches(":focus-visible")) show(); }}>
             {props.label}<Show when={props.count}>{" "}<span class="count">{count()}</span></Show><ChevronRight size={12} aria-hidden="true" />
           </button>
         </Show>
