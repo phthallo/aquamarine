@@ -1162,13 +1162,14 @@ Run both servers with `AQUAMARINE_SLACK_CLIENT_ID=contract-slack-id`,
 `AQUAMARINE_SLACK_CLIENT_SECRET=contract-slack-secret` and
 `AQUAMARINE_SLACK_SIGNING_SECRET=contract-slack-signing-secret`. The
 `service-sync/` cases (Rust only) also need
-`AQUAMARINE_TODOIST_SYNC_URL=http://127.0.0.1:28787/todoist` and
-`AQUAMARINE_SLACK_API_URL=http://127.0.0.1:28787/slack`, which replace the
-addresses that the server sends changes to. Run without any Todoist client
-credentials or `AQUAMARINE_GOOGLE_*`: deleting a
+`AQUAMARINE_TODOIST_SYNC_URL=http://127.0.0.1:28787/todoist`,
+`AQUAMARINE_SLACK_API_URL=http://127.0.0.1:28787/slack` and
+`AQUAMARINE_GOOGLE_CALENDAR_URL=http://127.0.0.1:28787/google`, which replace
+the addresses that the server sends changes to, the last one also Google's
+revoke. Run without any Todoist or Google client credentials: deleting a
 connection to a configured Todoist revokes its token at Todoist. No case
-reaches a provider. The suite never deletes a Slack or Google connection,
-because those revoke even when the provider is not configured.
+reaches a provider. The suite never deletes a Slack connection, because that
+revokes even when the provider is not configured.
 
 - [x] GET /api/v1/settings/connections
 - [x] POST /api/v1/settings/connections

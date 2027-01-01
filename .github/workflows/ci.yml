@@ -167,10 +167,11 @@ jobs:
             export CONTRACT_BASE_URL="http://$AQUAMARINE_BIND"
             export AQUAMARINE_MAIL_DIR="$RUNNER_TEMP/mail/$1"
             export CONTRACT_MAIL_DIR="$AQUAMARINE_MAIL_DIR"
-            # The stand-in for both services in tests/cases/sync_retries.rs.
+            # The stand-in for the services in tests/cases/sync_retries.rs.
             services="http://127.0.0.1:$((28780 + $1))"
             export AQUAMARINE_TODOIST_SYNC_URL="$services/todoist"
             export AQUAMARINE_SLACK_API_URL="$services/slack"
+            export AQUAMARINE_GOOGLE_CALENDAR_URL="$services/google"
             export CONTRACT_SHARD="$(((${{ matrix.shard }} - 1) * SERVERS + $1))/$((${{ strategy.job-total }} * SERVERS))"
             mkdir -p "$CONTRACT_MAIL_DIR"
             # 1792 KB: worker threads have 2048 KB in prod, so this fails before they overflow.

@@ -75,7 +75,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 - If the connection's permissions do not cover writing, its status becomes "Sign-in expired" and nothing is sent until an admin connects again. The changes wait.
 - Google mails no guests about changes made this way, and the meeting link is not sent.
 - When another calendar is chosen, new events go there. Events already linked stay in the calendar they are in.
-- If the server is reachable over https, Google pushes changes; otherwise they arrive with the regular check. When Google's stored position has expired, the next sync reads everything again.
+- If the server is reachable over https, Google pushes changes; otherwise they arrive with the regular check. A message from Google for a calendar that is no longer connected is refused and starts nothing. When Google's stored position has expired, the next sync reads everything again.
 
 **Todoist.**
 - Projects and tasks are copied in, including finished and deleted ones. Priority, due date, time, description and project are kept. A task ticked or unticked in Todoist follows. A date cleared in Todoist clears the time and the deadline here.
@@ -94,7 +94,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 - Two syncs of one connection at the same time copy each task and project in once.
 - When Todoist no longer accepts the stored position, the next sync reads everything once, and later ones go on from there. Tasks and projects that didn't change in Todoist keep their edits here. Todoist leaves out what was finished or deleted there in the meantime, so that stays as it is here.
 
-**Disconnecting.** The provider is told to revoke the login (an error there is ignored) and the connection is removed. Items already copied stay, on both sides. Task and calendar event changes that were waiting to go to Google are dropped with the connection; the tasks and events themselves stay. A task that is being sent to Todoist at that moment can still arrive there. After connecting to the same Google account again, events made in Aquamarine are linked to their copies in Google without changing either; events that came from Google are copied in again.
+**Disconnecting.** Google is first told to stop its notifications, for up to 5 seconds. Then the provider is told to revoke the login, and the connection is removed. An error in either is ignored. Items already copied stay, on both sides. Task and calendar event changes that were waiting to go to Google are dropped with the connection; the tasks and events themselves stay. A task that is being sent to Todoist at that moment can still arrive there. After connecting to the same Google account again, events made in Aquamarine are linked to their copies in Google without changing either; events that came from Google are copied in again.
 
 **Errors.** When a regular sync fails, the connection's status becomes "error", the last error is kept, and a notification "<Provider> sync failed" is created, with a link to Settings ([notifications](../shell/notifications.md)). Later successful syncs clear the error.
 
@@ -176,7 +176,7 @@ A sync is a background job; the screen shows no progress. The provider's row in 
 - **Not confirmed:** field mapping for Google Calendar and Todoist beyond what is listed above.
 - Kept tests, contract cases in `crates/aquamarine-contract/tests/cases/integrations.rs`: "integrations/oauth-start-and-callback", "integrations/slack-events", "integrations/slack-commands", "integrations/google-notifications", "integrations/todoist-webhooks-need-the-client-secret"; and in `settings.rs`: "settings/connections", "settings/connections-update-sync-and-destroy".
 - `settings/connections-google-calendar` covers the settings and refusals of sending events. The rules for sending are unit tests in `crates/aquamarine-server/src/integrations/google/events.rs`, and those for reading a task's event in `scheduled.rs` beside it; the test "events_reach_google_once_and_nothing_is_lost" in `events.rs` runs the pull and push of events and tasks against a stand-in for Google, needs Postgres and is not part of CI.
-- The "service-sync/" contract cases in `sync_retries.rs` cover changes sent to Todoist and Slack again after a failure, and Todoist syncs after an expired position, after changes sent from here, after changes on both sides, after a restore and while Todoist asks to wait.
+- The "service-sync/" contract cases in `sync_retries.rs` cover changes sent to Todoist and Slack again after a failure, and Todoist syncs after an expired position, after changes sent from here, after changes on both sides, after a restore, while Todoist asks to wait, and that a disconnect stops the notifications of Google Calendar.
 - No kept test covers the rest of the pull and push logic of Slack and Todoist, the regular 5-minute check, or the connections screen.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

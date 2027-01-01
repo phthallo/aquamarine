@@ -121,7 +121,7 @@ struct Answer {
 
 /// Posts `form` to a provider.
 async fn post(
-    url: &'static str,
+    url: &str,
     form: Vec<(&'static str, String)>,
     bearer: Option<String>,
 ) -> Result<Answer, Failure> {
@@ -375,6 +375,8 @@ pub async fn revoke(provider: &str, access: Option<String>, refresh: Option<Stri
     let sent = match handler.oauth().revoke {
         Revoke::Token(url) => {
             let token = refresh.filter(|t| !params::blank(t)).or(access);
+            let elsewhere = integrations::google::revoke_url();
+            let url = elsewhere.as_deref().unwrap_or(url);
             post(url, vec![("token", token.unwrap_or_default())], None).await
         }
         Revoke::Bearer(url) => post(url, vec![], Some(access.unwrap_or_default())).await,
