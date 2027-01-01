@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, untrack, For, Show, type Accessor } from "solid-js";
 import { Portal } from "solid-js/web";
+import type { Fragment, Mark } from "prosemirror-model";
 import { referenceHref, referenceLabel, referenceMarkdown, referenceOver } from "../references";
 import { BLANK, contextDay, dayGone, dayInContext, daysNamed, lineAt, MASK, maskText, noteStructure, plainLine, refKey, saysEnough, taskAt, TASK_AT, timeLabel, typedText, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { fmtDate, fmtDay, fmtDayMonth, fmtFullDate, fmtWeekday, isoDate, localDay, noteTitle, workspaceToday } from "../format";
@@ -178,11 +179,12 @@ export interface SuggestSource {
 
 // How the editor puts a link where the match was, and reads its line.
 export interface SuggestEdit {
-  // False when nothing was written: [from, to) is not words of one line.
-  link: (from: number, to: number, link: Link) => boolean;
+  // Null when nothing was written: [from, to) is not words of one line.
+  link: (from: number, to: number, link: Link) => { was?: Replaced } | null;
   // Puts `text` back where the link written as `markdown` is: the first
-  // such link from `near` on, else the first in the note.
-  unlink: (markdown: string, text: string, near: number) => void;
+  // such link from `near` on, else the first in the note. `was`: the same
+  // words as `link` answered them, with their marks.
+  unlink: (markdown: string, text: string, near: number, was?: Replaced) => void;
   // Points the link written as `markdown` at `link` instead, outside the
   // editor's undo history so a redo still waiting stays.
   relink: (markdown: string, link: Link) => void;
@@ -206,6 +208,9 @@ export interface SuggestEdit {
   find: (text: string) => number | null;
   end: () => number;
 }
+
+// What a link replaced in the rich editor, and the marks that the link got.
+export interface Replaced { content: Fragment; marks: readonly Mark[] }
 
 // What "Link" writes, as Markdown and as the rich editor's node.
 export type Link =
@@ -639,7 +644,7 @@ type Placed =
 // back. Records Auto made share one line: those under one lead-in or heading
 // (`lead`), else those from one checklist (`list`, its first line), else
 // those made in one frame (`pass`).
-interface Auto { key: string; kind: PolicyKind | null; block: number; was: string; made: Made | null; written?: Fields | null; link: { markdown: string; text: string } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; title: string; undone?: boolean; due?: boolean; put?: boolean; moved?: boolean; kept?: boolean; lead?: number | null; list?: number | null; pass?: number; restore?: () => void; off?: OffOffer | null | undefined }
+interface Auto { key: string; kind: PolicyKind | null; block: number; was: string; made: Made | null; written?: Fields | null; link: { markdown: string; text: string; was?: Replaced | undefined } | null; linked?: { record: AiCandidate; refs: string[] }; text: string; title: string; undone?: boolean; due?: boolean; put?: boolean; moved?: boolean; kept?: boolean; lead?: number | null; list?: number | null; pass?: number; restore?: () => void; off?: OffOffer | null | undefined }
 type Undoable = Pick<Auto, "link" | "linked">;
 const madeLinkedTask = (a: Auto) => a.made?.type === "task" && !!a.link;
 const shareKey = (a: Auto) => (a.moved ? null : a.lead != null ? `lead|${a.lead}` : a.list != null ? `list|${a.list}` : a.pass != null ? `pass|${a.pass}` : null);
@@ -2046,9 +2051,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   function writeLink(from: number, to: number, text: string, link: Link | null) {
     if (!link || edit.text(from, to) !== text) return null;
     writing = true;
-    let wrote = false;
+    let wrote: ReturnType<SuggestEdit["link"]> = null;
     try { wrote = edit.link(from, to, link); } finally { writing = false; }
-    return wrote ? { markdown: link.markdown, text } : null;
+    return wrote && { markdown: link.markdown, text, was: wrote.was };
   }
 
   function linkOver(item: AiShown, link: Link | null) {
@@ -2112,7 +2117,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // linkRecord, as what its Undo takes back.
   function linkTo(from: number, to: number, words: string, record: AiCandidate): Undoable | null {
     const done = linkRecord(from, to, words, record);
-    return done && { link: { markdown: done.markdown, text: done.text }, linked: { record, refs: done.refs } };
+    return done && { link: { markdown: done.markdown, text: done.text, was: done.was }, linked: { record, refs: done.refs } };
   }
 
   // The links written in `words`, which start at `from`: Markdown in the
@@ -2141,7 +2146,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // are still `words`, under the words as typed. People and other entries
   // linked in the clause go onto the record ("meet with [@Alice](…) on
   // friday" becomes the task, with Alice, before "on friday").
-  function linkRecord(from: number, to: number, words: string, record: AiCandidate): { markdown: string; text: string; refs: string[] } | null {
+  function linkRecord(from: number, to: number, words: string, record: AiCandidate): { markdown: string; text: string; was: Replaced | undefined; refs: string[] } | null {
     const s = source();
     if (!s || edit.text(from, to) !== words) return null;
     const written = writtenIn(from, words);
@@ -2150,8 +2155,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // Only the block tells which of the words are code in the rich editor.
     const code = block?.words && hideCode(block.text, block.words).slice(from - block.from);
     const [start, end] = linkedPart(s, words, written, record.title, code ? words.replace(/[^]/g, (c, i: number) => (code[i] === CODE_CHAR ? CODE_CHAR : c)) : undefined);
-    // Undo puts the words back; in the rich editor a linked name returns as
-    // its label.
+    // In the rich editor a linked name reads as its label.
     const replaced = words.slice(start, end);
     const text = block?.linked ? replaced.replace(new RegExp(MASK, "g"), (_, i: number) => block.linked!.find((l) => block.from + l.at === from + start + i)?.text ?? "") : replaced;
     // The link's text is the writer's words as typed, not the record's
@@ -2159,7 +2163,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const typed = labelled(text).replace(new RegExp(MASK, "g"), "").replace(/\s+/g, " ").trim();
     const link = recordLink({ ...record, title: typed || record.title }, !!typed && !!edit.markdown);
     writing = true;
-    let wrote = false;
+    let wrote: ReturnType<SuggestEdit["link"]> = null;
     try {
       // Words that are only another link keep it, after the record's.
       if (start === end) edit.link(from + start, from + start, { kind: "text", markdown: " " });
@@ -2167,7 +2171,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     } finally { writing = false; }
     if (!wrote) return null;
     const added = refs.length ? s.addRefs(record, refs) : [];
-    return { markdown: link.markdown, text, refs: added };
+    return { markdown: link.markdown, text, was: wrote.was, refs: added };
   }
 
   // What a record Auto makes from `item` needs from the frame it was found
@@ -2366,7 +2370,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const accepted = a.kind ? null : doneKind.get(a.key);
       if (accepted) s.count(accepted.kind, "undone", accepted.about);
       a.restore?.();
-      if (a.link) edit.unlink(a.link.markdown, a.link.text, blocks[a.block]?.from ?? 0);
+      if (a.link) edit.unlink(a.link.markdown, a.link.text, blocks[a.block]?.from ?? 0, a.link.was);
       if (a.linked?.refs.length) s.removeRefs(a.linked.record, a.linked.refs);
     }
     // An Undo of what Auto applied sets that kind to Ask, once.
@@ -2427,7 +2431,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (!id) return;
       const link = recordLink({ kind: "task", id, title: words }, !!edit.markdown);
       edit.relink(a.link!.markdown, link);
-      entry.link = { markdown: link.markdown, text: words };
+      entry.link = { markdown: link.markdown, text: words, was: a.link!.was };
     }));
   }
 
