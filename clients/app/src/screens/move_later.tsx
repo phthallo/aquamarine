@@ -108,7 +108,7 @@ export function MoveLater(props: { store: Store; anchor: HTMLElement; onClose: (
   return (
     <Show when={narrow()} fallback={
       <Popover open onOpenChange={(open) => { if (!open) props.onClose(); }} anchorRef={() => props.anchor} placement="bottom-end">
-        <PopoverContent class="w-[340px] p-3.5" trapFocus aria-label={TITLE} onCloseAutoFocus={(e: Event) => { e.preventDefault(); props.anchor.focus(); }}>
+        <PopoverContent class="w-[340px]" trapFocus aria-label={TITLE} onCloseAutoFocus={(e: Event) => { e.preventDefault(); props.anchor.focus(); }}>
           <h2 class="move-head">{TITLE}</h2>
           {body()}
           {button()}
