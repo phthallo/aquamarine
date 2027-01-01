@@ -1,6 +1,7 @@
 //! The read-only views: `GET /changes`, `/today`, `/search` and `/report`
 //! (`Api::V1::ChangesController`, `TodaysController`, `SearchesController`,
 //! `ReportsController`, with `Day`, `Week` and `WeeklyReport`).
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
@@ -543,18 +544,95 @@ static LATIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{Latin}\p{N}]")
 /// the app's pattern doesn't.
 static LETTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{N}]").unwrap());
 
+static QUOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\s>]*").unwrap());
+/// List marks before a table's first row or a code block.
+static ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:(?:[*+-]|\d+[.)])\s+)*").unwrap());
+static HEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#{1,6}(?:\s|$)").unwrap());
+/// The row under a table's first one, such as "| --- | :-: |".
+static SEPARATOR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$").unwrap());
+
+/// How deep `line` is quoted, and its text.
+fn unquoted(line: &str) -> (usize, &str) {
+    let marks = QUOTE.find(line).map_or(0, |marks| marks.end());
+    let depth = line[..marks].matches('>').count();
+    (depth, line[marks..].trim_end())
+}
+
+/// The cells in a table's row. A "\|" is text in one.
+fn cells(row: &str) -> usize {
+    let row = row.replace(r"\|", "");
+    let row = row.strip_prefix('|').unwrap_or(&row);
+    row.strip_suffix('|').unwrap_or(row).matches('|').count() + 1
+}
+
+/// The mark and length of the code fence that `text` opens with.
+fn fence(text: &str) -> Option<(char, usize)> {
+    let mark = text.chars().next().filter(|c| ['`', '~'].contains(c))?;
+    let length = text.chars().take_while(|c| *c == mark).count();
+    (length >= 3 && !(mark == '`' && text[length..].contains('`'))).then_some((mark, length))
+}
+
+/// The lines of `body` without quote, list and heading marks. A table's row
+/// has a space for each edge of a cell, and its separator row is left out.
+fn unmarked(body: &str) -> Vec<Cow<'_, str>> {
+    let lines: Vec<&str> = body.lines().collect();
+    let mut out = Vec::with_capacity(lines.len());
+    let mut code: Option<(char, usize)> = None;
+    // How deep the table that goes on is quoted.
+    let mut table: Option<usize> = None;
+    let mut at = 0;
+    while let Some(line) = lines.get(at) {
+        at += 1;
+        let words = &line[MARKS.find(line).map_or(0, |marks| marks.end())..];
+        let (depth, text) = unquoted(line);
+        if let Some((mark, length)) = code {
+            if text.chars().count() >= length && text.chars().all(|c| c == mark) {
+                code = None;
+            }
+            out.push(Cow::Borrowed(words));
+            continue;
+        }
+        let item = &text[ITEM.find(text).map_or(0, |marks| marks.end())..];
+        code = fence(item);
+        let row = code.is_none() && !text.is_empty() && !HEADING.is_match(item);
+        if !row || table != Some(depth) || item.len() != text.len() {
+            table = None;
+        }
+        if row && table.is_none() && item.contains('|') {
+            let (under, separator) = lines.get(at).map_or((0, ""), |next| unquoted(next));
+            if under == depth
+                && separator.contains('|')
+                && SEPARATOR.is_match(separator)
+                && cells(separator) == cells(item)
+            {
+                table = Some(depth);
+                at += 1;
+            }
+        }
+        out.push(if table.is_some() {
+            let parts = ALIASED.replace_all(item, "");
+            let parts: Vec<_> = parts.split(r"\|").map(|p| p.replace('|', " ")).collect();
+            Cow::Owned(parts.join("|"))
+        } else {
+            Cow::Borrowed(words)
+        });
+    }
+    out
+}
+
 /// Markdown as one line of its words: without frontmatter, heading and quote
-/// marks, checkboxes, emphasis, code ticks, wiki-link brackets or the
-/// addresses of links.
+/// marks, checkboxes, emphasis, code ticks, wiki-link brackets, the edges of
+/// tables or the addresses of links.
 fn plain(text: &str) -> String {
     let body = text
         .strip_prefix("---\n")
         .and_then(|rest| rest.split_once("\n---").map(|(_, after)| after))
         .unwrap_or(text);
-    let words: Vec<&str> = body
-        .lines()
-        .map(|line| &line[MARKS.find(line).map_or(0, |marks| marks.end())..])
-        .flat_map(str::split_whitespace)
+    let lines = unmarked(body);
+    let words: Vec<&str> = lines
+        .iter()
+        .flat_map(|line| line.split_whitespace())
         .collect();
     let line = words.join(" ");
     let line = ALIASED.replace_all(&line, "");

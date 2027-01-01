@@ -12,10 +12,50 @@ const BEFORE = 20, AFTER = 80;
 // Characters before the match that a list 240px wide has room for.
 const NARROW = 12;
 
+const ALIASED = /\[\[[^[\]|]*\|/g;
+const ITEM = /^(?:(?:[*+-]|\d+[.)])\s+)*/;
+const SEPARATOR = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/;
+
+const unquoted = (line = "") => {
+  const marks = line.match(/^[\s>]*/)![0];
+  return { depth: marks.split(">").length, text: line.slice(marks.length).trimEnd() };
+};
+const cells = (row: string) => row.replaceAll("\\|", "").replace(/^\||\|$/g, "").split("|").length;
+
+// The lines without quote, list and heading marks, as views.rs `unmarked`
+// makes them: a table's row has a space for each edge of a cell, and its
+// separator row is left out.
+function unmarked(lines: string[]) {
+  const out: string[] = [];
+  let code = "", table = 0;
+  for (let at = 0; at < lines.length; at++) {
+    const words = lines[at]!.replace(MARKS, "");
+    const { depth, text } = unquoted(lines[at]);
+    if (code) {
+      if (text.length >= code.length && !text.replaceAll(code[0]!, "")) code = "";
+      out.push(words);
+      continue;
+    }
+    const item = text.replace(ITEM, "");
+    code = item.match(/^(?:`{3,}(?!.*`)|~{3,})/)?.[0] ?? "";
+    const row = !code && text && !/^#{1,6}(?:\s|$)/.test(item);
+    if (!row || table !== depth || item !== text) table = 0;
+    if (row && !table && item.includes("|")) {
+      const next = unquoted(lines[at + 1]);
+      if (next.depth === depth && next.text.includes("|") && SEPARATOR.test(next.text) && cells(next.text) === cells(item)) {
+        table = depth;
+        at++;
+      }
+    }
+    out.push(table ? item.replace(ALIASED, "").replace(/(\\)?\|/g, (_, escaped) => (escaped ? "|" : " ")) : words);
+  }
+  return out;
+}
+
 // Markdown as one line of its words, as views.rs `plain` makes it.
 const plain = (body: string) =>
-  body.replace(/^---\n[\s\S]*?\n---/, "").split("\n").map((line) => line.replace(MARKS, "")).join(" ")
-    .split(/\s+/).filter(Boolean).join(" ").replace(/\[\[[^[\]|]*\|/g, "").replace(LINK, "$1").replace(/\*\*|__|`|\[\[|\]\]/g, "");
+  unmarked(body.replace(/^---\n[\s\S]*?\n---/, "").split("\n")).join(" ")
+    .split(/\s+/).filter(Boolean).join(" ").replace(ALIASED, "").replace(LINK, "$1").replace(/\*\*|__|`|\[\[|\]\]/g, "");
 
 // One lowercase character for each character, as views.rs folds them: a whole
 // string's toLowerCase() can be longer than the string, and writes Σ

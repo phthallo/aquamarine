@@ -115,5 +115,29 @@
     "title": "Printer's sticker proof",
     "body": "Paid the printer",
     "line": null
+  },
+  {
+    "name": "a table, whose separator row is left out",
+    "query": "tent",
+    "title": "Packing",
+    "body": "Kit:\n\n| Thing | Who |\n| :--- | ---: |\n| Tent | Sam \\| Ana |\n| -5 C bag | [[n1\\|Kit list]] |\n\nBring a|b",
+    "line": "Kit: Thing Who Tent Sam | Ana -5 C bag Kit list Bring a|b",
+    "bold": ["Tent"]
+  },
+  {
+    "name": "a table in a list, and a line after it that is none",
+    "query": "tent",
+    "title": "Packing",
+    "body": "- Thing | Who\n  --- | ---\n  Tent | Sam\n- yes | no",
+    "line": "Thing Who Tent Sam yes | no",
+    "bold": ["Tent"]
+  },
+  {
+    "name": "a pipe in the query, in code that looks like a table",
+    "query": "a | b",
+    "title": "Notes",
+    "body": "Run:\n```\na | b\n--- | ---\n```\n| x |\n\n| c | d |\n| --- |",
+    "line": "Run:  a | b | ---  | x | | c | d | | --- |",
+    "bold": ["a | b"]
   }
 ]
