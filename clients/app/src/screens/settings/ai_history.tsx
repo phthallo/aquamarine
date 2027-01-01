@@ -6,6 +6,7 @@ import { fmtDate, fmtTime } from "../../format";
 import { confirm } from "../confirm";
 import { AiRunView } from "../ai_bar";
 import { LoadState, MoreMenu, PAGE_SIZE, useLoad, usePaging } from "./row";
+import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { Facts } from "~/ui/facts";
 import { SearchField } from "~/ui/search-field";
 
@@ -110,11 +111,11 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
   return (
     <div class="group ai-history" ref={root}>
       <Show when={!loaded()}><LoadState error={error()} retry={load} /></Show>
-      <Show when={list().length} fallback={<Show when={loaded()}><p class="muted">No conversations yet</p></Show>}>
+      <Show when={list().length} fallback={<Show when={loaded()}><EmptyState size="line" title="No conversations yet" /></Show>}>
         <Show when={list().length > SEARCH_FROM}>
           <SearchField class="history-search" label="Search conversations" placeholder="Search conversations" value={query()} onValue={(words) => { setQuery(words); paging.setPage(0); }} />
         </Show>
-        <Show when={!found().length}><p class="muted">No conversation matches</p></Show>
+        <Show when={!found().length}><NothingMatches words={query()} /></Show>
         <For each={paging.shown()}>{(c, i) => (
           <>
             <Show when={i() === 0 || day(paging.shown()[i() - 1].created_at) !== day(c.created_at)}>

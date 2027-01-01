@@ -45,7 +45,7 @@ export function TimezonePicker(props: { value: string; onChange: (zone: string) 
         <span class="name">{current()?.label || etcZoneLabel(props.value) || props.value}</span>
       </PopoverTrigger>
       <PopoverContent class="tz-picker" trapFocus>
-        <SearchList open={open()} label={props.label} placeholder="Search city or offset" empty="No matching timezone" options={zones()} value={props.value} onChoose={(zone) => { props.onChange(zone); setOpen(false); }} />
+        <SearchList open={open()} label={props.label} placeholder="Search city or offset" empty="Nothing matches" options={zones()} value={props.value} onChoose={(zone) => { props.onChange(zone); setOpen(false); }} />
       </PopoverContent>
     </Popover>
   );

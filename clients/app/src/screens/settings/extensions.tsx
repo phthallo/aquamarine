@@ -2,11 +2,12 @@ import { createEffect, createResource, createSignal, For, Show } from "solid-js"
 import { BadgeCheck } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { Chip, type ChipTone } from "~/ui/chip";
+import { EmptyState } from "~/ui/empty-state";
 import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogTitle, openDialog } from "~/ui/dialog";
 import { useStore } from "../../solid";
 import type { Store } from "../../store";
-import { MoreMenu, Row } from "./row";
+import { LoadState, MoreMenu, Row } from "./row";
 import { attempt, notice } from "../../notify";
 import { confirm } from "../confirm";
 import { confirmPause } from "./workflows";
@@ -326,7 +327,7 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
           <Show when={updates().length > 1}><Button size="sm" variant="outline" onClick={updateAll}>Update all</Button></Show>
         </div>
         <Show when={!store().manager}><div class="muted">{MANAGERS_ONLY}</div></Show>
-        <For each={states()} fallback={<div class="row empty">No extensions installed</div>}>{(state) => (
+        <For each={states()} fallback={<EmptyState size="line" title="No extensions installed" />}>{(state) => (
           <Row
             ref={(el) => { if (!revealed && withParts(state).includes(props.focus ?? "")) { revealed = true; reveal(el); } }}
             label={<>{state.manifest.name} <span class="muted">{state.manifest.version}</span><Show when={state.error}><span class="row-warning">{state.error}</span></Show></>}
@@ -360,8 +361,8 @@ export function Extensions(props: { store: Store; focus?: string | undefined }) 
       </div>
       <div class="group">
         <h2>Available</h2>
-        <Show when={!index.loading} fallback={<div class="row loading" role="status">Loading</div>}>
-          <For each={available()} fallback={<div class="row empty">Nothing else to install</div>}>{(entry) => (
+        <Show when={!index.loading} fallback={<LoadState error={null} retry={() => {}} />}>
+          <For each={available()} fallback={<EmptyState size="line" title="Nothing else to install" />}>{(entry) => (
             <Row label={entry.name} hint={entry.description} detail={entry.author && `by ${entry.author}`}>
               <Button size="sm" variant="outline" disabled={!store().manager} onClick={() => installAndEnable(host()!, entry)}>Install</Button>
             </Row>

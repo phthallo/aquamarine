@@ -47,7 +47,7 @@ describe("the workspace switcher", () => {
     expect(groups()).toEqual([]);
     type("zzz");
     expect(labels()).toEqual([]);
-    expect(menu().textContent).toContain("No workspace matches");
+    expect(menu().textContent).toContain("Nothing matches “zzz”");
 
     type("ro");
     expect(labels()).toEqual(["Ironing board", "Reading group", "Side project"]);

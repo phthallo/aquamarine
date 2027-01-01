@@ -94,7 +94,7 @@ export function AgentInstructions(props: { store: Store }) {
                   <span class="name">{chosen()}</span>
                 </PopoverTrigger>
                 <PopoverContent class="tz-picker" trapFocus>
-                  <SearchList open={open()} label="Notes" placeholder="Search notes" empty="No matching notes" options={notes()} value={p().note ?? ""} limit={100} onChoose={choose} />
+                  <SearchList open={open()} label="Notes" placeholder="Search notes" empty="Nothing matches" options={notes()} value={p().note ?? ""} limit={100} onChoose={choose} />
                 </PopoverContent>
               </Popover>
             </Show>

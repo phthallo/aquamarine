@@ -145,7 +145,8 @@
 .canvas-add-link > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .canvas-add-problem { margin: 0; padding: 12px 16px; color: var(--ink-3); font-size: var(--text-sm); }
 .canvas-add ul { max-height: 280px; }
-.canvas-add li { white-space: nowrap; }
+.canvas-add li:not(.none) { white-space: nowrap; }
+.canvas-add .empty { padding: 0; }
 .canvas-add li > .label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .canvas-add.launcher { width: 100%; }
 .canvas-add.launcher ul { max-height: none; }

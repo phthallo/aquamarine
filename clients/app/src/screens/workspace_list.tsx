@@ -2,6 +2,7 @@ import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import { ArrowRightLeft, Check } from "lucide-solid";
 import type { Store } from "../store";
 import { ownMenu } from "../menu_target";
+import { NothingMatches } from "~/ui/empty-state";
 import { SearchField } from "~/ui/search-field";
 import type { Account } from "../types";
 
@@ -133,7 +134,7 @@ export function WorkspaceList(props: { store: Store; current: string | null; foc
             </div>
           )}</For>
         </div>
-        <Show when={!flat().length}><p class="workspace-none">No workspace matches</p></Show>
+        <Show when={!flat().length}><div class="workspace-none"><NothingMatches words={query()} /></div></Show>
       </Show>
       {props.children}
     </div>

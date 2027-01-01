@@ -8,6 +8,7 @@ import { CalendarDays, FileText, Folder, LayoutDashboard, Plus, Repeat, Shapes, 
 import { BackButton } from "~/ui/back-button";
 import { Button } from "~/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
+import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { SearchField } from "~/ui/search-field";
@@ -157,7 +158,7 @@ export function AddPicker(props: { store: Store; kind: Exclude<AddKind, "link">;
         />
       </div>
       <ul id="canvas-add-list" role="listbox" aria-label="Results">
-        <For each={items()} fallback={<Show when={props.kind !== "person" || people()}><li class="none" role="presentation">Nothing matches</li></Show>}>{(item, i) => (
+        <For each={items()} fallback={<Show when={props.kind !== "person" || people()}><li class="none" role="presentation"><Show when={query().trim()} fallback={<EmptyState size="line" title="Nothing matches" />}><NothingMatches words={query()} /></Show></li></Show>}>{(item, i) => (
           <li id={`canvas-add-${i()}`} role="option" aria-selected={i() === index()} onClick={() => pick(i())} onMouseMove={() => setIndex(i())}>
             <Glyph of={item.glyph} /><span class="label">{item.label}</span>
             <span class="kind">{props.kind === "all" ? item.kind : item.hint?.()}</span>

@@ -13,6 +13,7 @@ import { confirm } from "../confirm";
 import { keyLabel, keysOf } from "../../shortcuts";
 import { COARSE, useMedia } from "~/ui/responsive";
 import { Segmented, type SegmentOption } from "~/ui/segmented";
+import { EmptyState } from "~/ui/empty-state";
 import { AddForm, Field, FormActions, LoadState, MoreMenu, NEEDS_AI, Row, SwitchRow, undoAdd, useLoad } from "./row";
 import { ManagersOnly, PrefRow, prefField } from "./prefs";
 import { ConsentRows } from "./consent_rows";
@@ -458,7 +459,7 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
   return (
     <div class="group">
       <h2>Models</h2>
-      <For each={props.providers} fallback={<div class="row empty">No models added. AI features need one.</div>}>{(p) => (
+      <For each={props.providers} fallback={<EmptyState size="line" title="No models added. AI features need one." />}>{(p) => (
         <Row label={p.name} detail={<Facts of={hint(p)} />}>
           <div class="row">
             <Show when={p.selected} fallback={<Button size="sm" variant="outline" onClick={() => select(p)}>Use</Button>}>
@@ -800,7 +801,7 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
       <h2>MCP servers</h2>
       <p class="group-hint">Apps reaching this workspace are under <a href="#/settings/sign-in-and-devices/mcp-clients">MCP clients</a>.</p>
       {/* A listed service is connected under Integrations. */}
-      <For each={props.servers.filter((s) => !s.preset)} fallback={<div class="row empty">No MCP servers</div>}>{(s) => (
+      <For each={props.servers.filter((s) => !s.preset)} fallback={<EmptyState size="line" title="No MCP servers" />}>{(s) => (
         <>
           <Row label={s.name} detail={<Facts of={hint(s)} />}>
             <div class="row">

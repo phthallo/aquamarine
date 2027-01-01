@@ -6,6 +6,7 @@ import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import type { AiServer, AiService, Provider } from "../../types";
 import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
 import { checkFields } from "~/ui/check_fields";
 import { attempt } from "../../notify";
 import { fmtRelative } from "../../format";
@@ -158,7 +159,7 @@ export function IntegrationPage(props: { store: Store; id: string }) {
   const [busy, setBusy] = createSignal(false);
   return (
     <Show when={all()} fallback={<div class="group"><LoadState error={error()} retry={load} /></div>}>
-      <Show when={shown()} fallback={<div class="group"><div class="row empty">Not set up on this server</div></div>}>{(i) => (
+      <Show when={shown()} fallback={<div class="group"><EmptyState size="line" title="Not set up on this server" /></div>}>{(i) => (
         <>
           <Show when={WITH_AGENTS.includes(i().key) && i().provider?.connection ? i().provider : null}>{(provider) => (
             <Suspense><WorkspaceJobs store={props.store} provider={provider()} load={load} busy={setBusy} /></Suspense>
