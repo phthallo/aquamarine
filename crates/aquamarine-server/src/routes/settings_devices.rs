@@ -27,6 +27,7 @@ use crate::auth::{
     CAPTURE, Controller, Ctx, IDLE_CHOICES, IDLE_DAYS, IDLE_SQL, Rule, WEB_APP_NAME, covers,
     extension_scope, known_scope, scopes_message,
 };
+use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time, token};
 
@@ -413,6 +414,7 @@ async fn create(
     let name = name_param(&params, "Device")?;
     let token = token::secure_token(TOKEN_LENGTH)?;
     let now = time::now();
+    let mut tx = state.pool.begin().await?;
     let device: Device = sqlx::query_as(&format!(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
          extension_id, account_id, expires_at, created_at, updated_at, idle_days, access, client) \
@@ -432,8 +434,16 @@ async fn create(
     .bind((kind == "device" && extension_id.is_none() && scopes.is_some()).then_some(IDLE_DAYS))
     .bind(access.map(|access| json!(access)))
     .bind(session.outside().then(|| session.client()))
-    .fetch_one(&state.pool)
+    .fetch_one(&mut *tx)
     .await?;
+    let mut changes = Changes::new(ctx.account.id);
+    if extension_id.is_none() {
+        // Open apps ask for `/me` again, whose `channels` may have changed.
+        changes.updated("Account", ctx.account.id);
+    }
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
     Ok((
         StatusCode::CREATED,
         Json(NewSession {

@@ -353,7 +353,7 @@ async fn me_payload(
     .fetch_optional(&mut *conn)
     .await?
     .unwrap_or(false);
-    let others = sqlx::query_as::<_, (uuid::Uuid, String)>(
+    let others: Vec<OtherMember> = sqlx::query_as::<_, (uuid::Uuid, String)>(
         "SELECT u.id, u.name FROM memberships m JOIN users u ON u.id = m.user_id \
          WHERE m.account_id = $1 AND m.user_id <> $2 ORDER BY m.created_at, u.id",
     )
@@ -379,6 +379,8 @@ async fn me_payload(
         name,
     })
     .collect();
+    let channels =
+        !others.is_empty() || channels::in_use(conn, ctx.account.id, ctx.user.id).await?;
     Ok(Me {
         user: User {
             id: ctx.user.id.to_string(),
@@ -397,6 +399,7 @@ async fn me_payload(
             preferences: preferences::all(prefs),
             others,
             agents,
+            channels,
         },
         accounts,
         invitations,

@@ -46,7 +46,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 - **Proof:** contract case `ai/make-note-saves-a-draft`.
 
 ### Channels
-- **Reach:** sidebar item Channels; bottom nav Channels; Lists, a project's tab, "Open channel". Not shown while notes are end-to-end encrypted.
+- **Reach:** sidebar item Channels and bottom nav Channels, both once there is another member, an agent or a message; the palette; Lists, a project's tab, "Open channel". Not shown while notes are end-to-end encrypted.
 - **Route:** `go channels`, `go channels/general`, `go channels/<project id>`, with `/board` `/thread/<message or task id>` and `/subagent/<its id>`
 - **Behaviour:** [channels](behaviour/ai/channels.md).
 - **Agents and the orchestrator:** the button "Agents" in a channel's head. The default is in Settings > Workspace, group Agents.
