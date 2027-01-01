@@ -41,6 +41,7 @@
 @media (max-width: 560px) {
   .dl-btns { display: grid; grid-template-columns: 1fr 1fr; }
   .dl-btns > :first-child { grid-column: 1 / -1; }
-  .dl-btns > .note { left: calc(100% + 52px); top: -4px; }
+  .dl-btns > .note { left: calc(100% + 52px); top: -2px; }
+  .dl-btns > .note p { max-width: 4.5em; }
   .dl-btns > .note svg { left: -46px; top: 10px; width: 40px; height: 22px; }
 }

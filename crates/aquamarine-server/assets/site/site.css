@@ -182,7 +182,7 @@ a.site-foot-version:hover { color: var(--ink); background: var(--key-pressed); t
 .docs-pick nav { display: flex; flex-direction: column; padding: 0 0 12px; font-size: var(--text-base); }
 .docs-pick nav a { color: var(--ink-2); padding: 8px 0; }
 .docs-pick nav a[aria-current="page"] { color: var(--ink); font-weight: 600; }
-.docs-body { max-width: 720px; min-width: 0; }
+.docs-body { max-width: 720px; min-width: 0; overflow-wrap: break-word; }
 .docs-body h2 { font-size: var(--text-2xl); margin: 44px 0 12px; scroll-margin-top: 72px; }
 .docs-body h3 { font-size: var(--text-lg); margin: 28px 0 8px; scroll-margin-top: 72px; }
 .docs-body p { margin: 10px 0; }
