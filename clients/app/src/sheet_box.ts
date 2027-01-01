@@ -98,14 +98,17 @@ export function writeTo(store: Store, run: AiRun) {
 
 const AGE = 5 * 60_000;
 const turnedFor = new Set<string>();
-// Whether the message that gave the sheet was the last one sent from here, just
-// now. Each run counts once, and none of an app that was opened since.
+// Whether the message that gave the sheet or went on with it was the last one
+// sent from here, just now. Each message counts once, and none of an app that
+// was opened since.
 export function justAsked(store: Store, run: AiRun) {
-  const last = store.captureChat.messages.at(-1), thread = threadOf(store, run.id);
-  const here = last?.run?.id === run.id ? Date.now() - last.sent.getTime() < AGE
-    : !!thread && thread.runs.at(-1)!.id === run.id && store.ai.sentHere(run) && Date.now() - Date.parse(run.created_at) < AGE;
-  if (!here || turnedFor.has(run.id)) return false;
-  turnedFor.add(run.id);
+  const last = store.captureChat.messages.at(-1), latest = threadOf(store, run.id)?.runs.at(-1);
+  const goesOn = (r: AiRun) => r.status === "done" && (r.answers === run.id || !!r.blocks?.some((b) => b.type === "sheet_at" && b.run === run.id));
+  const from = last?.run?.id === run.id ? run : latest && (latest.id === run.id || goesOn(latest)) ? latest : undefined;
+  if (!from || turnedFor.has(from.id)) return false;
+  if (Date.now() - (last?.run?.id === from.id ? last.sent.getTime() : Date.parse(from.created_at)) >= AGE) return false;
+  if (last?.run?.id !== from.id && !store.ai.sentHere(from)) return false;
+  turnedFor.add(from.id);
   return true;
 }
 
