@@ -1042,7 +1042,10 @@ pub(super) fn answer(
     }
     out.extend(of(sign_in_offer::BLOCK));
     out.extend(of(drawing::BLOCK).map(drawing::shown));
+    let before = out.len();
     out.extend(sheet::of_answer(stored));
+    // A sheet is made from the calendar and tasks as well as from notes.
+    let planned = out.len() > before;
     let drawn = of(drawing::BLOCK).next().is_some();
     let decide_first = proposed || asked.is_some();
     if !decide_first {
@@ -1066,6 +1069,7 @@ pub(super) fn answer(
         out.extend(sources);
     } else if searched_first
         && !drawn
+        && !planned
         && !decide_first
         && replied.is_some_and(|r| !(listed && short(r)))
     {
