@@ -11,13 +11,15 @@ interface Flight { pos: number; vel: number; to: number; last: number; frame: nu
 
 const flights = new WeakMap<Element, Flight>();
 
-export function scroller(el: Element): Element {
+// The nearest element around `el` that scrolls, or null when only the page does.
+export function scrollParent(el: Element): HTMLElement | null {
   for (let p = el.parentElement; p; p = p.parentElement) {
-    const y = getComputedStyle(p).overflowY;
-    if ((y === "auto" || y === "scroll") && p.scrollHeight > p.clientHeight) return p;
+    if (/auto|scroll/.test(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight) return p;
   }
-  return document.scrollingElement ?? document.documentElement;
+  return null;
 }
+
+export const scroller = (el: Element): Element => scrollParent(el) ?? document.scrollingElement ?? document.documentElement;
 
 // `card` is a canvas card's text, which scrolls though its style hides that.
 // The canvas draws it scaled, and scrollTop is not.

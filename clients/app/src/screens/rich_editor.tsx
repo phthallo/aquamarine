@@ -44,6 +44,7 @@ import type { Action } from "../actions/action";
 import { imageActions } from "../editor/image_view";
 import { signalPer } from "../signal_per";
 import { isMac, keyLabel, keysOf } from "../shortcuts";
+import { scrollParent } from "../lib/glide";
 import "../styles/later/note_editor.css";
 import "prosemirror-view/style/prosemirror.css";
 import "../styles/docked_toolbar.css";
@@ -118,13 +119,6 @@ function linkTriggers(source: ReferenceSource, open: (v: RichView) => void): Ins
 const PAUSE_MS = 300;
 const PAUSE_WAIT_MS = 2000;
 const REFUSED_MS = 5000;
-
-function scrollParent(el: HTMLElement): HTMLElement | null {
-  for (let at = el.parentElement; at; at = at.parentElement) {
-    if (/auto|scroll/.test(getComputedStyle(at).overflowY) && at.scrollHeight > at.clientHeight) return at;
-  }
-  return null;
-}
 
 // Edit mode: the page formatted as it reads, edited in place. The
 // frontmatter is not part of the editor; the property fields above edit it.

@@ -6,6 +6,7 @@ import { listText } from "../live_list";
 import { markerWidth, shares, widthDigits, withWidth } from "../columns";
 import { nextTask } from "../next_task";
 import { draggable, dropTarget, type Payload } from "../dnd";
+import { scroller } from "../lib/glide";
 
 // Moving blocks in the rich editor. What moves is a block of the page, of a
 // column, of a callout or of a quote, or one item of a list. A move puts
@@ -318,15 +319,6 @@ function gripAt(top: Box, x: number, y: number): Grip | null {
     if (x >= left.rect.right - 2 && x <= right.rect.left + 2) return { layout: top.pos, index: i, left, right, row: top.rect };
   }
   return null;
-}
-
-// The element that scrolls the page the editor is on.
-function scroller(host: HTMLElement): Element {
-  const doc = host.ownerDocument;
-  for (let el = host.parentElement; el; el = el.parentElement) {
-    if (/auto|scroll/.test(doc.defaultView!.getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight) return el;
-  }
-  return doc.scrollingElement ?? doc.documentElement;
 }
 
 function label(node: Node) {
