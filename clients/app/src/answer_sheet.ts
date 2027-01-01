@@ -141,6 +141,11 @@ export function pressed(sheet: AnswerSheet, press: SheetPress, at: number): Answ
   return { ...sheet, v, dismissed: press.dismissed };
 }
 
+// An agent's question in a channel has a sheet too, which is no run's: its presses
+// stay on this device until they are sent (channel_sheet.ts).
+export interface Held extends AiRun { sheet: () => AnswerSheet; pressed: (press: SheetPress) => void }
+export const held = (run: AiRun) => ("pressed" in run ? run as Held : undefined);
+
 export const sheetIn = (run: AiRun) => run.blocks?.find((b): b is AnswerSheet => b.type === "sheet");
 
 // As the server last answered it.
@@ -151,6 +156,8 @@ export function sheetSent(store: Store, run: AiRun): AnswerSheet | undefined {
 
 // The sheet of a run as it is now, with the presses that wait to be sent.
 export function sheetNow(store: Store, run: AiRun): AnswerSheet | undefined {
+  const own = held(run);
+  if (own) return own.sheet();
   const sheet = sheetSent(store, run);
   // A press of this device counts as newer also when its clock is behind.
   const at = (now: AnswerSheet, press: SheetPress, at: number) => ("part" in press ? Math.max(at, (now.picks?.[press.part]?.at ?? 0) + 1) : at);
@@ -158,9 +165,10 @@ export function sheetNow(store: Store, run: AiRun): AnswerSheet | undefined {
 }
 
 type Sent = SheetPress extends infer P ? (P extends { id: string } ? Omit<P, "id"> : never) : never;
-export function press(store: Store, run: string, sent: Sent) {
-  const id = crypto.randomUUID();
-  store.pressSheet(run, { ...sent, id } as SheetPress);
+export function press(store: Store, run: AiRun, sent: Sent) {
+  const id = crypto.randomUUID(), one = { ...sent, id } as SheetPress, own = held(run);
+  if (own) own.pressed(one);
+  else store.pressSheet(run.id, one);
   return id;
 }
 
@@ -257,7 +265,7 @@ export async function addTasks(store: Store, run: AiRun) {
     // What another device or a press did meanwhile counts.
     const sheet = sheetNow(store, run)!, read = readSheet(sheet), items = read ? toAdd(sheet, read) : [];
     if (!read || !items.length) return;
-    press(store, run.id, { add: Object.fromEntries(items.map((i) => [i.id, roundOf(sheet, i.id)])) });
+    press(store, run, { add: Object.fromEntries(items.map((i) => [i.id, roundOf(sheet, i.id)])) });
     for (const item of items) {
       const uid = taskId(item, roundOf(sheet, item.id));
       const { id } = await store.createTask(taskOf(store, sheet, read, item, names), [], uid);
@@ -310,7 +318,7 @@ export async function takeBackTasks(store: Store, run: AiRun) {
   try {
     const { generation } = store, names = await namesIn(store, [sheet]), read = readSheet(sheet);
     if (!read || store.stale(generation)) return;
-    const remove = (ids: string[]) => { if (ids.length) press(store, run.id, { remove: Object.fromEntries(ids.map((id) => [id, roundOf(sheet, id)])) }); };
+    const remove = (ids: string[]) => { if (ids.length) press(store, run, { remove: Object.fromEntries(ids.map((id) => [id, roundOf(sheet, id)])) }); };
     const tasks = batch.flatMap((id) => {
       const item = read.list?.items.find((i) => i.id === id);
       if (!item) return [];

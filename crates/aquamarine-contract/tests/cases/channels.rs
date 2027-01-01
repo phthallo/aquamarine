@@ -51,6 +51,7 @@ pub const CASES: &[Case] = &[
         found_by_member,
     ),
     case("channels/finished-work-has-its-own-records", own_records),
+    case("channels/a-sheet-is-sent-as-it-was-seen", sheet_sent),
     case("channels/a-choice-and-a-call-at-once", choice_at_once),
     case(
         "channels/an-orchestrator-and-a-changed-task",
@@ -1528,6 +1529,129 @@ fn own_records(env: &Env) -> Outcome {
     ws.get("/needs")?
         .same("/items/0/checks/0/records/0/title", json!("Buy gloves"))
         .map(|_| ())
+}
+
+/// A sheet that an agent changed isn't answered by what the member saw before, and
+/// what they picked reaches the agent once, in its words, unless it was undone.
+fn sheet_sent(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let agent = ws.scoped(CHANGES)?;
+    let day = |days| (chrono::Utc::now() + chrono::TimeDelta::days(days)).date_naive();
+    let sheet = |table: &str, last: i64| {
+        json!({ "title": "Plant fair",
+            "choice": { "question": "Which day?", "options": [{ "date": day(8) }, { "date": day(last) }] },
+            "list": { "title": "Bring", "items": [
+                { "text": table, "names": ["Sam", "Priya"], "question": "Who brings the table?" },
+                { "text": "Labels", "names": ["Sam", "Priya"], "question": "Who writes them?" } ] },
+            "tasks": { "days_before": 1 } })
+    };
+    let ask = |more: Value| {
+        let all = json!({ "action": "ask", "channel": "general", "session": "a",
+            "question": "Is this right?", "reason": "I order on Friday", "choices": ["Use this plan"] });
+        with(all, more)
+    };
+    // All that the assistant's sheet refuses, and names that look the same.
+    for (bad, why) in [
+        (json!({ "title": "Plant fair" }), "needs a title"),
+        (sheet("Table", -3), "has passed"),
+        (
+            json!({ "title": "Fair", "list": { "title": "Bring", "items": [
+            { "text": "Table", "names": ["Sam", "Ѕam"] }] } }),
+            "look different",
+        ),
+    ] {
+        refused(
+            &ws,
+            &agent,
+            "channel_ask",
+            ask(json!({ "sheet": bad })),
+            why,
+        )?;
+    }
+    let first = tool(
+        &ws,
+        &agent,
+        "channel_ask",
+        ask(json!({ "sheet": sheet("Table", 9) })),
+    )?;
+    let id = first["question"].as_str().ok_or("no question")?;
+    let now = || -> Result<Value, String> {
+        Ok(ws.get("/channels/questions")?.at("/questions/0").clone())
+    };
+    let seen = now()?;
+    if !seen["sheet"]["tasks"].is_null() {
+        return Err(format!("the sheet has {}", excerpt(&seen["sheet"])));
+    }
+    let name = |q: &Value, n: usize| q["sheet"]["list"]["items"][n].clone();
+    let (table, sam) = (name(&seen, 0), name(&seen, 0)["names"][0]["id"].clone());
+    let table = table["id"].as_str().ok_or("no thing")?;
+    let old = seen["sheet"]["choice"]["options"][1]["id"].clone();
+    let choose = |version: &Value, picks: Value| {
+        let body = json!({ "version": version, "choice": 0, "picks": picks });
+        reply(env, &ws, &ws.token, id, body)
+    };
+
+    // The agent sends another sheet: what stays keeps its id.
+    let other = with(
+        json!({ "id": id }),
+        json!({ "sheet": sheet("Table", 10), "action": "ask", "session": "a" }),
+    );
+    refused(
+        &ws,
+        &agent,
+        "channel_ask",
+        with(other.clone(), json!({ "session": "b" })),
+        "no waiting question",
+    )?;
+    tool(&ws, &agent, "channel_ask", other)?;
+    choose(&seen["version"], json!({ table: sam }))?.same("/code", json!("moved_on"))?;
+    let seen = now()?;
+    if name(&seen, 0)["id"] != json!(table) || name(&seen, 0)["names"][0]["id"] != sam {
+        return Err("a thing that stayed has another id".into());
+    }
+    choose(&seen["version"], json!({ "choice": old }))?.status(422)?;
+    choose(&seen["version"], json!({ table: "p99" }))?.status(422)?;
+
+    choose(&seen["version"], json!({ table: sam }))?.status(201)?;
+    undo(&ws, id)?.ok()?;
+    let wait = json!({ "session": "a", "seconds": 1 });
+    let heard = tool(&ws, &agent, "channel_wait", wait.clone())?;
+    if !texts(&heard).is_empty() {
+        return Err(format!("the agent heard {}", excerpt(&heard)));
+    }
+    let seen = now()?;
+    choose(&seen["version"], json!({ table: sam }))?.status(201)?;
+    let heard = tool(&ws, &agent, "channel_wait", wait.clone())?;
+    let message = &heard["messages"][0];
+    let picks = json!([{ "thing": "Table", "question": "Who brings the table?", "answer": "Sam" }]);
+    if message["picks"] != picks || message["open"] != json!(["Which day?", "Who writes them?"]) {
+        return Err(format!("the agent heard {}", excerpt(message)));
+    }
+    let again = tool(&ws, &agent, "channel_wait", wait)?;
+    if !texts(&again).is_empty() {
+        return Err("the picks came twice".into());
+    }
+
+    // A plan keeps its card when only its sheet changes, and whoever reads its text
+    // isn't told that anything is picked.
+    let garden = project(&ws)?;
+    let task = next_task(&ws, &garden, "Plan the stall")?;
+    let take = json!({ "action": "claim", "task": task, "session": "a" });
+    let claim = tool(&ws, &agent, "tasks_claim", take)?["claim"].clone();
+    let plan = |days| {
+        json!({ "action": "plan", "claim": claim, "session": "a", "text": "I book the stall",
+            "needs_ok": "Pay $35", "sheet": sheet("Table", days) })
+    };
+    let first = tool(&ws, &agent, "tasks_claim", plan(9))?["message_id"].clone();
+    if tool(&ws, &agent, "tasks_claim", plan(10))?["message_id"] != first {
+        return Err("the same plan got another card".into());
+    }
+    let read = ws.get(&format!("/channels/{garden}/messages"))?;
+    let text = read.at("/messages/0/text").as_str().unwrap_or_default();
+    match text.contains("Which day?") && text.contains("Who brings the table? Sam or Priya") {
+        true => Ok(()),
+        false => Err(format!("the plan reads {text}")),
+    }
 }
 
 /// Only the member whose agents they are has a plan's step and finished work in

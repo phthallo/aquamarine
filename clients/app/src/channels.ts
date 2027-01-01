@@ -10,7 +10,7 @@ import { underLock } from "./capture";
 import { change, refreshNeeds } from "./needs";
 import { errorText } from "./notify";
 import { isLocal, type Store } from "./store";
-import type { Task } from "./types";
+import type { AnswerSheet, Task } from "./types";
 
 export const GENERAL = "general";
 export const MAX_CHARS = 8000;
@@ -20,6 +20,7 @@ const ASK_MS = 15_000;
 const MISSED_PAGES = 4;
 // Asks this often whether an agent still waits or runs subagents, as nothing says that it stopped.
 const WAITS_MS = 45_000;
+const PICKS_MS = 8 * 864e5;
 
 // `id`: the project's, or "general".
 export interface Channel { id: string; project_id: string | null; name: string; on: boolean; read_only: boolean; last_number: number; unread: number }
@@ -52,8 +53,9 @@ export interface Answer { id: string; name: string; user_id: string | null; text
 // `first`: the orchestrator that has it before that member. `undo`: this member can take the answer back.
 // `kind`: a plan is one too, with the step in `reason` that its agent leaves out
 // until its own member approves it. An older server says nothing.
+// `sheet`: parts that the member fills, sent with a choice (channel_sheet.ts).
 export interface Question {
-  id: string; kind?: "question" | "plan"; at: string; channel: string; thread: string | null; task?: Pick<MessageTask, "id" | "title"> | null; agent: string; member?: string; user_id?: string; agent_id?: string | null; text: string; reason: string; choices: string[]; facts?: string[] | null; suggested: number | null;
+  id: string; kind?: "question" | "plan"; at: string; channel: string; thread: string | null; task?: Pick<MessageTask, "id" | "title"> | null; agent: string; member?: string; user_id?: string; agent_id?: string | null; text: string; reason: string; choices: string[]; facts?: string[] | null; sheet?: AnswerSheet | null; suggested: number | null;
   standing: Standing | null; blocked: boolean; state: "waiting" | "answered" | "withdrawn" | "left" | "expired" | "deleted" | "archived" | "off"; version: number;
   for_you: boolean; first?: string | null; undo: boolean; answer: Answer | null;
 }
@@ -512,6 +514,9 @@ export class Channels {
   // What is typed to send the work on `task` back, or to refuse a plan for it.
   words(channel: string, task: string) { return this.draft(channel, `${task}/reply`); }
 
+  // What the member pressed on the sheet of a question and didn't send.
+  picked(q: Question) { return this.draft(q.channel, `${q.id}/picks`); }
+
   // What changed on the questions since they were last asked for.
   private async askQuestions() {
     const found = await this.store.api.get<{ at: string; questions: Question[] }>("/channels/questions", { since: this.questionsAt }).catch(() => null);
@@ -523,6 +528,8 @@ export class Channels {
       // the words for finished work do.
       for (const [place, { draft }] of [...this.drafts]) {
         const [, id, answer] = place.split("/");
+        // No question waits that long.
+        if (answer === "picks" && Date.parse(untrack(draft[0]).slice(0, 24)) < Date.now() - PICKS_MS) draft[1]("");
         const question = answer === "answer" && !this.typed.has(place) && untrack(draft[0]).trim() ? untrack(() => this.question(id!)) : undefined;
         if (question && question.state !== "waiting") this.moveWords(draft, this.draft(question.channel, question.thread ?? question.id));
       }
@@ -538,7 +545,8 @@ export class Channels {
   async answer(question: Question, reply: Reply, seen?: string) {
     const [, refuse] = this.notSent(question.id);
     try {
-      this.hear(await this.store.api.post<Question>(`/channels/questions/${question.id}/answer`, { ...reply, version: question.version, request_id: crypto.randomUUID(), ...(seen && { task_version: seen }) }));
+      const picks = "choice" in reply ? await picksOf(this, question) : undefined;
+      this.hear(await this.store.api.post<Question>(`/channels/questions/${question.id}/answer`, { ...reply, ...(picks && { picks }), version: question.version, request_id: crypto.randomUUID(), ...(seen && { task_version: seen }) }));
       batch(() => {
         refuse(null);
         if (untrack(this.replying[0])?.id === question.id) this.replying[1](null);
@@ -777,6 +785,9 @@ export class Channels {
     });
   }
 }
+
+// What an answer to a question with a sheet sends beside the choice.
+export const picksOf = async (channels: Channels, q: Question) => (q.sheet ? (await import("./channel_sheet")).picks(channels, q) : undefined);
 
 const open = new WeakMap<Store, Channels>();
 

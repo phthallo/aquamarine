@@ -1322,7 +1322,7 @@ function AskedInChannel(props: { store: Store; question: RemoteQuestion; go: Pic
       ref: (el) => { keyed(key)(el); setCard(el); },
       where: <p class="ask-where"><Button variant="link" tone="quiet" onClick={() => props.go.go(`channels/${question().channel}/thread/${question().thread ?? id}`)}>{where()}</Button></p>,
       gone, discard: () => { reply.drop(); dropRemoteQuestion(id); },
-      said: () => trayAnswering()?.id === id, boxed: () => !needs.compact(), answer
+      said: () => trayAnswering()?.id === id, boxed: () => !needs.compact(), show: () => showCard(key), answer
     }} />
   );
 }
@@ -1347,6 +1347,7 @@ function OfChannel(props: { store: Store; nav: Nav; id: string }) {
       ref: (el) => { keyed(props.id)(el); setCard(el); },
       get where() { return first.channel === GENERAL ? "General" : store().projects.get(first.channel)?.name ?? "Channel"; },
       get primary() { return !needs.compact(); },
+      show: () => showCard(props.id),
       done: ({ text, undo, undoes }) => needs.decided(props.id)(text, undo, undoes)
     }} />
   );

@@ -738,7 +738,7 @@ function MessageView(props: { store: Store; channels: Channels; onReply: (questi
         <Show when={question()} fallback={
           <Show when={props.message.brief} fallback={
             // A choice is the asking agent's words, so it is only text.
-            <Show when={props.message.picked} fallback={<Text text={props.message.text} names={props.message.mentions} />}><p class="message-text prose">{props.message.text}</p></Show>
+            <Show when={props.message.picked} fallback={<Text text={props.message.text} names={props.message.mentions} />}><p class="message-text prose as-text">{props.message.text}</p></Show>
           }>{(brief) => <BriefView brief={brief()} short={!!props.onThread} />}</Show>
         }>{(question) => (
           <Show when={plan()} fallback={<QuestionCard store={props.store} channels={props.channels} question={question()} inThread={!props.onThread} onReply={() => props.onReply(question())} />}>

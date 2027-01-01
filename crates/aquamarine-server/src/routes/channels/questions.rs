@@ -31,6 +31,7 @@ use super::{
 use super::{lock, open, post};
 use super::{refuse_encrypted, refused, select, shown, tell};
 use crate::params::{self, Params};
+use crate::routes::ai::sheet;
 use crate::routes::sealed::CORE;
 use crate::{ApiError, AppState, auth, time};
 
@@ -173,6 +174,9 @@ pub(super) struct Question {
     /// As many as `choices`, some of them empty; none when no choice has one.
     facts: Option<Vec<String>>,
     suggested: Option<i16>,
+    /// Parts that the member fills, and what they picked (`ai/sheet.rs`).
+    sheet: Option<Value>,
+    picks: Option<Value>,
     standing: Option<Value>,
     pub(super) task: Option<Value>,
     blocked: bool,
@@ -200,7 +204,7 @@ fn rows(rest: &str) -> String {
          CASE WHEN m.author_kind = 'agent' THEN COALESCE((SELECT u.name FROM users u \
            WHERE u.id = q.for_id), '') ELSE m.author_name END AS member, \
          m.client, m.session, q.for_id, q.claim_id, q.question, \
-         q.reason, q.choices, q.facts, q.suggested, q.standing, q.task, q.version, q.asked_at, \
+         q.reason, q.choices, q.facts, q.suggested, q.sheet, q.picks, q.standing, q.task, q.version, q.asked_at, \
          q.blocked AND (EXISTS (SELECT 1 FROM sessions s WHERE s.id = q.sign_in_id) \
            OR EXISTS (SELECT 1 FROM users o WHERE o.id = q.sign_in_id AND o.is_agent)) AS blocked, \
          {} AS state, q.answer_id, a.body AS answer, a.number AS answer_number, \
@@ -215,6 +219,10 @@ fn rows(rest: &str) -> String {
 }
 
 impl Question {
+    fn is_of(&self, who: &Who) -> bool {
+        self.asker == Some(who.user) && self.client == who.client && self.session == who.session
+    }
+
     /// For the app of `viewer`, which has the card.
     fn json(&self, viewer: Uuid, zone: Tz) -> Value {
         let mut question = self.fields(zone);
@@ -232,7 +240,7 @@ impl Question {
             .task_id
             .map(|id| json!({ "id": id, "title": self.title }));
         let answer = self.answer_id.map(|id| {
-            json!({
+            let mut answer = json!({
                 "id": id,
                 "name": self.answered_name,
                 "user_id": self.answered_by,
@@ -240,7 +248,12 @@ impl Question {
                 "picked": self.picked == Some(true),
                 "dismissed": self.picked.is_none(),
                 "at": self.answered_at.map(|at| time::json(at, zone)),
-            })
+            });
+            if let Some(picks) = &self.picks {
+                answer["picks"] = picks["picks"].clone();
+                answer["open"] = picks["open"].clone();
+            }
+            answer
         });
         json!({
             "id": self.id,
@@ -257,6 +270,7 @@ impl Question {
             "reason": self.reason,
             "choices": self.choices,
             "facts": self.facts,
+            "sheet": self.sheet.clone().map(sheet::shown),
             "suggested": self.suggested,
             "standing": self.standing,
             "blocked": self.blocked,
@@ -327,6 +341,7 @@ pub(super) async fn first_of(
                 "reason": q.reason,
                 "choices": q.choices,
                 "facts": q.facts,
+                "sheet": q.sheet.as_ref().map(sheet::plain),
                 "until": time::json(q.asked_at + FIRST_FOR, zone),
             })
         })
@@ -697,6 +712,56 @@ fn lines(sent: Option<&Value>) -> Vec<String> {
     all.map(|one| line(&params::to_s(one))).collect()
 }
 
+/// The sheet of a call, if it has one.
+fn sheet_in(args: &Map<String, Value>, zone: Tz) -> Result<Option<Value>, String> {
+    let Some(sent) = args.get("sheet").filter(|sheet| !sheet.is_null()) else {
+        return Ok(None);
+    };
+    let new = sheet::sent(sent, zone).map_err(|why| format!("In `sheet`: {why}."))?;
+    for names in sheet::names(&new) {
+        let mut different: Vec<String> = names.iter().map(|name| looks(name)).collect();
+        different.sort();
+        different.dedup();
+        if different.len() < names.len() || different.iter().any(String::is_empty) {
+            return Err("In `sheet`: the `names` of a thing must look different.".into());
+        }
+    }
+    Ok(Some(new))
+}
+
+/// What an app or an agent that knows no questions shows of one.
+fn asked_words(
+    (question, reason): (&str, &str),
+    choices: &[String],
+    facts: Option<&Vec<String>>,
+    sheet: Option<&Value>,
+) -> String {
+    let mut body = format!("{question}\n\n{reason}\n");
+    if let Some(sheet) = sheet {
+        body.push_str(&format!("\n{}\n", sheet::words(sheet)));
+    }
+    for (n, choice) in choices.iter().enumerate() {
+        body.push_str(&format!("\n{}. {choice}", n + 1));
+        let fact = facts.map_or("", |facts| &facts[n]);
+        if !fact.is_empty() {
+            body.push_str(&format!(": {fact}"));
+        }
+    }
+    body
+}
+
+/// The same of a plan.
+fn plan_words(plan: &str, needs_ok: &str, sheet: Option<&Value>) -> String {
+    let mut body = format!("Plan: {plan}");
+    if !needs_ok.is_empty() {
+        body.push_str(&format!("\n\nWaits for approval: {needs_ok}"));
+    }
+    if let Some(sheet) = sheet {
+        body.push_str(&format!("\n\n{}", sheet::words(sheet)));
+    }
+    body
+}
+
 /// A question as an agent sent it.
 pub(crate) struct Ask {
     draft: Draft,
@@ -705,6 +770,7 @@ pub(crate) struct Ask {
     choices: Vec<String>,
     facts: Option<Vec<String>>,
     suggested: Option<i16>,
+    sheet: Option<Value>,
     standing: Option<Value>,
     blocked: bool,
     /// Only the member may decide, so the orchestrator doesn't get it first.
@@ -712,7 +778,7 @@ pub(crate) struct Ask {
 }
 
 impl Ask {
-    pub(crate) fn new(args: &Map<String, Value>) -> Result<Self, ApiError> {
+    pub(crate) fn new(args: &Map<String, Value>, zone: Tz) -> Result<Self, ApiError> {
         let text = |of: Option<&Value>| of.map(|v| line(&params::to_s(v))).unwrap_or_default();
         let question = text(args.get("question"));
         if question.is_empty() {
@@ -728,11 +794,15 @@ impl Ask {
             ));
         }
         let reason = short(reason, "`reason`", MAX_REASON)?;
+        let sheet = sheet_in(args, zone).map_err(|why| nothing(&why))?;
+        let sheet = sheet.map(|new| sheet::in_place_of(&Value::Null, new));
         let choices = lines(args.get("choices"));
+        // The sheet has what there is to choose.
+        let fewest = if sheet.is_some() { 1 } else { 2 };
         let mut different: Vec<String> = choices.iter().map(|c| looks(c)).collect();
         different.sort();
         different.dedup();
-        if !(2..=4).contains(&choices.len())
+        if !(fewest..=4).contains(&choices.len())
             || different.len() < choices.len()
             || different.iter().any(String::is_empty)
         {
@@ -794,15 +864,8 @@ impl Ask {
             }
             None => None,
         };
-        // What an app or an agent that knows no questions shows.
-        let mut body = format!("{question}\n\n{reason}\n");
-        for (n, choice) in choices.iter().enumerate() {
-            body.push_str(&format!("\n{}. {choice}", n + 1));
-            let fact = facts.as_ref().map_or("", |facts| &facts[n]);
-            if !fact.is_empty() {
-                body.push_str(&format!(": {fact}"));
-            }
-        }
+        let about = (question.as_str(), reason.as_str());
+        let body = asked_words(about, &choices, facts.as_ref(), sheet.as_ref());
         let mut draft = Draft::new(
             &body,
             args.get("thread"),
@@ -818,6 +881,7 @@ impl Ask {
             choices,
             facts,
             suggested,
+            sheet,
             standing,
             blocked: args.get("blocked").and_then(params::boolean) == Some(true),
             to_person: args.get("to_person").and_then(params::boolean) == Some(true),
@@ -1002,9 +1066,9 @@ pub(crate) async fn ask(
     sqlx::query(
         "INSERT INTO channel_questions (message_id, account_id, for_id, sign_in_id, claim_id, \
          question, reason, choices, suggested, standing, task, blocked, asked_at, changed_at, \
-         for_client, first_user, first_session, first_agent, facts) VALUES ($1, $2, $3, $4, $5, $6, $7, \
+         for_client, first_user, first_session, first_agent, facts, sheet) VALUES ($1, $2, $3, $4, $5, $6, $7, \
          $8, $9, $10, $11, $12, $13, $13, COALESCE($14, ''), CASE WHEN $14 IS NOT NULL THEN $3 END, \
-         $15, $16, $17)",
+         $15, $16, $17, $18)",
     )
     .bind(id)
     .bind(account)
@@ -1023,8 +1087,71 @@ pub(crate) async fn ask(
     .bind(first_session)
     .bind(first_agent)
     .bind(ask.facts)
+    .bind(ask.sheet)
     .execute(&mut *conn)
     .await?;
+    asked(conn, account, id, zone).await
+}
+
+/// Puts `new` on the question or plan `id`, which the caller has locked, in place
+/// of its sheet. An answer to what the member saw before isn't taken then.
+async fn put_sheet(
+    conn: &mut PgConnection,
+    account: Uuid,
+    question: &Question,
+    new: Value,
+) -> Result<(), sqlx::Error> {
+    let old = question.sheet.clone().unwrap_or_default();
+    let mut new = sheet::in_place_of(&old, new);
+    new["v"] = old["v"].clone();
+    if new == old {
+        return Ok(());
+    }
+    new["v"] = json!(old["v"].as_i64().unwrap_or_default() + 1);
+    let about = (question.question.as_str(), question.reason.as_str());
+    let body = match question.kind.as_str() {
+        "plan" => plan_words(about.0, about.1, Some(&new)),
+        _ => asked_words(
+            about,
+            &question.choices,
+            question.facts.as_ref(),
+            Some(&new),
+        ),
+    };
+    sqlx::query(
+        "WITH words AS (UPDATE channel_messages SET body = $3 WHERE id = $1) \
+         UPDATE channel_questions SET sheet = $2, version = version + 1, changed_at = $4 \
+         WHERE message_id = $1",
+    )
+    .bind(question.id)
+    .bind(new)
+    .bind(body)
+    .bind(time::now())
+    .execute(&mut *conn)
+    .await?;
+    tell_of(conn, account, &[question.id]).await
+}
+
+/// Puts the sheet of `args` on the waiting question `id` of `who`, after [`lock`].
+pub(crate) async fn change_sheet(
+    conn: &mut PgConnection,
+    account: Uuid,
+    who: &Who,
+    id: Uuid,
+    args: &Map<String, Value>,
+    zone: Tz,
+) -> Result<Value, ApiError> {
+    let none = || nothing("You have no waiting question with this id.");
+    let new = sheet_in(args, zone).map_err(|why| nothing(&why))?;
+    let new =
+        new.ok_or_else(|| nothing("Send `sheet` with `id`, or a new question without `id`."))?;
+    let found = one(conn, account, id).await?.filter(|q| q.is_of(who));
+    let channel = found.ok_or_else(none)?.project_id;
+    open(conn, account, &key(channel), true).await?;
+    lock_own(conn, account, who).await?;
+    let question = one(conn, account, id).await?;
+    let question = question.filter(|q| q.state == "waiting" && q.kind == "question");
+    put_sheet(conn, account, &question.ok_or_else(none)?, new).await?;
     asked(conn, account, id, zone).await
 }
 
@@ -1052,10 +1179,11 @@ pub(crate) struct Plan {
     draft: Draft,
     text: String,
     needs_ok: String,
+    sheet: Option<Value>,
 }
 
 impl Plan {
-    pub(crate) fn new(args: &Map<String, Value>) -> Result<Self, ApiError> {
+    pub(crate) fn new(args: &Map<String, Value>, zone: Tz) -> Result<Self, ApiError> {
         let text = |name: &str, most: usize| {
             let text = line(&args.get(name).map(params::to_s).unwrap_or_default());
             if text.chars().count() > most {
@@ -1070,16 +1198,24 @@ impl Plan {
             return Err(refused("Nothing was changed. Send `text`: your plan."));
         }
         let needs_ok = text("needs_ok", MAX_NEEDS_OK)?;
-        let mut body = format!("Plan: {plan}");
-        if !needs_ok.is_empty() {
-            body.push_str(&format!("\n\nWaits for approval: {needs_ok}"));
+        let sheet = sheet_in(args, zone);
+        let sheet = sheet.map_err(|why| refused(format!("Nothing was changed. {why}")))?;
+        if sheet.is_some() && needs_ok.is_empty() {
+            return Err(refused(
+                "Nothing was changed. Send `needs_ok` with `sheet`: the step that waits for it.",
+            ));
         }
+        // Its words need the ids, without which it looks picked.
+        let first = sheet.clone();
+        let first = first.map(|new| sheet::in_place_of(&Value::Null, new));
+        let body = plan_words(&plan, &needs_ok, first.as_ref());
         let mut draft = Draft::new(&body, None, None, args.get("request_id"))?;
         draft.names_nobody = true;
         Ok(Self {
             draft,
             text: plan,
             needs_ok,
+            sheet,
         })
     }
 }
@@ -1104,6 +1240,7 @@ pub(super) async fn plan(
         mut draft,
         text,
         needs_ok,
+        sheet,
     } = plan;
     let waits = !needs_ok.is_empty();
     let note = if waits {
@@ -1113,6 +1250,28 @@ pub(super) async fn plan(
     };
     let said = |id: Uuid| json!({ "claim": claim, "message_id": id, "waits": waits, "note": note });
     hold(conn, channel).await?;
+    if let Some(new) = &sheet {
+        // The same plan with another sheet stays the plan that the member fills.
+        let same: Option<Uuid> = sqlx::query_scalar(
+            "SELECT message_id FROM channel_questions WHERE account_id = $1 AND claim_id = $2 \
+             AND kind = 'plan' AND question = $3 AND reason = $4 \
+             AND answer_id IS NULL AND ended_at IS NULL FOR UPDATE",
+        )
+        .bind(account)
+        .bind(claim)
+        .bind(&text)
+        .bind(&needs_ok)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let same = match same {
+            Some(id) => one(conn, account, id).await?,
+            None => None,
+        };
+        if let Some(plan) = same.filter(|plan| plan.state == "waiting") {
+            put_sheet(conn, account, &plan, new.clone()).await?;
+            return Ok(said(plan.id));
+        }
+    }
     let last: Option<(Uuid, String, bool)> = sqlx::query_as(
         "SELECT m.id, m.body, q.answer_id IS NULL AND q.ended_at IS NULL FROM channel_messages m \
          LEFT JOIN channel_questions q ON q.message_id = m.id \
@@ -1146,8 +1305,8 @@ pub(super) async fn plan(
     if waits {
         sqlx::query(
             "INSERT INTO channel_questions (message_id, account_id, kind, for_id, sign_in_id, \
-             claim_id, question, reason, choices, task, blocked, asked_at, changed_at) \
-             VALUES ($1, $2, 'plan', $3, $4, $5, $6, $7, $8, $9, false, $10, $10)",
+             claim_id, question, reason, choices, task, blocked, asked_at, changed_at, sheet) \
+             VALUES ($1, $2, 'plan', $3, $4, $5, $6, $7, $8, $9, false, $10, $10, $11)",
         )
         .bind(id)
         .bind(account)
@@ -1159,6 +1318,7 @@ pub(super) async fn plan(
         .bind(vec![APPROVED])
         .bind(task)
         .bind(time::now())
+        .bind(sheet.map(|new| sheet::in_place_of(&Value::Null, new)))
         .execute(&mut *conn)
         .await?;
     }
@@ -1175,10 +1335,7 @@ pub(crate) async fn withdraw(
     id: Uuid,
     zone: Tz,
 ) -> Result<Result<Value, ApiError>, ApiError> {
-    let own = |q: &Question| {
-        q.asker == Some(who.user) && q.client == who.client && q.session == who.session
-    };
-    let found = one(conn, account, id).await?.filter(own);
+    let found = one(conn, account, id).await?.filter(|q| q.is_of(who));
     let channel = found.ok_or_else(|| refused(NOT_YOURS))?.project_id;
     open(conn, account, &key(channel), true).await?;
     lock_own(conn, account, who).await?;
@@ -1391,7 +1548,7 @@ pub(super) async fn answered(
 }
 
 /// `POST /channels/questions/:id/answer` with `choice` (its place), `text` or
-/// `dismiss`, the `version` that the member saw and a `request_id`: 201 with the
+/// `dismiss`, with `choice` also `picks` from its sheet, a value by its part, the `version` that the member saw and a `request_id`: 201 with the
 /// question, or 200 for a request sent again. 409 with a `code` and the question
 /// as it is now when it was answered, ended or moved on, and when its task
 /// changed since it was asked, unless `task_version` is the task that the member
@@ -1449,6 +1606,7 @@ async fn answer(
     }
     let dismiss = params.get("dismiss").and_then(params::boolean) == Some(true);
     let choice = params.get("choice").and_then(params::integer);
+    let mut picks = None;
     let (text, picked) = if dismiss {
         if question.for_id != who.user {
             return Err(ApiError::forbidden(
@@ -1460,7 +1618,15 @@ async fn answer(
         let picked = usize::try_from(choice).ok();
         let picked = picked.and_then(|n| question.choices.get(n));
         let picked = picked.ok_or_else(|| refused("This question has no such choice."))?;
-        (picked.clone(), Some(true))
+        let mut text = picked.clone();
+        if let Some(asked) = &question.sheet {
+            let sent = params.get("picks").cloned().unwrap_or_default();
+            let sent = sheet::picked(asked, &sent, ctx.zone);
+            let sent = sent.map_err(|why| params::invalid(&[why.into()]))?;
+            text = format!("{text}\n{}", sheet::picked_words(&sent));
+            picks = Some(sent);
+        }
+        (text, Some(true))
     } else {
         (params.text("text"), Some(false))
     };
@@ -1485,6 +1651,13 @@ async fn answer(
     let message = message["id"].as_str().and_then(|id| id.parse().ok());
     let message: Uuid = message.ok_or_else(ApiError::internal)?;
     answered(&mut tx, id, message, picked).await?;
+    if picks.is_some() {
+        sqlx::query("UPDATE channel_questions SET picks = $2 WHERE message_id = $1")
+            .bind(id)
+            .bind(picks)
+            .execute(&mut *tx)
+            .await?;
+    }
     let question = one(&mut tx, account, id).await?;
     let question = question.ok_or_else(ApiError::not_found)?;
     tx.commit().await?;
@@ -1537,7 +1710,7 @@ async fn undo(
     // A claim that ran out after the answer is held again, but not once its
     // agent was told that it is over.
     sqlx::query(
-        "UPDATE channel_questions SET answer_id = NULL, picked = NULL, answered_at = NULL, \
+        "UPDATE channel_questions SET answer_id = NULL, picked = NULL, picks = NULL, answered_at = NULL, \
          changed_at = $2, version = version + 1, claim_id = (SELECT id FROM task_claims \
            WHERE id = claim_id AND NOT told) WHERE message_id = $1",
     )

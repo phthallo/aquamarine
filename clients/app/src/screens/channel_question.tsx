@@ -1,4 +1,4 @@
-import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, on, Show, type JSX } from "solid-js";
+import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, lazy, on, Show, Suspense, type JSX } from "solid-js";
 import { Button } from "~/ui/button";
 import { forYou, type Channels, type Question, type Refused, type Reply, type Standing, type TaskChange } from "../channels";
 import { timeOf } from "../claims";
@@ -14,6 +14,17 @@ import type { Task } from "../types";
 import { COLUMNS } from "../views/task_views";
 import "../styles/channel_cards.css";
 import "../styles/channel_question.css";
+
+const ChannelSheet = lazy(() => import("./channel_sheet"));
+
+// The press on a card's button comes after the arrow keys picked on its sheet,
+// which the sheet takes once the focus leaves them.
+export const leaveSheet = (card: HTMLElement) => { if (document.activeElement?.closest(".answer-sheet") && card.contains(document.activeElement)) card.focus({ preventScroll: true }); };
+
+// The parts of a question or a plan that the member fills.
+export const SheetOn = (props: { store: Store; channels: Channels; question: Question; open: (open: boolean) => void }) => (
+  <Show when={props.question.sheet}><Suspense><ChannelSheet {...props} /></Suspense></Show>
+);
 
 const OVER: Partial<Record<Question["state"], string>> = {
   withdrawn: "Withdrawn", expired: "No answer in 7 days", deleted: "The task was deleted", left: "The agent’s member left"
@@ -61,7 +72,8 @@ export function WhereItStands(props: { standing: Standing; from?: string }) {
 // What differs in Needs you, where the card is one of its cards and goes once
 // it is answered. `where`: a link to its thread. `gone`: why it no longer waits,
 // while words are typed for it. `said`: the write box tells that, and why the
-// typed answer wasn't sent. `boxed`: the box is there without "Reply".
+// typed answer wasn't sent. `boxed`: the box is there without "Reply". Without it
+// there is no room for a sheet, and `show` opens the card where there is.
 export interface NeedCard {
   ref: (card: HTMLElement) => void;
   where: JSX.Element;
@@ -69,6 +81,7 @@ export interface NeedCard {
   discard: () => void;
   said: () => boolean;
   boxed: () => boolean;
+  show: () => void;
   answer: (reply: Reply, seen?: string) => Promise<unknown>;
 }
 
@@ -120,7 +133,7 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
     createEffect(on(drawn, () => { if (had && document.activeElement === document.body) (card.querySelector<HTMLElement>(".ask-done button") ?? card).focus({ preventScroll: true }); }));
   }
   const answer = (reply: Reply, seen?: string) => (above ? above.answer(reply, seen) : props.channels.answer(q(), reply, seen));
-  const send = (reply: Reply) => void during(() => (need ? need.answer(reply) : answer(reply)));
+  const send = (reply: Reply) => void (leaveSheet(card), during)(() => (need ? need.answer(reply) : answer(reply)));
   const anyway = async () => {
     const { reply, seen } = refused()!;
     if (need) return need.answer(reply, seen);
@@ -133,7 +146,10 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
   const facts = () => (q().facts?.some(Boolean) ? q().facts! : null);
   // Beside the timeline Needs you fills no button, and one that was pressed shows
   // that instead.
-  const filled = (n: number) => n === q().suggested && !chosen(n) && (!need || need.boxed());
+  const filled = (n: number) => (n === q().suggested || (!!q().sheet && q().choices.length === 1)) && !chosen(n) && (!need || need.boxed()) && !(q().sheet && open());
+  const [open, setOpen] = createSignal(true);
+  // Beside the timeline the card leads to the one with the sheet.
+  const away = () => !!q().sheet && !!need && !need.boxed();
   const named = (n: number) => (n === q().suggested ? `${q().choices[n]} (suggested)` : q().choices[n]);
   const choose = (n: number, i: number, factId?: string) => (
     <Button variant={filled(n) ? "default" : "outline"} size="sm" {...off()} data-key={i === 0 ? "a" : undefined} aria-pressed={chosen(n) ? "true" : undefined} aria-label={factId && `Choose ${named(n)}`} aria-describedby={factId} onClick={() => send({ choice: n })}>{factId ? "Choose" : named(n)}</Button>
@@ -173,7 +189,8 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
       }>
         {!above && about()}
         <Show when={!(need?.said() && "text" in (refused()?.reply ?? {})) && refused()}>{(refused) => line(() => refusedWords(store(), q(), refused()))}</Show>
-        <Show when={facts()}>{(facts) => (
+        <Show when={!away()}><SheetOn store={props.store} channels={props.channels} question={q()} open={setOpen} /></Show>
+        <Show when={!away() && facts()}>{(facts) => (
           <ul class="card-rows ask-rows">
             <For each={order()}>{(n, i) => {
               const factId = createUniqueId();
@@ -188,7 +205,8 @@ export function QuestionCard(props: { store: Store; channels: Channels; question
           </ul>
         )}</Show>
         <div class={own ? "needs-actions" : "ask-actions"}>
-          <Show when={!facts()}>{above ? <div class="ask-choices">{choices()}</div> : choices()}</Show>
+          <Show when={away()}><Button variant="outline" size="sm" data-key="a" onClick={() => need!.show()}>Answer</Button></Show>
+          <Show when={!away() && !facts()}>{above ? <div class="ask-choices">{choices()}</div> : choices()}</Show>
           <Show when={refused()?.changes}><Button variant="outline" size="sm" {...off()} onClick={() => void during(anyway)}>Send anyway</Button></Show>
           <Button variant="ghost" size="sm" {...off()} data-key="e" hidden={need?.boxed()} onClick={() => props.onReply()}>Reply</Button>
           <Show when={q().for_you}><Button variant="ghost" size="sm" {...off()} data-key="d" aria-describedby={titleId} onClick={() => send({ dismiss: true })}>Dismiss</Button></Show>
