@@ -828,7 +828,7 @@ function Waiting(props: NeedsProps) {
           <div class="needs-list" hidden={!wide() && cardShown()}>
             <Show when={cardKeys().length} fallback={<>
               <Show when={!open()}>{lastLine()}</Show>
-              <EmptyState title={overdueWords(store()) ?? "Nothing needs you"}>{putOffCount(store()) ? `${putOffCount(store())} back tomorrow` : undefined}</EmptyState>
+              <EmptyState size="line" title={overdueWords(store()) ?? "Nothing needs you"} action={putOffCount(store()) ? <span>{putOffCount(store())} back tomorrow</span> : undefined} />
             </>}>
               <NeedsBar clock={clock} count={cardKeys().length} />
               <ul class="needs-rows">

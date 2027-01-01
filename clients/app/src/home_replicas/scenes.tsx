@@ -137,7 +137,7 @@ function Needs(props: { cards: Card[] }) {
             <p class="needs-done"><span>{l().text}</span><Button variant="link" size="sm" tone="quiet" onClick={() => l().undo()}>Undo</Button></p>
           )}</Show>
         </div>
-        <Show when={cards().length ? open() : undefined} keyed fallback={<EmptyState title="Nothing needs you" />}>{(card) => (
+        <Show when={cards().length ? open() : undefined} keyed fallback={<EmptyState size="line" title="Nothing needs you" />}>{(card) => (
           <div class="needs-box">
             <section class="needs-card needs-set" data-need data-named={card.actions.length > 1 ? undefined : ""}>
               <ChangeSet label={title(card)} actions={card.actions} decide={(list, verb) => decide(card, list, verb)} layout="foot" ticks="quiet" primary results list={card.actions.length > 1}
@@ -288,7 +288,6 @@ const SCENE_CSS = `
 .needs-title { margin: 0; font-size: var(--text-base); font-weight: 600; }
 .scene-copy .needs { --needs-list: clamp(248px, 30cqi, 320px); }
 .scene-copy .needs-open { position: static; }
-.scene-copy .needs-open .empty-state { margin-top: 8px; }
 .scene-copy .doc { padding: 0; }
 .scene-copy .settings .group { margin-top: 2px; }
 @container (max-width: 520px) { .scene-copy .doc { padding: 14px 16px; } }

@@ -67,7 +67,7 @@ function LaterDay(props: { store: Store; nav: Nav; date: string; events: Calenda
   const free = createOpenRow(() => `${store().accountId} ${props.date}`, (open) => (open === LEFT ? due() : []).map((t) => t.id));
   return (
     <Show when={due().length} fallback={
-      <Show when={props.empty}><Button variant="outline" size="sm" class="self-start" onClick={() => props.nav.newTask({ due_on: props.date })}>Add a task</Button></Show>
+      <Show when={props.empty}><Button variant="link" tone="quiet" size="sm" class="self-start" onClick={() => props.nav.newTask({ due_on: props.date })}>Add a task</Button></Show>
     }>
       <ol class="tl" data-clock={store().timeFormat} ref={free.settle}>
         <QuietRow store={props.store} nav={props.nav} date={props.date} label="Without a time" count

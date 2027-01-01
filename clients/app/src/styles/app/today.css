@@ -198,7 +198,6 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-main .tl-now { padding: 8px 12px; }
   .tl-main .tl-now-title { font-size: var(--text-xl); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .tl-main .tl-now .tl-actions > :not(:first-child) { display: none; }
-  .tl-main .tl-empty :is(.empty-state-art, .empty-state-text > p:not(.empty-state-title)) { display: none; }
   @media (pointer: coarse) {
     .tl-main > .tl > .tl-row:not(.now) { align-items: center; padding: 0; }
     .tl-main > .tl > .tl-row .tl-title, .tl-main .tl-now-title { min-height: 44px; margin-block: 0; }
@@ -334,7 +333,6 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 }
 @media (hover: none) { .tl-item > .tl-do-now { display: none; } }
 @container (width < 420px) { .tl-item > .tl-do-now { display: none; } }
-.tl-empty { color: var(--ink-2); padding: 12px 0; }
 /* The box spans its column; only its text keeps a line length. */
 .empty-state { display: flex; align-items: center; gap: 16px; padding: 20px 0; }
 .empty-state-text { max-width: 52ch; }

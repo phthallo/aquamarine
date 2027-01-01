@@ -660,7 +660,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
         </Show>
         <AllDayRows store={props.store} nav={props.nav} date={today()} events={day().events || []} />
         <For each={rest()} fallback={<Show when={!left().length && !routinesIn().length && !day().events?.some((e) => e.all_day)}><li class="tl-empty">
-          <EmptyState title="Nothing planned" action={<Button size="sm" onClick={() => props.nav.newTask({ due_on: store().today?.date ?? null })}>Add a task</Button>} />
+          <EmptyState size="line" title="Nothing planned" action={<Button variant="link" tone="quiet" size="sm" onClick={() => props.nav.newTask({ due_on: store().today?.date ?? null })}>Add a task</Button>} />
         </li></Show>}>{(row) => row.kind === "earlier" ? (
           <>
             <li class="tl-row tl-earlier"><time>{clock(row.at, tf(), tz())}</time><i />
