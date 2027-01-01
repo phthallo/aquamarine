@@ -216,6 +216,34 @@ describe("study extension", () => {
     expect(await quiet()).toBe(visited + 1);
   });
 
+  it("takes over an exam time moved in the Calendar, unless the exam was moved in Study or the event read is an old copy", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    today("2027-03-01");
+    const s = await study({ timezone: "Australia/Sydney" });
+    const course = s.add("courses", { name: "Cell biology" });
+    const exam = s.add("assessments", { course_id: course, title: "Midterm", due: "2027-03-12", at: "09:30" });
+    const shown = () => [s.data(exam).due, s.data(exam).at, s.data(exam).minutes, s.events()[0].starts_at, s.events()[0].ends_at].join(" ");
+    const move = (starts_at: string, ends_at: string) => Object.assign(s.events()[0], { starts_at, ends_at, updated_at: new Date().toISOString() });
+    await s.list();
+    await vi.waitFor(() => expect(s.data(exam).event_seen).toBeTruthy());
+
+    today("2027-03-02");
+    move("2027-03-14T22:00:00Z", "2027-03-15T00:00:00Z");
+    await s.list();
+    await vi.waitFor(() => expect(shown()).toBe("2027-03-15 09:00 120 2027-03-14T22:00:00Z 2027-03-15T00:00:00Z"));
+
+    today("2027-03-03");
+    move("2027-03-15T22:00:00Z", "2027-03-16T00:00:00Z");
+    Object.assign(s.data(exam), { due: "2027-03-20" });
+    await s.store.refresh();
+    await s.list();
+    await vi.waitFor(() => expect(shown()).toBe("2027-03-20 09:00 120 2027-03-19T22:00:00.000Z 2027-03-20T00:00:00.000Z"));
+
+    Object.assign(s.events()[0], { starts_at: "2027-03-14T22:00:00Z", ends_at: "2027-03-15T00:00:00Z", updated_at: "2026-10-01T00:00:00Z" });
+    await s.list();
+    await vi.waitFor(() => expect(shown()).toBe("2027-03-20 09:00 120 2027-03-19T22:00:00.000Z 2027-03-20T00:00:00.000Z"));
+  });
+
   it("makes no exam event while it can't read the calendar, however often the tab draws, and one once it can", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2027-03-01");

@@ -119,7 +119,9 @@ export function sampleRecords(day: string, tasks: Task[], events: CalendarEvent[
       course_id, title: "Midterm", kind: "exam", ...data,
       ...(event && starts && {
         due: ymd(starts), at: starts.toTimeString().slice(0, 5), minutes: (new Date(event.ends_at).getTime() - starts.getTime()) / 60_000,
-        ...(event.location && { location: event.location }), event_id: event.id
+        ...(event.location && { location: event.location }), event_id: event.id,
+        // As Study notes them, so its first pass changes nothing.
+        event_time: `${starts.toISOString()}/${new Date(event.ends_at).toISOString()}`, event_seen: event.updated_at
       })
     }, record);
   };
