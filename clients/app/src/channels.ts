@@ -34,9 +34,12 @@ export type MessageTask = { id: string; title: string | null } & Partial<Pick<Ta
 // `answers`: the question that it answers, `picked` with one of its choices.
 export interface Message {
   id: string; number: number; author: Author; text: string; thread: string | null; task_id: string | null; mentions: string[]; at: string;
+  quote?: Quote;
   question?: Question; answers?: string; picked?: boolean; brief?: Brief; subagent?: ForSubagent;
   replies?: number; last_reply_at?: string | null; task?: MessageTask | null;
 }
+// The words of an agent's `message` that a member writes about. `name`: that agent's.
+export interface Quote { message: string; text: string; name: string }
 // The message is for a subagent that `agent`, signed in for `user_id`, runs, or with
 // `answers` that agent's answer to such a one. `name`: others' words. `ended`: before
 // the agent got the message.
@@ -120,7 +123,7 @@ const sentTo = (place: string | null) => {
 export interface Row { id: string; number: number; message: Signal<Message> }
 // A message that is on its way, or that couldn't be sent and says why.
 // `task`: the one whose thread it goes in, when its place doesn't say that.
-export interface Unsent { id: string; text: string; task?: string; error: Signal<string | null> }
+export interface Unsent { id: string; text: string; task?: string; quote?: Quote; error: Signal<string | null> }
 
 // The messages of a channel's chat, or of one of its threads.
 export class Log {
@@ -511,6 +514,17 @@ export class Channels {
     if (words && now.state === "waiting" && !untrack(draft).trim()) write(words);
   };
 
+  // The agent's words that the box of a thread answers, kept as what is typed there.
+  quoted(channel: string, thread: string): Quote | undefined {
+    const text = this.draft(channel, `${thread}/quote`)[0]();
+    try { return text ? JSON.parse(text) as Quote : undefined; } catch { return undefined; }
+  }
+
+  quote(channel: string, thread: string, quote: Quote | null) {
+    this.draft(channel, `${thread}/quote`)[1](quote ? JSON.stringify(quote) : "");
+    if (quote) this.replying[1](null);
+  }
+
   // What is typed to send the work on `task` back, or to refuse a plan for it.
   words(channel: string, task: string) { return this.draft(channel, `${task}/reply`); }
 
@@ -662,8 +676,8 @@ export class Channels {
     return unsent;
   }
 
-  post(channel: string, thread: string | null, text: string, task?: string) {
-    const one: Unsent = { id: crypto.randomUUID(), text, ...(task && { task }), error: createSignal<string | null>(null) };
+  post(channel: string, thread: string | null, text: string, task?: string, quote?: Quote) {
+    const one: Unsent = { id: crypto.randomUUID(), text, ...(task && { task }), ...(quote && { quote }), error: createSignal<string | null>(null) };
     this.unsentIn(channel, thread)[1]((all) => [...all, one]);
     this.changed.unsent.set(one.id, `${channel}/${thread ?? ""}`);
     this.keep();
@@ -690,7 +704,7 @@ export class Channels {
       if (isLocal(one.task)) return void one.error[1]("Not sent");
     }
     try {
-      const message = await this.store.api.post<Message>(`/channels/${channel}/messages`, { text: one.text, request_id: one.id, ...sentTo(thread), ...(one.task && { thread: one.task }) });
+      const message = await this.store.api.post<Message>(`/channels/${channel}/messages`, { text: one.text, request_id: one.id, ...sentTo(thread), ...(one.task && { thread: one.task }), ...(one.quote && { quote: one.quote }) });
       if (this.store.stale(this.generation)) return;
       const log = this.log(channel, thread);
       // It is among the newest, which a gap parts from what is loaded.
@@ -746,7 +760,7 @@ export class Channels {
       for (const place in kept.unsent) kept.unsent[place] = kept.unsent[place]!.filter((one) => !unsent.has(one.id));
       for (const [id, place] of unsent) {
         const one = place != null && untrack(this.unsentAt(place)[0]).find((o) => o.id === id);
-        if (one) (kept.unsent[place] ??= []).push({ id, text: one.text, ...(one.task && { task: one.task }) });
+        if (one) (kept.unsent[place] ??= []).push({ id, text: one.text, ...(one.task && { task: one.task }), ...(one.quote && { quote: one.quote }) });
       }
       for (const all of [kept.drafts, kept.unsent]) for (const place in all) if (!all[place]!.length) delete all[place];
       this.take(kept);
