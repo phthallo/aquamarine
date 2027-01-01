@@ -117,3 +117,5 @@
 .cal-widget .cal-full .cal-grid .n { flex: none; }
 .cal-items .cal-more { color: var(--ink-3); font-size: var(--text-2xs); text-align: left; padding-left: 4px; }
 .week-nav { display: flex; align-items: center; gap: 2px; margin-bottom: 8px; }
+/* A heading that the table of contents gave the focus, as a screen's own heading has it. */
+.doc .prose :is(h1, h2, h3)[tabindex="-1"]:focus { outline: none; }
