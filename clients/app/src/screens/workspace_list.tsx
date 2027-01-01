@@ -119,7 +119,7 @@ export function WorkspaceList(props: { store: Store; current: string | null; foc
         <div class="workspace-list" id={`${id}-list`} role="listbox" aria-label="Workspaces" ref={list}>
           <For each={groups()}>{(g) => (
             <div role="group" aria-label={g.label ?? "Matches"}>
-              <Show when={g.label}><div class="workspace-group" aria-hidden="true">{g.label}</div></Show>
+              <Show when={g.label}><div class="workspace-group group-label" aria-hidden="true">{g.label}</div></Show>
               <For each={g.rows}>{(item) => {
                 const at = () => flat().indexOf(item);
                 return (

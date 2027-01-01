@@ -1057,7 +1057,7 @@ export function WorkflowBlocksForm(props: Props) {
     const number = () => draft().items.filter(isGroup).indexOf(g) + 1;
     return (
       <div class="wf-card wf-group" data-card={g.key} role="group" aria-label={`Group ${number()}, ${word().toLowerCase()}`}>
-        <div class="wf-group-head">{word()}</div>
+        <div class="wf-group-head group-label">{word()}</div>
         <Show when={note()}><div class="hint">{note()}</div></Show>
         <div class="wf-list">
           <For each={g.items}>{(x, j) => (

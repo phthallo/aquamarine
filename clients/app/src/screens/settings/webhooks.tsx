@@ -84,7 +84,7 @@ export function Webhooks(props: { store: Store }) {
           <div class="webhook-events" role="group" aria-label="Events">
             <For each={EVENT_GROUPS}>{([name, group]) => (
               <div role="group" aria-label={name}>
-                <span class="label">{name}</span>
+                <span class="group-label">{name}</span>
                 <div class="check-list">
                   <For each={group}>{(event) => (
                     <label title={event}>

@@ -60,7 +60,7 @@ export async function pickTemplate(store: Store): Promise<Picked> {
           </Show>
           <For each={offered}>{(group) => (
             <section class="template-group">
-              <h3>{group.manifest.name}</h3>
+              <h3 class="group-label">{group.manifest.name}</h3>
               <ul class="template-list">
                 <For each={group.blueprints}>{(blueprint) => (
                   <li>
@@ -75,7 +75,7 @@ export async function pickTemplate(store: Store): Promise<Picked> {
           )}</For>
           <Show when={dev()?.length}>
             <section class="template-group">
-              <h3>Dev</h3>
+              <h3 class="group-label">Dev</h3>
               <ul class="template-list">
                 <For each={dev()}>{(made) => (
                   <li>
