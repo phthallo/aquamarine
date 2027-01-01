@@ -29,19 +29,29 @@ const GAP = 16;
 // The page bar and the gap above it.
 const BAR_HEIGHT = 88;
 
+// The line of dashes under a table's first row.
+const TABLE_RULE = /^(?=.*\|)\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+
+// A row's cells set apart by a space.
+const cellsOf = (row: string) => (TABLE_RULE.test(row) ? "" : row.split(/(?<!\\)\|/).map(plainText).filter(Boolean).join(" "));
+
 interface Item { id: string; group: string | null }
 
 // The start of a note as plain lines: no frontmatter, code blocks or blank
-// lines, and of a drawing its title, each line as plainText reads it, up to about `max` characters.
+// lines, a table's rows as words, and of a drawing its title, each line as
+// plainText reads it, up to about `max` characters.
 function noteExcerpt(source: string, max = 400) {
+  const rows = withoutFrontmatter(source).split("\n");
   const lines: string[] = [];
   let fenced = false;
   let length = 0;
   // Whether this is the line with a drawing's title.
   let titled = false;
-  for (const raw of withoutFrontmatter(source).split("\n")) {
+  let table = false;
+  for (const [i, raw] of rows.entries()) {
     if (/^\s*(```|~~~)/.test(raw)) { fenced = !fenced; titled = fenced && /^\s*[`~]+\s*drawing\s*$/.test(raw); continue; }
-    const line = titled ? raw.replace(/^\s*[a-z]+: /, "") : fenced ? "" : plainText(raw);
+    table = !fenced && raw.includes("|") && (table || TABLE_RULE.test(raw) || TABLE_RULE.test(rows[i + 1] ?? ""));
+    const line = table ? cellsOf(raw) : titled ? raw.replace(/^\s*[a-z]+: /, "") : fenced ? "" : plainText(raw);
     titled = false;
     if (!line) continue;
     lines.push(line);
@@ -133,7 +143,7 @@ function NoteCard(props: { store: Store; id: string; group: string | null; tagge
       <span class="note-card-meta">
         <Show when={props.group}>{(g) => <span>{g()}</span>}</Show>
         <span>{fmtRelative(p() && editedAt(p()!), "short")}</span>
-        <Show when={props.tagged && p()?.tags?.[0]}>{(tag) => <span class="note-card-tag">#{tag()}</span>}</Show>
+        <Show when={props.tagged && p()?.tags?.[0]}>{(tag) => <span class="chip tag">{tag()}</span>}</Show>
       </span>
     </a>
   );
