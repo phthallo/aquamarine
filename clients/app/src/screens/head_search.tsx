@@ -56,7 +56,12 @@ export function HeadSearch(props: Omit<SearchProps, "ask"> & { ask?: (text: stri
   let reselect: ReturnType<typeof keepSelection> | undefined;
   const keepCaret = () => { if (document.activeElement !== input) reselect = keepSelection(); };
   props.register?.({
-    focus: () => { keepCaret(); input?.focus(); show(); },
+    focus: () => {
+      keepCaret();
+      // Where the field already had the focus, the caret stays.
+      if (document.activeElement !== input) { input?.focus(); input?.select(); }
+      show();
+    },
     input: () => input,
     clear: () => { search.type(""); if (!props.phone) setOpen(false); },
     ask: () => {
