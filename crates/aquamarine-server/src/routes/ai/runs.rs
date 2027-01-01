@@ -21,9 +21,9 @@ use super::agent::{self, AGREED_HOST, ANSWERS, SELECTION_LIMIT};
 use super::saved_views;
 use super::toolbox::Outside;
 use super::{
-    actions, blocks, browser, browser::suggest, fixed_step, left_off, line_changes, member_memory,
-    member_questions, pictures, providers, require_ai_enabled, settled, sheet, sign_in_offer,
-    whats_new,
+    actions, blocks, browser, browser::suggest, filing_places, fixed_step, left_off, line_changes,
+    member_memory, member_questions, pictures, providers, require_ai_enabled, settled, sheet,
+    sign_in_offer, whats_new,
 };
 use crate::auth::{Controller, Ctx, Rule, User};
 use crate::params::{self, Params};
@@ -135,7 +135,8 @@ const REFERENCE_LIMIT: usize = 200;
 const FILE_AUTONOMY: &[&str] = &["off", "suggest", "ask", "auto"];
 // `destinations`: in a capture run, the titles of the workspace's folders
 // and notes, `{ id, title, parent_id }`, which the app sends when notes are
-// end-to-end encrypted so the run can choose where to file an entry.
+// end-to-end encrypted so the run can choose where to file an entry, and of
+// a folder what `filing_places::permitted` names.
 const DESTINATIONS_LIMIT: usize = 500;
 const DESTINATION_TITLE_LIMIT: usize = 200;
 
@@ -1088,27 +1089,26 @@ fn destinations(sent: &Value) -> Option<Value> {
         v.and_then(Value::as_str)
             .and_then(|s| Uuid::parse_str(s.trim()).ok())
     };
+    let line = |title: &str| -> String {
+        let words: Vec<&str> = title.split_whitespace().collect();
+        words
+            .join(" ")
+            .chars()
+            .take(DESTINATION_TITLE_LIMIT)
+            .collect()
+    };
     let kept: Vec<Value> = sent
         .as_array()?
         .iter()
         .filter_map(|d| {
             let id = uuid(d.get("id"))?;
-            let title: String = d
-                .get("title")?
-                .as_str()?
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(DESTINATION_TITLE_LIMIT)
-                .collect();
-            (!title.is_empty()).then(|| {
-                json!({
-                    "id": id.to_string(),
-                    "title": title,
-                    "parent_id": uuid(d.get("parent_id")).map(|p| p.to_string()),
-                })
-            })
+            let title = line(d.get("title")?.as_str()?);
+            let mut kept = filing_places::permitted(d, line);
+            kept.insert("id".into(), json!(id.to_string()));
+            kept.insert("title".into(), json!(title));
+            let parent = uuid(d.get("parent_id")).map(|p| p.to_string());
+            kept.insert("parent_id".into(), json!(parent));
+            (!title.is_empty()).then_some(Value::Object(kept))
         })
         .take(DESTINATIONS_LIMIT)
         .collect();

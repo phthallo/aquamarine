@@ -8660,6 +8660,18 @@ fn capture_filing(env: &Env) -> Outcome {
         let ws = enabled(env)?;
         let day = ws.create("/pages", json!({ "title": "2026-11-21" }))?;
         let novel = ws.create("/pages", json!({ "title": "Novel", "kind": "folder" }))?;
+        let chapter = |title: &str, body: &str| {
+            ws.create(
+                "/pages",
+                json!({ "title": title, "parent_id": novel, "body": body }),
+            )
+        };
+        chapter("Chapter 1", "---\ntags: [draft]\n---\nFog")?;
+        chapter("Chapter 2", "---\ntags: [draft]\n---\nStorm")?;
+        let near = chapter(
+            "Chapter 3",
+            "---\ntags: [draft]\n---\nThe lighthouse keeper",
+        )?;
         let unknown = Uuid::new_v4().to_string();
         let file = |id: &str, args: Value| json!({ "id": id, "type": "function", "function": { "name": "suggest_filing", "arguments": args.to_string() } });
         let answers: Vec<&'static str> = [
@@ -8698,7 +8710,8 @@ fn capture_filing(env: &Env) -> Outcome {
         done.same(
             "/blocks",
             json!([{ "type": "text", "text": "OK" }, { "type": "filing", "anchor": "09:05", "kind": "note", "destination_id": novel,
-                "title": "Lighthouse keeper lies", "confidence": 1.0, "reason": "A chapter idea for the novel" }]),
+                "title": "Lighthouse keeper lies", "confidence": 1.0, "reason": "A chapter idea for the novel",
+                "habits": { "near": near, "title": "Chapter 4", "tags": ["draft"] } }]),
         )?;
         done.same("/actions", json!([]))?;
         ws.get("/pages")?.same("", pages_before)?;
@@ -8719,6 +8732,19 @@ fn capture_filing(env: &Env) -> Outcome {
         let [first, answered, unfiled] = bodies.as_slice() else {
             return Err(format!("the model took {} requests", bodies.len()));
         };
+        // The member's folders go in the message, so the prompt stays the same.
+        let told = first["messages"].as_array().into_iter().flatten();
+        let (system, said): (Vec<&Value>, Vec<&Value>) =
+            told.partition(|m| m["role"] == json!("system"));
+        let line = format!("- \"Novel\" (id: {novel}), a folder of 3 notes");
+        let has = |messages: &[&Value]| {
+            messages
+                .iter()
+                .any(|m| m["content"].as_str().is_some_and(|c| c.contains(&line)))
+        };
+        if has(&system) || !has(&said) {
+            return Err(format!("the message lacks {line:?}: {first}"));
+        }
         if !tool_names(first).iter().any(|t| t == "suggest_filing") {
             return Err(format!("tools: {:?}", tool_names(first)));
         }
@@ -8857,8 +8883,8 @@ fn capture_journal_links(env: &Env) -> Outcome {
 }
 
 /// In an encrypted workspace the folder and note titles a capture message
-/// sends reach the model's prompt, with each note's folder, and the run's row
-/// keeps none of them once it ends.
+/// sends reach the model in the message, with each note's folder, and the
+/// run's row keeps none of them once it ends.
 fn capture_destinations(env: &Env) -> Outcome {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -8878,7 +8904,8 @@ fn capture_destinations(env: &Env) -> Outcome {
         let started = ws.post(
             "/ai/runs",
             json!({ "prompt": "the lighthouse keeper lies", "context": { "capture": true, "destinations": [
-                { "id": folder, "title": "Quillmoor novel", "parent_id": null },
+                { "id": folder, "title": "Quillmoor novel", "parent_id": null, "notes": 2, "pattern": "Zanzibar",
+                    "newest": ["Quillmoor end"], "tags": ["Zanzibar"], "properties": ["Zanzibar"] },
                 { "id": note, "title": "Quillmoor chapter ideas", "parent_id": folder },
             ] } }),
         )?;
@@ -8889,6 +8916,10 @@ fn capture_destinations(env: &Env) -> Outcome {
         let line = format!("- \\\"Quillmoor novel / Quillmoor chapter ideas\\\" (id: {note})");
         if !body.contains(&line) {
             return Err(format!("the prompt lacks {line:?}: {body}"));
+        }
+        // Only what the titles of sealed notes say is taken from the app.
+        if !body.contains("newest: \\\"Quillmoor end\\\"") || body.contains("Zanzibar") {
+            return Err(format!("the folder was told wrongly: {body}"));
         }
         let id = Uuid::parse_str(&run).map_err(|e| e.to_string())?;
         let row: String = env.scalar(

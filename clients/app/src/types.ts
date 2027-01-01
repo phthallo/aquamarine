@@ -1506,8 +1506,9 @@ export type AiBlock =
   // A capture run's guess at where an entry belongs besides the daily note,
   // which the app files itself. `anchor`: the entry's stamp. `destination_id`:
   // a folder or note for "note" (null for the top level), a note for
-  // "append", a project for "project", null for "recipe".
-  | { type: "filing"; anchor: string | null; kind: "note" | "append" | "project" | "recipe"; destination_id: string | null; title: string; confidence: number; reason: string };
+  // "append", a project for "project", null for "recipe". `habits`: for
+  // "note", what the notes of that folder give a new one (folder_habits.rs).
+  | { type: "filing"; anchor: string | null; kind: "note" | "append" | "project" | "recipe"; destination_id: string | null; title: string; confidence: number; reason: string; habits?: { near?: string; title?: string; tags?: string[] } };
 
 // A plan as parts that the member fills with a press (answer_sheet.ts). The
 // words in it are the model's: shown as text only. `picks` are by the part: the
@@ -1985,9 +1986,9 @@ export interface AiContext {
   journal_anchor?: string;
   // The capture chat's filing setting; "off" leaves filing out of the run.
   file_autonomy?: "off" | "suggest" | "ask" | "auto";
-  // In a workspace whose notes are encrypted: folder and note titles the
-  // capture run may file an entry to.
-  destinations?: { id: string; title: string; parent_id: string | null }[];
+  // In a workspace whose notes are encrypted: the folders that fit a capture
+  // entry best and the notes nearest to it, by title (folder_habits.ts).
+  destinations?: { id: string; title: string; notes?: number; pattern?: string; newest?: string[] }[];
   // The memory note's text, sent when it is end-to-end encrypted, since the
   // server can't read it. Of a long note, the part that goes with every
   // request; `memory_picked` has the sections that fit this one.

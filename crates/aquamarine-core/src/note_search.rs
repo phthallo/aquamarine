@@ -292,6 +292,43 @@ pub fn telling(text: &str) -> BTreeSet<String> {
     found
 }
 
+/// Finds which of some words of [`telling`] are in many texts. A word seen
+/// before isn't read again, which takes most of the time.
+pub(crate) struct Finder<'w> {
+    wanted: &'w BTreeSet<String>,
+    seen: HashMap<String, Option<&'w String>>,
+}
+
+impl<'w> Finder<'w> {
+    pub(crate) fn new(wanted: &'w BTreeSet<String>) -> Self {
+        let seen = HashMap::new();
+        Self { wanted, seen }
+    }
+
+    pub(crate) fn find(&mut self, text: &str) -> BTreeSet<String> {
+        let mut found = BTreeSet::new();
+        if self.wanted.is_empty() {
+            return found;
+        }
+        words(&folded(text), |_, word| {
+            if let Some(known) = self.seen.get(word) {
+                found.extend(known.cloned());
+                return;
+            }
+            let of: Vec<&String> = telling(word)
+                .iter()
+                .filter_map(|w| self.wanted.get(w))
+                .collect();
+            found.extend(of.iter().map(|w| (*w).clone()));
+            // A script without spaces gives several for one word.
+            if of.len() < 2 && self.seen.len() < REMEMBERED {
+                self.seen.insert(word.to_string(), of.first().copied());
+            }
+        });
+        found
+    }
+}
+
 /// The part of `word` its other forms share: "budget" for "budgeting",
 /// "renew" for "renewal", "489" for "489.50". A word with a digit and a
 /// letter, such as a course code, has no other form.

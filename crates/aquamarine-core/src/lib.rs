@@ -16,6 +16,8 @@ pub mod estimate;
 #[cfg(feature = "dates")]
 pub mod facts;
 pub mod failure;
+#[cfg(feature = "dates")]
+pub mod folder_habits;
 pub mod found_order;
 #[cfg(feature = "dates")]
 pub mod ics;

@@ -17,12 +17,13 @@ import type { SweepItem } from "./sweep";
 import { openTwin } from "./task_twin";
 import { recordDecision, removeDecisions } from "./suggest_decisions";
 import { agreedSave, captureAiAgreed, countDismissal, countSuggestion, dropAutonomy, notesSealed, providerEndpoint, saveCaptureAiHost, savedAutonomy, uncountSkip, type AiEndpoint } from "./suggest_setting";
-import { destinations, fileAsNote, fileEntry, unfile, type Filed, type FiledEntry, type FilingBlock } from "./filing";
+import { fileAsNote, fileEntry, unfile, type Filed, type FiledEntry, type FilingBlock } from "./filing";
 import type { Filing } from "./saved";
 
 // Loaded when the chat opens: it reaches the note editor's suggestion code,
 // which the store's other users don't need.
 const sweeper = () => import("./sweep");
+const habits = () => import("./folder_habits");
 
 // A task the sweep found; `added` is the task made from it, until undone.
 export interface SweepFound extends SweepItem { added: string | null }
@@ -882,12 +883,12 @@ export class CaptureChat {
     if (!item || item.filed || this.adding.has(key)) return;
     this.adding.add(key);
     try {
-      const filed = await fileEntry(this.store, item.block, item.entry);
+      const filed = await fileEntry(this.store, item.block, item.entry, true);
       if (!filed) {
         notice({ kind: "failed", text: "Couldn't file it: that place is gone." });
         return;
       }
-      this.toFile = this.toFile.map((f) => (f.key === key ? { ...f, filed: { ...filed, guess: false } } : f));
+      this.toFile = this.toFile.map((f) => (f.key === key ? { ...f, filed } : f));
       countSuggestion(this.store, "file", true);
       recordDecision(this.store, item.entry.dailyId, "file", "accepted", { key, text: item.entry.text.slice(0, 500) });
       this.store.changed();
@@ -1526,7 +1527,7 @@ export class CaptureChat {
       const fileAutonomy = savedAutonomy(store).file;
       // The server can't read an encrypted workspace's titles; they go only
       // after the consent mayRun asked for, which names them.
-      const places = !left() && fileAutonomy !== "off" && (await notesSealed(store)) ? (await store.allNotes(), { destinations: destinations(store) }) : {};
+      const places = !left() && fileAutonomy !== "off" && (await notesSealed(store)) ? { destinations: await habits().then((m) => m.placesFor(store, message.text, dayOf(message.sent, store.timezone), message.pageId)).catch(() => []) } : {};
       return { agreed, quick, fileAutonomy, places };
     });
     if (!ready || left()) return;
@@ -2458,16 +2459,20 @@ export class CaptureChat {
     const store = this.store;
     const tier = savedAutonomy(store).file;
     const suggest = tier === "suggest" || tier === "ask";
-    for (const { block, target, entry } of filings) {
+    const generation = store.generation;
+    for (const { block: found, target, entry } of filings) {
       const key = `file|${entry.dailyId}|${entry.anchor}`;
+      if (suggest ? again && this.toFileGone.has(key) : again || !target || target.filed || (found.kind !== "project" && !target.written)) continue;
+      const block = await this.withHabits(found, entry);
+      if (store.stale(generation)) return;
       if (suggest) {
-        if (again && this.toFileGone.has(key)) continue;
         if (!this.toFile.some((f) => f.key === key && f.entry.dailyId === entry.dailyId)) this.toFile = [...this.toFile, { key, block, entry, filed: null, day: target?.day ?? store.today?.date ?? null }];
         store.changed();
         this.keepToFile();
         continue;
       }
-      if (again || !target || target.filed || (block.kind !== "project" && !target.written)) continue;
+      // Undone or filed while its folder was worked out.
+      if (!target || target.filed || (block.kind !== "project" && !target.written)) continue;
       let filed: Filed | null;
       try {
         filed = await fileEntry(store, block, entry);
@@ -2480,6 +2485,12 @@ export class CaptureChat {
       this.update(target);
       recordDecision(store, entry.dailyId, "file", "auto", { key, text: entry.text.slice(0, 500) });
     }
+  }
+
+  // The server adds them itself to the notes that it can read.
+  private async withHabits(block: FilingBlock, entry: FiledEntry): Promise<FilingBlock> {
+    if (block.kind !== "note" || block.habits || !(await notesSealed(this.store))) return block;
+    return habits().then((m) => m.settled(this.store, block, entry)).catch(() => block);
   }
 
   // `unfile`, which says why when it takes nothing back; for a task the store

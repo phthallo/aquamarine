@@ -38,6 +38,7 @@ mod extension_tools;
 pub(crate) mod fact_doubts;
 pub(crate) mod fact_look;
 pub(crate) mod fact_tidy;
+mod filing_places;
 pub(crate) mod fixed_step;
 mod github;
 mod history;
@@ -122,6 +123,7 @@ pub fn router() -> Router<AppState> {
         .merge(servers::router())
         .merge(web_search::router())
         .merge(runs::router())
+        .merge(filing_places::router())
         .merge(pictures::router())
         .merge(actions::router())
         .merge(device_passes::router())

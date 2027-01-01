@@ -1464,9 +1464,9 @@ describe("capture chat filing", () => {
 
     await store.captureChat.send("first");
     store.captureChat.allowAi();
-    await store.captureChat.send("the dragon steals the crown");
+    await store.captureChat.send("the dragon steals the diary");
     await store.flush();
-    expect(runContext(ai).destinations).toContainEqual(expect.objectContaining({ title: "Diary", parent_id: null }));
+    expect(runContext(ai).destinations).toContainEqual(expect.objectContaining({ title: "Diary" }));
     const filed = store.captureChat.messages[1].filed!;
     const row = server.state.pages.find((p: any) => p.id === store.serverId(filed.pageId!));
     expect(row).toMatchObject({ ciphertext: expect.any(String), title: null, body: null });

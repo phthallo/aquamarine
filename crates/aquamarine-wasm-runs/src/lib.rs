@@ -10,12 +10,13 @@ use std::collections::HashMap;
 
 use aquamarine_core::browser_task::{self, driver::Driver, results, turn};
 use aquamarine_core::dates::DateOrder;
+use aquamarine_core::folder_habits::{Habits, Opened};
 use aquamarine_core::identity::{self, Later, Merges, Record, Shared, Why};
 use aquamarine_core::meetings::{self, Made};
 use aquamarine_core::note_agents::{in_place, passes};
 use aquamarine_core::own_collections::{self, Kind, Shape, Step};
 use aquamarine_core::people;
-use aquamarine_core::pictures::{self, Opened};
+use aquamarine_core::pictures::{self, Opened as OpenedPicture};
 use chrono::{DateTime, NaiveDate};
 use serde_json::{Map, Value, json};
 use wasm_bindgen::JsError;
@@ -67,7 +68,7 @@ pub fn pictures_body(
     own: usize,
     opened: &str,
 ) -> Option<String> {
-    let opened: Vec<Opened> = serde_json::from_str(opened).unwrap_or_default();
+    let opened: Vec<OpenedPicture> = serde_json::from_str(opened).unwrap_or_default();
     pictures::reader_body(kind, model, question, own, &opened).map(|body| body.to_string())
 }
 
@@ -88,7 +89,7 @@ pub fn pictures_unseen(answer: &str) -> bool {
 /// no pictures.
 #[wasm_bindgen]
 pub fn pictures_told(answer: Option<String>, blind: Option<String>, opened: &str) -> String {
-    let opened: Vec<Opened> = serde_json::from_str(opened).unwrap_or_default();
+    let opened: Vec<OpenedPicture> = serde_json::from_str(opened).unwrap_or_default();
     pictures::told(answer.as_deref(), blind.as_deref(), &opened)
 }
 
@@ -147,6 +148,23 @@ pub fn browser_task_place(body: &str, title: &str, cards: &str) -> String {
 pub fn note_pass(tool: &str, opened: &str) -> String {
     let opened = serde_json::from_str(opened).unwrap_or_default();
     json!(passes::over(tool, opened)).to_string()
+}
+
+/// What a capture run in this app is told of its folders and notes
+/// (folder_habits.ts), `opened` being a `folder_habits::Opened`. Answers an
+/// array of `folder_habits::Place`, with what the titles alone say.
+#[wasm_bindgen]
+pub fn filing_places(opened: &str) -> String {
+    let opened: Opened = serde_json::from_str(opened).unwrap_or_default();
+    json!(Habits::new(&opened).places(true)).to_string()
+}
+
+/// `Habits::settle`: what a new note titled `title` gets, in the folder
+/// `chosen` if the run named one.
+#[wasm_bindgen]
+pub fn filing_settled(opened: &str, chosen: Option<String>, title: &str) -> String {
+    let opened: Opened = serde_json::from_str(opened).unwrap_or_default();
+    json!(Habits::new(&opened).settle(chosen.as_deref(), title)).to_string()
 }
 
 /// `passes::replace_line`: fails with why the line can't be changed.
