@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { CalendarDays, FileText, MessageSquare, SquareCheckBig, User } from "lucide-solid";
 import { draggable } from "../dnd";
 import type { Store } from "../store";
@@ -119,9 +119,11 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
   const store = useStore(props.store);
   const [all, setAll] = createSignal(false);
   const notes = () => props.block.items.length > 0 && props.block.items.every((i) => i.kind === "note" && !i.quote);
+  // The titles of events that this device doesn't hold, by id.
+  const [found, setFound] = createSignal<ReadonlyMap<string, string>>(new Map());
   const titleOf = (item: AiRecordItem) =>
     item.kind === "note" ? noteTitle({ title: store().pages.get(item.id)?.title || item.title })
-      : (item.kind === "task" ? store().tasks.get(item.id)?.title : null) || item.title || "Untitled";
+      : (item.kind === "task" ? store().tasks.get(item.id)?.title : item.kind === "event" ? store().eventNow(item.id)?.title : null) || item.title || found().get(item.id) || "Untitled";
   const twice = createMemo(() => repeatedNames(props.block.items.map(titleOf)));
   const stateOf = (item: AiRecordItem) => {
     const task = item.kind === "task" ? store().tasks.get(item.id) : undefined;
@@ -141,6 +143,18 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
     const ranks = new Map(items.map((item) => [item, rank(item)]));
     return [...items].sort((a, b) => ranks.get(a)!.group - ranks.get(b)!.group || ranks.get(a)!.at - ranks.get(b)!.at);
   });
+  const shown = () => (all() ? rows() : rows().slice(0, SHOWN));
+  // The server lets go of an event's title once the calendar is encrypted, so
+  // each that shows is asked for once, and opened with this device's key.
+  const asked = new Set<string>();
+  createEffect(() => {
+    const { api, generation, offline } = store();
+    for (const { kind, id, title } of shown()) {
+      if (kind !== "event" || title || offline || asked.has(id) || store().eventNow(id) || props.store.heldBack(id)) continue;
+      asked.add(id);
+      void api.event(id).then((event) => { if (event.title && !props.store.stale(generation)) setFound((known) => new Map(known).set(id, event.title)); }, () => {});
+    }
+  });
   const open = (item: AiRecordItem) => {
     if (item.kind === "task") props.nav.task(item.id);
     else if (item.kind === "note") openNote(props.nav, item);
@@ -154,7 +168,7 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
       <Show when={title()}><div class="ai-records-title group-label">{title()}</div></Show>
       <Show when={props.block.items.length} fallback={<p class="ai-records-empty">{proseDates(props.block.empty || "Nothing found")}</p>}>
         <ul>
-          <For each={all() ? rows() : rows().slice(0, SHOWN)}>{(item) => {
+          <For each={shown()}>{(item) => {
             const Icon = RECORD_ICONS[item.kind] || FileText;
             const { kind, id } = item;
             const drag = kind === "person" ? { "data-ref": `record:people/people/${id}` }
