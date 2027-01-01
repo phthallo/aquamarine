@@ -65,12 +65,10 @@
 :root[data-eink="on"] .settings .row .hint > details > summary { min-height: 48px; line-height: 48px; }
 .settings .row select { min-width: 140px; max-width: 100%; }
 /* .ext-toggle is the extension name for the same control (docs/extensions/guide.md). */
-/* No track: separate labels, and the chosen one is a pressed key with a
-   3:1 edge so it differs from its neighbours. */
+/* No track: separate labels, the chosen one pressed (application.css). */
 :is(.segment, .ext-toggle) { display: inline-flex; flex-wrap: wrap; gap: var(--segment-gap); padding: var(--segment-pad); }
 :is(.segment, .ext-toggle) button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 32px; min-width: 32px; border: 1px solid transparent; border-radius: var(--radius); background: none; padding: var(--segment-item-pad); font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); cursor: pointer; white-space: nowrap; transition: background-color var(--t-state) var(--ease-out), color var(--t-state) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { :is(.segment, .ext-toggle) button:not(:disabled, [aria-pressed="true"]):hover { background: var(--state-hover); color: var(--ink); } }
-:is(.segment, .ext-toggle) button[aria-pressed="true"],
 :root[data-tab-look="tiles"] .tab-row:not([data-look="text"]) [role="tab"][aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); font-weight: 500; box-shadow: inset 0 0 0 1px var(--line-strong); }
 :is(.segment, .ext-toggle) button:disabled { color: var(--ink-3); cursor: default; }
 
@@ -115,7 +113,6 @@
 .checks.letters { flex-wrap: nowrap; gap: 4px; }
 .checks.letters label { position: relative; justify-content: center; width: 32px; height: 32px; border: 1px solid var(--line-strong); border-radius: 50%; color: var(--ink-2); cursor: pointer; }
 .checks.letters input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
-.checks.letters label:has(input:checked) { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); font-weight: 600; }
 .checks.letters label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (pointer: coarse) { .checks.letters label { width: 40px; height: 40px; } }
 .settings input[type="number"] { width: calc(72px * var(--text-scale)); }
