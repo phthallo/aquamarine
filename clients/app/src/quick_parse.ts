@@ -119,9 +119,10 @@ export async function readings(store: Store, line: string): Promise<Reading[]> {
 // an event's title, with the same fields the server answers. A member's
 // "@name" in a task line assigns them first, as on the server. `skipped_day`
 // is the day an event would start on if a clock change didn't skip its time.
-export async function parseLine(store: Store, line: string, kind?: "event"): Promise<Parsed & { skipped_day?: string }> {
+// `today`: the day that its words count from, when it was written on another.
+export async function parseLine(store: Store, line: string, kind?: "event", today?: string): Promise<Parsed & { skipped_day?: string }> {
   await wasmReady;
-  const cx = readContext(store);
+  const cx = { ...readContext(store), ...(today && { today }) };
   const named = kind ? null : takeMember(line, store.assignable);
   const read = JSON.parse(intent_line(named?.title ?? line, cx.today, cx.order ?? "", JSON.stringify(cx.projects), kind ?? "task"));
   if (read.repeat && read.scheduled_at) {

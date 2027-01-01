@@ -78,6 +78,9 @@ describe("today's note tray", () => {
     const mark = [...planned.querySelectorAll<HTMLButtonElement>(".tray-meta button")].find((b) => b.textContent === "Task added")!;
     mark.click();
     expect(nav.task).toHaveBeenCalledWith("t9");
+    // A second task of the same entry can't be made.
+    expect(screen.el.querySelectorAll("[aria-label='Make it a task']")).toHaveLength(1);
+    expect(pasta.querySelector("[aria-label='Make it a task']")).not.toBeNull();
     screen.dispose!();
   });
 });
