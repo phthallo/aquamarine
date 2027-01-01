@@ -68,7 +68,7 @@ const PopoverContent = <T extends ValidComponent = "div">(
           else if (local.trapFocus) wrapTab(e, e.currentTarget)
         }}
         class={cn(
-          "z-(--z-popover) w-72 origin-[var(--kb-popover-content-transform-origin)] rounded-md border bg-popover p-4 text-popover-foreground shadow-md outline-none duration-100 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95",
+          "z-(--z-popover) w-72 origin-[var(--kb-popover-content-transform-origin)] rounded-lg border border-transparent bg-popover p-(--card-pad) text-popover-foreground shadow-md outline-none duration-100 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95",
           local.class
         )}
         {...others}
