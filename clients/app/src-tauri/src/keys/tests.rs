@@ -84,19 +84,19 @@ fn follows_signed_rotations_and_stops_at_anything_else() {
     let v1 = a.key("me", 1, None);
     let v2 = b.key("me", 2, Some(&a));
     let keys = vec![v1.clone(), v2.clone(), c.key("me", 3, Some(&b))];
-    assert_eq!(ids(&trust::chain(&keys, &v1)), vec![1, 2, 3]);
+    assert_eq!(ids(&trust::chain(&keys, &trust::Pin::of(&v1))), vec![1, 2, 3]);
 
     // Signed by a key the chain never held.
     let forged = vec![v1.clone(), v2.clone(), c.key("me", 3, Some(&d))];
-    assert_eq!(ids(&trust::chain(&forged, &v1)), vec![1, 2]);
+    assert_eq!(ids(&trust::chain(&forged, &trust::Pin::of(&v1))), vec![1, 2]);
 
     // A reset starts a new root, which only a new approval trusts.
     let reset = vec![v1.clone(), v2.clone(), c.key("me", 3, None)];
-    assert_eq!(ids(&trust::chain(&reset, &v1)), vec![1, 2]);
+    assert_eq!(ids(&trust::chain(&reset, &trust::Pin::of(&v1))), vec![1, 2]);
 
     let mut tampered = v2.clone();
     tampered.encryption_public_key = crypto::public_key_of(&d.encryption);
-    assert_eq!(ids(&trust::chain(&[v1.clone(), tampered], &v1)), vec![1]);
+    assert_eq!(ids(&trust::chain(&[v1.clone(), tampered], &trust::Pin::of(&v1))), vec![1]);
 
     let pin = trust::Pin::of(&v1);
     let index = |keys: Vec<IdentityKey>| IdentityIndex {
@@ -144,7 +144,7 @@ fn a_rotation_signed_by_the_previous_key_can_replace_the_recovery_code() {
     let v4 = rotate(&v3, &c.signing, &d, None);
     assert_ne!(v3.recovery_public_key, v1.recovery_public_key);
     let keys = vec![v1.clone(), v2.clone(), v3.clone(), v4];
-    assert_eq!(ids(&trust::chain(&keys, &v1)), vec![1, 2, 3, 4]);
+    assert_eq!(ids(&trust::chain(&keys, &trust::Pin::of(&v1))), vec![1, 2, 3, 4]);
 
     assert!(recovers(&keys[..2], &old_code).is_ok());
     assert!(recovers(&keys, &new_code).is_ok());
@@ -158,7 +158,7 @@ fn a_rotation_signed_by_the_previous_key_can_replace_the_recovery_code() {
 
     // A new recovery key signed by a key the chain never held.
     let forged = vec![v1.clone(), v2.clone(), rotate(&v2, &d.signing, &c, Some(&new_code))];
-    assert_eq!(ids(&trust::chain(&forged, &v1)), vec![1, 2]);
+    assert_eq!(ids(&trust::chain(&forged, &trust::Pin::of(&v1))), vec![1, 2]);
     assert_eq!(recovers(&forged, &new_code).unwrap_err().kind, "untrusted");
 }
 
@@ -508,12 +508,4 @@ fn opens_an_edit_the_web_app_kept_for_the_device_key_and_nothing_else() {
     let grant_aad = messages::identity_grant_aad(&public, "me", 1, "encryption");
     let (ephemeral, wrapped) = crypto::wrap(b"an account key", &public, &grant_aad).unwrap();
     assert!(crypto::open_held(&device, &ephemeral, &wrapped, &grant_aad).is_err());
-}
-
-// account_keys.test.ts checks the same value.
-#[test]
-fn digits_match_the_web_app() {
-    assert_eq!(crypto::digits(&["pair", "a", "b"], 2), "72045 75211");
-    assert_eq!(trust::pairing_code("a", "b"), "18465 09117 58296 50813 08143 14387 96654 56635");
-    assert_ne!(trust::pairing_code("a|x", "b"), trust::pairing_code("a", "x|b"));
 }

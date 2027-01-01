@@ -1,5 +1,5 @@
-// The byte formats shared with clients/app/src/collection_crypto.ts and
-// clients/app/src-tauri/src/keys. Encrypted value:
+// The byte formats of every Rust program here, shared with
+// clients/app/src/collection_crypto.ts. Encrypted value:
 // "v1.<iv>.<ciphertext+tag>", base64url without padding, AES-256-GCM with a
 // 12-byte IV, bound to associated data. A secret reaches a holder wrapped to
 // its P-256 public key: ECDH with a one-time key, HKDF-SHA256 (salt: the
@@ -102,7 +102,7 @@ pub fn well_formed(value: &str) -> bool {
     iv.len() == IV_BYTES && body.len() > TAG_BYTES
 }
 
-fn hkdf(ikm: &[u8], salt: &[u8], info: &str) -> Zeroizing<[u8; KEY_BYTES]> {
+pub fn hkdf(ikm: &[u8], salt: &[u8], info: &str) -> Zeroizing<[u8; KEY_BYTES]> {
     let mut okm = Zeroizing::new([0u8; KEY_BYTES]);
     Hkdf::<Sha256>::new(Some(salt), ikm)
         .expand(info.as_bytes(), okm.as_mut())
@@ -189,7 +189,7 @@ pub fn from_pkcs8(der: &[u8]) -> Result<SecretKey> {
     SecretKey::from_pkcs8_der(der).map_err(|_| Error::NotPrivateKey)
 }
 
-fn ecdh(secret: &SecretKey, peer: &PublicKey) -> Zeroizing<[u8; 32]> {
+pub fn ecdh(secret: &SecretKey, peer: &PublicKey) -> Zeroizing<[u8; 32]> {
     let shared = p256::ecdh::diffie_hellman(secret.to_nonzero_scalar(), peer.as_affine());
     let mut out = Zeroizing::new([0u8; 32]);
     out.copy_from_slice(shared.raw_secret_bytes());
@@ -206,15 +206,24 @@ fn wrap_key(
     Ok(hkdf(shared, &salt, &info))
 }
 
-// Wraps `secret` to `recipient` (SPKI, base64url) with a one-time key.
-// Answers the one-time public key and the wrapped value.
-pub fn wrap(secret: &[u8], recipient: &str, aad: &str) -> Result<(String, String)> {
+// Wraps each (secret, aad) in `parts` to `recipient` (SPKI, base64url) with
+// one one-time key, so an identity key's two halves share an
+// ephemeral_public_key. Answers the one-time public key and the values.
+pub fn wrap_parts(parts: &[(&[u8], &str)], recipient: &str) -> Result<(String, Vec<String>)> {
     let ephemeral = SecretKey::generate();
     let ephemeral_public_key = public_key_of(&ephemeral);
     let shared = ecdh(&ephemeral, &public_key(recipient)?);
     let kek = wrap_key(shared.as_ref(), &ephemeral_public_key, recipient)?;
-    let wrapped = encrypt(kek.as_ref(), secret, aad)?;
+    let wrapped = parts
+        .iter()
+        .map(|(secret, aad)| encrypt(kek.as_ref(), secret, aad))
+        .collect::<Result<Vec<_>>>()?;
     Ok((ephemeral_public_key, wrapped))
+}
+
+pub fn wrap(secret: &[u8], recipient: &str, aad: &str) -> Result<(String, String)> {
+    let (ephemeral, mut wrapped) = wrap_parts(&[(secret, aad)], recipient)?;
+    Ok((ephemeral, wrapped.remove(0)))
 }
 
 // Opens a value wrapped to the public key of `secret`.

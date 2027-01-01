@@ -56,7 +56,7 @@ Main files:
 Main files:
 
 - Server: `app/models/collection_crypto.rb` (message formats), `identity_key_signature.rb`
-- Rust: `clients/app/src-tauri/src/keys/trust.rs`, `messages.rs`
+- Rust: `crates/aquamarine-core/src/trust.rs`, `messages.rs`, `crypto.rs`; what only the desktop and Android app needs is in `clients/app/src-tauri/src/keys/`
 - Web: `clients/app/src/account_keys.ts` (`webBackend`, `chain`)
 
 ## 3. Trusted Rust core on desktop
