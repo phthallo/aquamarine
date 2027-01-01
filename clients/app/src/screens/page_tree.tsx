@@ -11,6 +11,7 @@ import { draggable, dropInto, type Payload } from "../dnd";
 import { doubleClickOpensTab } from "../click_open";
 import { nextTask } from "../next_task";
 import { appShortcut, listShortcut } from "../shortcuts";
+import { pickFirst } from "~/ui/menu-styles";
 import { attempt, notice, undoNote } from "../notify";
 import { editedAt, fmtRelative, MONTHS_LONG, noteTitle } from "../format";
 import { groupDailyNotes } from "../daily_groups";
@@ -327,8 +328,12 @@ export function PageTree(props: TreeProps) {
   function aim(e: Event) {
     if (!menuOpen()) setMenuRow(rowOf(e));
   }
+  // Opened with a key, the menu starts on its first item.
+  let menuByKey = false;
+  const menuShown = (e: Event) => { if (menuByKey) pickFirst(e); };
   function menuOpenChange(open: boolean) {
     setMenuOpen(open);
+    if (!open) menuByKey = false;
     const page = menuRow()?.page;
     if (open && page && page.body == null) {
       void listedBody(props.store, page).then((body) => { if (menuRow()?.page.id === page.id) setMenuBody({ id: page.id, body }); });
@@ -426,6 +431,7 @@ export function PageTree(props: TreeProps) {
     const row = rowOf(e);
     if (!row || e.target !== row.el) return;
     e.preventDefault();
+    menuByKey = true;
     openAt(row.el, row.el);
   }
 
@@ -453,7 +459,7 @@ export function PageTree(props: TreeProps) {
     const focusRow = (e: Event) => { const el = menuRow()?.el; if (el?.isConnected) { e.preventDefault(); el.focus(); } };
     return (
       <Show when={bulk(p.page)} fallback={
-      <ContextMenuContent sheet={noteTitle(p.page)} onCloseAutoFocus={focusRow}>
+      <ContextMenuContent sheet={noteTitle(p.page)} onOpenAutoFocus={menuShown} onCloseAutoFocus={focusRow}>
         <Show when={p.page.kind !== "section" && !selection.has({ kind: "page", id: p.page.id })}>
           <ContextMenuItem onSelect={() => selection.toggle({ kind: "page", id: p.page.id })}><CheckSquare size={16} />Select</ContextMenuItem>
         </Show>
@@ -515,7 +521,7 @@ export function PageTree(props: TreeProps) {
         </ContextMenuItem>
       </ContextMenuContent>
       }>{(entries) => (
-        <ContextMenuContent sheet={`${selection.count()} selected`} onCloseAutoFocus={focusRow}>
+        <ContextMenuContent sheet={`${selection.count()} selected`} onOpenAutoFocus={menuShown} onCloseAutoFocus={focusRow}>
           <BulkItems entries={entries()()} />
         </ContextMenuContent>
       )}</Show>

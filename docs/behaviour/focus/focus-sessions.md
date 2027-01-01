@@ -93,7 +93,7 @@ The running card shows:
 | Enter | | Edit the task (not while a button has focus) |
 | Ctrl+S or Cmd+S | | Add a subtask |
 
-**Actions menu:** Done (E); Done now (Ctrl+E); Pause (Space); Extend with +5, +10, +15, +30, +1 h and +2 h; "Shorten by 15 min" (disabled at 1 minute); "Auto-extend" or "Turn off auto-extend" (A); with a task: "Add subtask", "Edit task", "Remove time"; "Stop session".
+**Actions menu** ("/" opens it with its first item highlighted): Done (E); Done now (Ctrl+E); Pause (Space); Extend with +5, +10, +15, +30, +1 h and +2 h; "Shorten by 15 min" (disabled at 1 minute); "Auto-extend" or "Turn off auto-extend" (A); with a task: "Add subtask", "Edit task", "Remove time"; "Stop session".
 
 **Extend and shorten.** Extend adds minutes up to a total of 240; at 240 the "Extend" button is disabled. Shorten takes 15 minutes off, never below 1. When the session's task has a calendar block that had started and had not ended when the session began, the block is resized by the same amount, here and on the server, so both end together.
 
