@@ -10,6 +10,7 @@ import type { Nav } from "./shell";
 import { draggable, dropInto, type Payload } from "../dnd";
 import { doubleClickOpensTab } from "../click_open";
 import { nextTask } from "../next_task";
+import { appShortcut, listShortcut } from "../shortcuts";
 import { attempt, notice, undoNote } from "../notify";
 import { editedAt, fmtRelative, MONTHS_LONG, noteTitle } from "../format";
 import { groupDailyNotes } from "../daily_groups";
@@ -388,9 +389,18 @@ export function PageTree(props: TreeProps) {
   }
   function arrowKey(e: KeyboardEvent) {
     const row = rowItself(e);
-    if (!row || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (!row || e.altKey || e.ctrlKey || e.metaKey) return;
     const all = rows();
     const at = all.indexOf(row);
+    // A letter goes to the next row that starts with it. It is the tree's also
+    // when no row does, so that it never starts something on the screen.
+    if (/^[\p{L}\p{N}]$/u.test(e.key) && !e.isComposing && !listShortcut(e) && !appShortcut(e)) {
+      e.preventDefault();
+      const letter = e.key.toLowerCase();
+      [...all.slice(at + 1), ...all.slice(0, at)].find((r) => r.querySelector(".title")?.textContent?.trim().toLowerCase().startsWith(letter))?.focus();
+      return;
+    }
+    if (e.shiftKey) return;
     const moves: Record<string, HTMLElement | undefined> = { ArrowDown: all[at + 1], ArrowUp: all[at - 1], Home: all[0], End: all.at(-1) };
     const next = moves[e.key];
     if (next) {
