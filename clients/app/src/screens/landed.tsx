@@ -108,7 +108,7 @@ export function LandedLine(props: { store: Store; nav: Pick<Nav, "go" | "task">;
       onMouseDown={(e) => e.preventDefault()}
       onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }}>
       <div class="landed-row">
-        <Show when={!covered()} fallback={<span class="landed-title"><CoveredLine store={props.store} nav={props.nav} tasks={[covered()!]} /></span>}>
+        <Show when={!covered()} fallback={<div class="landed-covered"><CoveredLine store={props.store} nav={props.nav} tasks={[covered()!]} /></div>}>
           <Show when={!many()} fallback={<span class="landed-title" title={title()}><span class="sr-only">Saved: </span>{title()}</span>}>
             <button type="button" class="landed-title" title={title()} disabled={check()() === "taking"} onClick={open}><span class="sr-only">Saved: </span>{title()}</button>
           </Show>

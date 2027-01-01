@@ -14,12 +14,6 @@ const button = (root: ParentNode, text: string) => [...root.querySelectorAll<HTM
 // A stretch of free time ("48 min free") or "Without a time", which start closed.
 const freeRow = (root: ParentNode, label: string) => [...root.querySelectorAll<HTMLButtonElement>(".tl-free > button")].find((b) => b.textContent!.startsWith(label))!;
 const inFree = (root: ParentNode) => [...root.querySelectorAll(".tl-free .tl-pick span")].map((s) => s.textContent!.trim());
-// Replies start folded unless they wait for an answer or a decision.
-const openReply = async (root: ParentNode) => {
-  await vi.waitFor(() => expect(root.querySelector(".tray-ai-toggle")).not.toBeNull());
-  root.querySelector<HTMLButtonElement>(".tray-ai-toggle")!.click();
-};
-
 const signedIn = () => memoryStorage({ server: "https://s", token: "tok", account: "a1" });
 
 async function mount(options: Record<string, unknown> = {}, storage = signedIn(), server = fakeServer(options)) {
@@ -634,13 +628,12 @@ describe("today timeline", () => {
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
     const row = () => screen.el.querySelector<HTMLElement>('.tray-reply [data-ai-action="x1"], .tray-reply .ai-item');
-    await openReply(screen.el);
     await vi.waitFor(() => expect(row()).not.toBeNull());
     // The server saves a capture's tasks at once; this stand-in waits to be accepted.
     button(row()!, "Add task").click();
-    // Done, it is one line under the words, whose name opens the task.
-    await vi.waitFor(() => expect(screen.el.querySelector(".tray-did")?.textContent).toBe("Check prod deploy"));
-    screen.el.querySelector<HTMLButtonElement>(".tray-did")!.click();
+    // Done, it is a row under the words, whose name opens the task.
+    await vi.waitFor(() => expect(screen.el.querySelector("button.uc-result-name")?.textContent).toBe("Check prod deploy"));
+    screen.el.querySelector<HTMLButtonElement>("button.uc-result-name")!.click();
     expect(nav.task).toHaveBeenCalledWith("t-x1");
     screen.dispose!();
     store.stop();
@@ -663,7 +656,6 @@ describe("today timeline", () => {
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
     const entry = () => [...screen.el.querySelectorAll(".tray-entry")].find((e) => e.textContent?.includes("pots and pans"));
-    await openReply(screen.el);
     await vi.waitFor(() => expect(entry()?.querySelector(".tray-reply")?.textContent).toContain("Both are on tomorrow's list."));
     expect(store.captureChat.messages[0].written).toBeNull();
     expect(entry()!.querySelector("time")!.textContent).toMatch(/^\d\d:\d\d$/);
@@ -720,7 +712,7 @@ describe("today timeline", () => {
     store.stop();
   });
 
-  it("opens a reply that waits for a decision, and keeps it folded for the session once folded", async () => {
+  it("opens a reply that waits for a decision, and keeps it closed on the device once closed", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
     const server = fakeServer({ preferences: { timezone: "UTC" } });
@@ -737,12 +729,12 @@ describe("today timeline", () => {
     box.dispatchEvent(new InputEvent("input", { bubbles: true }));
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
-    const fold = () => screen.el.querySelector<HTMLButtonElement>(".tray-ai-toggle");
+    const fold = () => screen.el.querySelector<HTMLButtonElement>(".uc-result-toggle");
     const time = () => screen.el.querySelector(".tray-entry time")!.textContent;
     await vi.waitFor(() => expect(screen.el.querySelector(".tray-reply .ai-item")).not.toBeNull());
-    expect([fold()!.getAttribute("aria-expanded"), fold()!.textContent]).toEqual(["true", `Reply to ${time()}: 1 to review`]);
+    expect([fold()!.getAttribute("aria-expanded"), fold()!.getAttribute("aria-label")]).toEqual(["true", `Call the plumber 1 to review, entry at ${time()}`]);
     fold()!.click();
-    expect([fold()!.getAttribute("aria-expanded"), fold()!.textContent, screen.el.querySelector(".tray-reply")]).toEqual(["false", `Reply to ${time()}: 1 to review`, null]);
+    expect([fold()!.getAttribute("aria-expanded"), fold()!.textContent, screen.el.querySelector(".tray-reply")]).toEqual(["false", `Call the plumber 1 to review, entry at ${time()}`, null]);
     screen.dispose!();
     screen.el.remove();
 
@@ -754,15 +746,15 @@ describe("today timeline", () => {
     store.stop();
   });
 
-  it("says why a folded reply's Undo failed after a switch of workspace", async () => {
+  it("says why an Undo failed after a switch of workspace", async () => {
     const server = fakeServer({ preferences: { timezone: "UTC" } });
     server.me.accounts.push({ id: "a2", name: "Work" });
     server.me.user.ai_enabled = true;
-    const ai = fakeAi(server, [{ id: "x1", tool: "tasks_create", summary: "Create task “Pack”", arguments: { title: "Pack" }, auto_apply: true }]);
-    await ai.fetch("https://s/api/v1/ai/actions/x1/apply", { method: "POST" });
+    const ai = fakeAi(server, [{ id: "x9", tool: "tasks_create", summary: "Create task “Pack”", arguments: { title: "Pack" }, auto_apply: true }]);
+    await ai.fetch("https://s/api/v1/ai/actions/x9/apply", { method: "POST" });
     let refuse: (() => void) | undefined;
     const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: async (url: RequestInfo | URL, init?: RequestInit) => {
-      if (!String(url).endsWith("/ai/actions/batch")) return ai.fetch(url, init);
+      if (!String(url).endsWith("/ai/actions/x9/undo")) return ai.fetch(url, init);
       return new Promise<Response>((done) => { refuse = () => done(Response.json({ error: "The server is busy" }, { status: 503 })); });
     } });
     await store.refresh();
@@ -782,7 +774,7 @@ describe("today timeline", () => {
     await vi.waitFor(() => expect(document.getElementById("note")?.textContent).toContain("The server is busy"));
   });
 
-  it("says in one line what the changes saved at once did, which opens a row for each and undoes them", async () => {
+  it("has a row for each record that the changes saved at once made, closes them to one line and undoes them all", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date(2026, 10, 3, 10, 0));
     const server = fakeServer({ preferences: { timezone: "UTC" } });
@@ -810,31 +802,31 @@ describe("today timeline", () => {
     box.dispatchEvent(new InputEvent("input", { bubbles: true }));
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
-    const fold = () => screen.el.querySelector<HTMLButtonElement>(".tray-ai-toggle")!;
+    const fold = () => screen.el.querySelector<HTMLButtonElement>(".uc-result-toggle")!;
     const time = () => screen.el.querySelector(".tray-entry time")!.textContent;
-    const line = () => fold().parentElement!.textContent;
-    await vi.waitFor(() => expect(line()).toBe("2 changes, notification sent, linked to Noodle House"));
-    expect([screen.el.querySelector(".tray-said")!.textContent, fold().getAttribute("aria-expanded"), fold().getAttribute("aria-label")]).toEqual([words, "false", `2 changes, notification sent, entry at ${time()}`]);
-    // One Undo, and nothing says it a second time.
-    const undos = () => [...screen.el.querySelectorAll(".tray-entry button")].filter((b) => b.textContent!.startsWith("Undo")).length;
-    expect([undos(), screen.el.querySelector(".tray-meta")!.textContent]).toEqual([1, ""]);
-
-    fold().click();
-    const reply = () => screen.el.querySelector(".tray-reply")!;
+    const rows = () => [...screen.el.querySelectorAll(".uc-result")].map((r) => [r.querySelector(".uc-result-name")!.textContent, r.querySelector(".uc-result-state")?.textContent?.trim()]);
+    await vi.waitFor(() => expect(rows()).toHaveLength(3));
+    // An extension's change keeps its own words, and the notification is no row.
+    expect(rows()).toEqual([["Help Shurui pack", "Added"], [expect.stringMatching(/18 Dec/), "Logged"], ["Noodle House", "Linked"]]);
+    expect([...screen.el.querySelectorAll(".tray-quiet")].map((p) => p.textContent)).toEqual(["Notify you: “Shurui moves in March” Sent"]);
+    const undos = () => [...screen.el.querySelectorAll(".tray-entry button")].filter((b) => b.textContent!.startsWith("Undo")).map((b) => b.textContent);
+    expect([undos(), screen.el.querySelector(".tray-meta")!.textContent]).toEqual([["Undo", "Undo", "Undo all"], ""]);
     // The sentence says more than the changes, so it shows whole.
+    const reply = () => screen.el.querySelector(".tray-reply")!;
     expect(reply().querySelector(".ai-reply")!.textContent).toBe("Logged your dinner with Shurui, who is now in People with a meal entry for today, and added a task to help her pack.");
     // The journal block's text shows neither here nor in the note.
     expect(reply().textContent).not.toContain("closes at nine");
     await store.flush();
     expect(server.state.pages.some((p: any) => p.body?.includes("closes at nine"))).toBe(false);
-    // An extension's change and the notification keep their own words and state.
-    expect([...screen.el.querySelectorAll(".tray-changes > li > span")].map((r) => r.textContent)).toEqual(["New task Help Shurui pack", expect.stringMatching(/^Log interaction “18 Dec.*” Logged$/), "Notify you: “Shurui moves in March” Sent"]);
 
-    // Folded again, Undo takes back the task and the link without opening it.
     fold().click();
-    button(screen.el, "Undo").click();
-    await vi.waitFor(() => expect(line()).toBe("1 change, notification sent"));
-    expect([server.state.tasks.some((t: { title: string }) => t.title === "Help Shurui pack"), undos()]).toEqual([false, 0]);
+    expect([fold().getAttribute("aria-expanded"), fold().textContent, undos(), screen.el.querySelector(".tray-said")!.textContent]).toEqual(["false", `Help Shurui pack and 2 more, entry at ${time()}`, [], words]);
+    fold().click();
+
+    // Undo all takes back the task and the link.
+    button(screen.el, "Undo all").click();
+    await vi.waitFor(() => expect(rows()).toEqual([["Help Shurui pack", "Undone"], [expect.stringMatching(/18 Dec/), "Logged"]]));
+    expect([server.state.tasks.some((t: { title: string }) => t.title === "Help Shurui pack"), undos()]).toEqual([false, []]);
     await store.flush();
     expect(screen.el.querySelector(".tray-said")!.textContent).toBe(words);
     expect(server.state.pages.some((p: any) => p.body?.includes("[["))).toBe(false);
@@ -844,8 +836,8 @@ describe("today timeline", () => {
 
   const told = { id: "x1", tool: "notify_me", summary: "Notify you: “Badges are printed”", arguments: { title: "Badges are printed" }, auto_apply: true, undoable: false };
   it.each([
-    { came: "a failed change beside one", actions: [told, { id: "x2", tool: "notes_append", summary: "Add to “Badges”", arguments: { id: "gone", text: "Printed" }, auto_apply: true }], line: /: Failed$/ }
-  ])("says in a folded reply's line what came of a run with $came", async ({ actions, line }) => {
+    { came: "a failed change beside one", actions: [told, { id: "x2", tool: "notes_append", summary: "Add to “Badges”", arguments: { id: "gone", text: "Printed" }, auto_apply: true }], line: /^Badges 1 failed,/ }
+  ])("says in a closed line what came of a run with $came", async ({ actions, line }) => {
     const server = fakeServer({ preferences: { timezone: "UTC" } });
     const ai = fakeAi(server, actions, { beforeApply: (a, stored) => { if (a.id === "x2") stored.set(a.id, { ...a, status: "failed", error: "not found" }); } });
     for (const { id } of actions) await ai.fetch(`https://s/api/v1/ai/actions/${id}/apply`, { method: "POST" });
@@ -859,7 +851,9 @@ describe("today timeline", () => {
     box.value = "tell me when the badges are printed";
     box.dispatchEvent(new InputEvent("input", { bubbles: true }));
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    await vi.waitFor(() => expect(screen.el.querySelector(".tray-ai-toggle")?.textContent).toMatch(line));
+    await vi.waitFor(() => expect(screen.el.querySelector(".uc-result-toggle")?.getAttribute("aria-label")).toMatch(line));
+    screen.el.querySelector<HTMLButtonElement>(".uc-result-toggle")!.click();
+    expect(screen.el.querySelector(".uc-result-toggle")!.textContent).toMatch(line);
     screen.dispose!();
     store.stop();
   });
@@ -881,7 +875,6 @@ describe("today timeline", () => {
     box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 
     const card = () => screen.el.querySelector<HTMLAnchorElement>(".tray-reply a.ai-link-card");
-    await openReply(screen.el);
     await vi.waitFor(() => expect(card()).not.toBeNull());
     expect(card()!.getAttribute("href")).toBe(url);
     expect([...card()!.querySelectorAll("span")].map((s) => s.textContent)).toEqual(["Apple pie", "example.com"]);

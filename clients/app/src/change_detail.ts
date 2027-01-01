@@ -118,7 +118,7 @@ function fieldChange(store: Store | undefined, before: Task | CalendarEvent | un
 // Where a change came from, and what the app never shows.
 const UNSHOWN = new Set(["id", "source_anchor", "differs_from", "confirm", "anyway", "series_id"]);
 
-const shownFields = (args: Record<string, unknown>) => Object.entries(args).filter(([key]) => !UNSHOWN.has(key));
+export const shownFields = (args: Record<string, unknown>) => Object.entries(args).filter(([key]) => !UNSHOWN.has(key));
 
 const changesOf = (store: Store | undefined, task: Task | undefined, fields: [string, unknown][]) =>
   fields.map(([key, value]) => fieldChange(store, task, key, value)).filter((c): c is FieldChange => !!c);
@@ -161,7 +161,7 @@ const TASK_TIMES = ["scheduled_at", "due_on", "duration_minutes", "priority"];
 const REST = ["location", "reminder", "reminder_minutes", "snoozed_until", "assignee", "blocked_by", "parent_id", "project_id", "page_id", "record_refs", "source_text", "tags", "original_date", "excluded_dates", "timezone", "meeting_url", "notes", "description"];
 
 // One field of a new task or event, as a row in a list would show it.
-function newField(store: Store | undefined, key: string, value: unknown): string {
+export function newField(store: Store | undefined, key: string, value: unknown): string {
   if (isBlank(value) || value === false) return "";
   const shown = fieldValue(store, key, value);
   switch (key) {

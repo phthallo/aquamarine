@@ -392,8 +392,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-entry time { color: var(--ink-3); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 /* The first column fits "12:59 pm" on one line. An earlier day's date and
    time get a line of their own above the words. */
-.tray-entry > time { white-space: nowrap; }
-.tray-entry.earlier > time { grid-column: 1 / -1; }
+.tray-entry > time { grid-column: 1; white-space: nowrap; }
+.tray-entry.earlier > time:first-child { grid-column: 1 / -1; }
 .tray-entry > .tray-said { grid-column: 2; }
 .tray-picture { display: inline-block; vertical-align: top; }
 .tray-picture > img { display: block; max-width: 100%; max-height: 72px; border-radius: 6px; }
@@ -403,9 +403,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
      its row by up to 12px. */
   .today-timeline > .today-tray > .tray-log { max-height: calc((100cqh - var(--kb-inset)) * 0.4); margin-inline: -12px; padding-inline: 12px; overflow-x: hidden; overflow-y: auto; }
   /* About the last two entries, so that some of the timeline shows as well.
-     An open reply, which can wait for a decision, and an entry's opened
-     changes have the room above. */
-  :root[data-phone="on"] .today-timeline:not([data-low]) > .today-tray > .tray-log:not(:has(.tray-reply:not(.tray-talk), .tray-changes)) { max-height: calc((100cqh - var(--kb-inset)) * 0.2); }
+     What came of an entry, which can wait for a decision, has the room
+     above while it is open. */
+  :root[data-phone="on"] .today-timeline:not([data-low]) > .today-tray > .tray-log:not(:has(.tray-reply, .uc-results[data-open])) { max-height: calc((100cqh - var(--kb-inset)) * 0.2); }
 }
 /* Under the timeline the note never reaches the page's header, or it would
    push the write box down out of the pane. Over a keyboard that covers most
@@ -453,43 +453,18 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-tip { color: var(--ink-2); font-size: var(--text-sm); }
 @media (pointer: coarse) { .tray-check { width: 44px; height: 44px; margin: -12px -12px -12px 0; } }
 .tray-meta .error, .tray-reply .error { color: var(--danger); }
-.tray-filed { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.tray-filed-where { min-width: 0; max-width: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* What became of an entry: one small line under the words, which
-   opens the reply under it, in muted ink and in line with the words. */
-.tray-entry > .tray-ai { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; margin: 0; color: var(--ink-3); font-size: var(--text-xs); }
-.tray-ai-toggle { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
-.tray-ai-toggle > svg { flex: none; }
-.tray-covered { overflow-wrap: anywhere; }
-.tray-covered > button { max-width: 100%; white-space: normal; text-align: start; }
-.tray-covered-lead { color: var(--ink-3); font-weight: normal; }
-@media (pointer: coarse) { .tray-covered > button { min-height: 44px; padding-block: 8px; } }
-.tray-covered:has(+ .tray-check) { flex: 1 1 0; min-width: 0; }
-.tray-ai-toggle:not(:last-child) { max-width: calc(100% - 4em); }
-.tray-ai-step { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tray-ai-toggle.error { color: var(--danger); }
-@media (hover: hover) and (pointer: fine) { .tray-ai-toggle:hover { color: var(--ink); } }
-.tray-ai-toggle[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.tray-step { margin: 0; }
+.tray-wait { grid-column: 2 / -1; }
 .tray-entry > .tray-reply { grid-column: 2 / -1; min-width: 0; margin: 2px 0 6px; color: var(--ink-2); line-height: 1.5; }
 /* In the entry's size, as its words are what is answered. */
 .tray-reply :is(.ai-reply, .ai-question > p) { margin: 0; color: inherit; font-size: inherit; font-weight: inherit; line-height: inherit; overflow-wrap: anywhere; }
 .tray-reply > .error { display: block; }
-.tray-replied { margin: 4px 0 0; overflow-wrap: anywhere; }
-.tray-replied::before { content: "› "; }
-@media (pointer: coarse) { .tray-reply > button { min-height: 44px; } }
 @media (pointer: coarse) {
-  /* A 44px tap area that runs into the rows above and below. */
-  .tray-ai-toggle { position: relative; }
-  .tray-ai-toggle::after { content: ""; position: absolute; inset: -14px -8px; }
-  /* The links to tasks beside it are as high as its area. */
-  .tray-covered ~ .tray-ai-toggle { line-height: 44px; }
-  .tray-covered ~ .tray-ai-toggle::after { inset: 0 -8px; }
   /* The status line under the words keeps its 44px row for the Undo's tap
      area (application.css), but takes back the grid gaps around it, so it
      sits as close to the words and the reply as other lines do. */
   @container tray-entry (max-width: 520px) {
     .tray-entry > .tray-meta:has(> :not(.tray-make)) { margin-block: calc(var(--space) * -1); }
-    .tray-entry:has(> .tray-asked) > .tray-meta { margin-bottom: 0; }
   }
 }
 /* How the box's words will be read, in a strip above the box. The chips are
