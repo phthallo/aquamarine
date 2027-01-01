@@ -1521,7 +1521,7 @@ export function Shell(props: { store: Store }) {
               <Index each={ws.tabs()}>{(tab, i) => (
                 <li>
                   <button type="button" class="more-row" aria-current={tab().active ? "true" : undefined} onClick={() => { setMoreOpen(false); ws.activateTab(i); }}><span class="label">{tab().label}</span></button>
-                  <IconButton label={`Close ${tab().label}`} onClick={() => ws.closeTab(i)}><X size={16} /></IconButton>
+                  <IconButton size="sm" label={`Close ${tab().label}`} onClick={() => ws.closeTab(i)}><X size={16} /></IconButton>
                 </li>
               )}</Index>
             </ul>

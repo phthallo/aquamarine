@@ -1,9 +1,10 @@
 import { createEffect, createResource, createSignal, For, lazy, Show, Switch, Match, on, onCleanup, onMount, type JSX } from "solid-js";
-import { ChevronLeft, ChevronRight } from "lucide-solid";
+import { ChevronRight } from "lucide-solid";
 import { mountScreen, useStore } from "../solid";
 import { NARROW, TOUCH_PHONE, useMedia, useTileSize } from "~/ui/responsive";
 import type { Store } from "../store";
 import type { Screen } from "./shell";
+import { BackButton } from "~/ui/back-button";
 import { Button } from "~/ui/button";
 import { attempt } from "../notify";
 import { fmtRelative } from "../format";
@@ -433,7 +434,7 @@ const ActivitySetting = lazy(() => import("../activity_log_view").then((m) => ({
 export function Settings(props: { store: Store; extension?: string | undefined; section?: boolean; run?: string | undefined }) {
   onMount(() => { for (const section of [Extensions, ExtensionSources, Import]) void section.preload(); });
   let head!: HTMLElement;
-  let backLink: HTMLAnchorElement | undefined;
+  let backButton: HTMLButtonElement | undefined;
   const tile = useTileSize(() => head);
   const narrowQuery = window.matchMedia?.(NARROW);
   const [narrow, setNarrow] = createSignal(!!narrowQuery?.matches);
@@ -442,10 +443,10 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
   onCleanup(() => narrowQuery?.removeEventListener("change", onNarrow));
   const listed = () => narrow() || tile() === "compact";
   const [open, setOpen] = createSignal(!!props.section);
-  // A section picked from the list puts focus on its back link.
+  // A section picked from the list puts focus on its back button.
   let focusBack = !!props.section && returnTo === tab();
-  function backRef(el: HTMLAnchorElement) {
-    backLink = el;
+  function backRef(el: HTMLButtonElement) {
+    backButton = el;
     if (focusBack) focusOnceShown(() => el);
     focusBack = false;
   }
@@ -462,15 +463,10 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
     e.preventDefault();
   }
   function back(e: MouseEvent) {
-    if (sub()) {
-      e.preventDefault();
-      closeSub(e.currentTarget as Element);
-      return;
-    }
+    if (sub()) return closeSub(e.currentTarget as Element);
     returnTo = tab();
-    if (inMain()) return;
-    e.preventDefault();
-    setOpen(false);
+    if (inMain()) location.hash = "#/settings";
+    else setOpen(false);
   }
   // Escape leaves a subpage for its tab, and a section for the list.
   function escapeKey(e: KeyboardEvent, leave: () => void) {
@@ -486,7 +482,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
       if (el.scrollTop > 0) { el.scrollTop = 0; return; }
     }
   }, { defer: true }));
-  const sectionKey = (e: KeyboardEvent) => escapeKey(e, () => backLink?.click());
+  const sectionKey = (e: KeyboardEvent) => escapeKey(e, () => backButton?.click());
   const panelKey = (e: KeyboardEvent) => {
     const panel = e.currentTarget as Element;
     if (sub()) escapeKey(e, () => closeSub(panel));
@@ -507,9 +503,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
     <>
       <header ref={head} classList={{ "settings-section-head": listed() && open(), "repeats-bar": !(listed() && open()) }}>
         <Show when={listed() && open()} fallback={<h1>Settings</h1>}>
-          <a class="settings-back" href={sub() ? `#/settings/${settingsTabSlug(tab())}` : "#/settings"} ref={backRef} onClick={back}>
-            <ChevronLeft size={16} aria-hidden="true" />{sub() ? tab() : "Settings"}
-          </a>
+          <BackButton class="settings-back" title={`Back to ${sub() ? tab() : "Settings"}`} ref={backRef} onClick={back} />
           {titleRow(() => <h1>{subLabel() ?? tab()}</h1>)}
         </Show>
       </header>
