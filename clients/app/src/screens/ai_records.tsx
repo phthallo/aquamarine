@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { CalendarDays, FileText, MessageSquare, SquareCheckBig, User } from "lucide-solid";
 import { draggable } from "../dnd";
 import type { Store } from "../store";
@@ -12,6 +12,8 @@ import { Button } from "~/ui/button";
 import { todayOf } from "../needs";
 import { openRecord } from "./open_reference";
 import { dayOf } from "../zone";
+import { referencePill } from "../links";
+import { hostFor } from "../extensions/hosts";
 
 type Navigate = Pick<Nav, "go" | "task" | "page">;
 
@@ -119,9 +121,18 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
   const store = useStore(props.store);
   const [all, setAll] = createSignal(false);
   const notes = () => props.block.items.length > 0 && props.block.items.every((i) => i.kind === "note" && !i.quote);
+  // The names of people that came without one, read as a link to them is.
+  const [names, setNames] = createSignal(new Map<string, string | undefined>());
+  const people = createMemo(() => hostFor((store(), props.store))?.running.has("people") && `people ${store().extensionRecordsVersion}`);
+  createEffect(() => {
+    if (!people()) return;
+    for (const { kind, id, title } of props.block.items) {
+      if (kind === "person" && !title) void referencePill(props.store, "people", id, "").then((pill) => setNames((now) => new Map(now).set(id, pill?.text)));
+    }
+  });
   const titleOf = (item: AiRecordItem) =>
     item.kind === "note" ? noteTitle({ title: store().pages.get(item.id)?.title || item.title })
-      : (item.kind === "task" ? store().tasks.get(item.id)?.title : null) || item.title || "Untitled";
+      : (item.kind === "task" ? store().tasks.get(item.id)?.title : null) || item.title || names().get(item.id) || "Untitled";
   const twice = createMemo(() => repeatedNames(props.block.items.map(titleOf)));
   const stateOf = (item: AiRecordItem) => {
     const task = item.kind === "task" ? store().tasks.get(item.id) : undefined;
