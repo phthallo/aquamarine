@@ -26,6 +26,7 @@ export function Simulation(props: { store?: Store | undefined; part: SimulationP
   );
 }
 
+const inside = (percent: number) => percent >= 0 && percent <= 100;
 // An arrow key moves a shape by this part of the frame.
 const NUDGE = 1 / 40;
 const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
@@ -117,7 +118,14 @@ function Live(props: { part: SimulationPart; stopped: (lines: string[]) => void 
           <svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true"><Index each={picture().paths}>{(path) => (
             <path d={path().d} data-colour={path().colour} data-fill={path().fill ? "" : undefined} stroke-width={path().width} />
           )}</Index></svg>
-          <Index each={picture().texts}>{(text) => <span aria-hidden="true" dir="auto" data-grey={text().grey ? "" : undefined} style={{ left: `${text().x}%`, top: `${text().y}%` }}>{text().text}</span>}</Index>
+          <Index each={picture().texts}>{(text) => (
+            <Show when={inside(text().x) && inside(text().y)}>
+              <div class="sim-label" aria-hidden="true" data-grey={text().grey ? "" : undefined}
+                style={{ [text().x > 50 ? "right" : "left"]: 0, "min-width": `${2 * Math.min(text().x, 100 - text().x)}%`, top: `clamp(9px, ${text().y}%, 100% - 9px)` }}>
+                <span dir="auto">{text().text}</span>
+              </div>
+            </Show>
+          )}</Index>
           <Show when={!eink()}><Index each={picture().grips}>{(grip) => <Grip grip={grip()} />}</Index></Show>
         </div>
         <Show when={!eink() || part.readings.length}>
