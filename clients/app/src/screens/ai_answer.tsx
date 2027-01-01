@@ -112,7 +112,7 @@ export function ThreadBody(props: { store: Store; nav: Navigate; route: () => st
         <div class="ai-run">
           <p class="ai-prompt" title={run().prompt}>{run().prompt}</p>
           <Show when={run().status === "running" && props.store.ai.signedInFor(run())}>{(name) => <SignedIn name={name()} />}</Show>
-          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} leave={props.leave} brief={!!props.narrow} narrow={!!props.narrow} whole={!!props.whole} again={again()} open />
+          <Answer store={props.store} nav={props.nav} route={props.route} run={run()} latest={run().status === "done" && !busy()} send={props.send} leave={props.leave} brief={!!props.narrow} narrow={!!props.narrow} whole={!!props.whole} again={again()} open hidden={props.whole || open() ? [] : earlier()} />
           <RunError run={run()} store={props.store} retry={busy() || !props.store.ai.canRetry(run(), props.thread) ? undefined : () => void props.store.ai.retry(run(), screenContext(props.route()), props.thread.id, props.off, props.said)} />
           <Show when={props.whole}><Stopped run={run()} /></Show>
         </div>

@@ -235,11 +235,14 @@ function Diagram(props: { part: DiagramPart }) {
 }
 
 // A currency's sign stands before the number: "−$35".
-const withUnit = (value: number, unit: string) => (/^\p{Sc}$/u.test(unit) ? sayNumber(value).replace(/^−?/, `$&${unit === "$" ? "$$" : unit}`) : `${sayNumber(value)}${unit && !/^[%°]/.test(unit) ? " " : ""}${unit}`);
+export const withUnit = (value: number, unit: string) => (/^\p{Sc}$/u.test(unit) ? sayNumber(value).replace(/^−?/, `$&${unit === "$" ? "$$" : unit}`) : `${sayNumber(value)}${unit && !/^[%°]/.test(unit) ? " " : ""}${unit}`);
 
-function Graph(props: { read: Extract<Readable, { kind: "graph" }> }) {
+// `at`: where the slider x stands, kept by a sheet, which shows what it reads
+// itself (answer_sheet.tsx). `done` runs once the slider is let go.
+export function Graph(props: { read: Extract<Readable, { kind: "graph" }>; at?: { value: number; set: (value: number) => void; done: (value: number) => void; disabled: boolean } }) {
   const { part, formulas } = props.read;
-  const [vars, setVars] = createSignal<Record<string, number>>(Object.fromEntries(part.sliders.map((s) => [s.name, s.value])));
+  const [own, setVars] = createSignal<Record<string, number>>(Object.fromEntries(part.sliders.map((s) => [s.name, s.value])));
+  const vars = () => (props.at ? { x: props.at.value } as Record<string, number> : own());
   const height = heightOf(part, formulas);
   const curves = createMemo(() => curvesAt(part, formulas, vars()));
   const top = (value: number) => 100 - ((value - height.min) / (height.max - height.min)) * 100;
@@ -268,13 +271,13 @@ function Graph(props: { read: Extract<Readable, { kind: "graph" }> }) {
         </div>
         <div class="graph-across"><span>{sayNumber(part.x.min)}</span><span dir="auto">{axis(part.x)}</span><span>{sayNumber(part.x.max)}</span></div>
       </div>
-      <Show when={part.curves.length > 1 || x() !== undefined}>
+      <Show when={!props.at && (part.curves.length > 1 || x() !== undefined)}>
         <ul class="graph-key" aria-hidden="true"><For each={part.curves}>{(curve, n) => (
           <li><svg viewBox="0 0 24 8"><path class="graph-curve" data-curve={n()} d="M0 4H24" /></svg><span dir="auto">{curve.name}</span><Show when={x() !== undefined}><b>{withUnit(read(n()), part.y.unit)}</b></Show></li>
         )}</For></ul>
       </Show>
       <For each={part.sliders}>{(slider) => (
-        <Slider slider={slider} value={vars()[slider.name]!} reads={slider.name === "x" ? reads() : ""} set={(value) => setVars({ ...vars(), [slider.name]: value })} />
+        <Slider slider={slider} value={vars()[slider.name]!} reads={slider.name === "x" ? reads() : ""} set={(value) => (props.at ? props.at.set(value) : setVars({ ...vars(), [slider.name]: value }))} done={props.at?.done} disabled={props.at?.disabled} />
       )}</For>
     </>
   );
@@ -283,7 +286,7 @@ function Graph(props: { read: Extract<Readable, { kind: "graph" }> }) {
 // The number of steps of a slider on e-ink, which can't follow a finger.
 const EINK_STEPS = 10;
 
-function Slider(props: { slider: GraphSlider; value: number; reads: string; set: (value: number) => void }) {
+function Slider(props: { slider: GraphSlider; value: number; reads: string; set: (value: number) => void; done?: ((value: number) => void) | undefined; disabled?: boolean | undefined }) {
   const id = createUniqueId();
   const { slider } = props;
   const [eink, setEink] = createSignal(einkOn());
@@ -292,19 +295,21 @@ function Slider(props: { slider: GraphSlider; value: number; reads: string; set:
   const step = (way: 1 | -1) => {
     const size = (slider.max - slider.min) / EINK_STEPS;
     const next = Math.round((props.value - slider.min) / size + way) * size + slider.min;
-    props.set(Math.min(slider.max, Math.max(slider.min, Number(next.toPrecision(12)))));
+    const value = Math.min(slider.max, Math.max(slider.min, Number(next.toPrecision(12))));
+    props.set(value);
+    props.done?.(value);
   };
   return (
     <div class="graph-slider">
       <label for={id} dir="auto">{slider.label}</label>
       <Show when={eink()} fallback={<>
         <output for={id} aria-live="off">{says()}</output>
-        <input id={id} type="range" min={slider.min} max={slider.max} step={slider.step} value={props.value} aria-valuetext={[says(), props.reads].filter(Boolean).join(", ")} onInput={(e) => props.set(e.currentTarget.valueAsNumber)} />
+        <input id={id} type="range" min={slider.min} max={slider.max} step={slider.step} value={props.value} aria-valuetext={[says(), props.reads].filter(Boolean).join(", ")} disabled={props.disabled} onInput={(e) => props.set(e.currentTarget.valueAsNumber)} onChange={(e) => props.done?.(e.currentTarget.valueAsNumber)} />
       </>}>
         <div class="graph-steps" role="group" aria-label={slider.label}>
-          <IconButton label={`Less, ${slider.label}`} disabled={props.value <= slider.min} onClick={() => step(-1)}><Minus size={16} /></IconButton>
+          <IconButton label={`Less, ${slider.label}`} disabled={props.disabled || props.value <= slider.min} onClick={() => step(-1)}><Minus size={16} /></IconButton>
           <output id={id}>{says()}<span class="sr-only">{props.reads && `, ${props.reads}`}</span></output>
-          <IconButton label={`More, ${slider.label}`} disabled={props.value >= slider.max} onClick={() => step(1)}><Plus size={16} /></IconButton>
+          <IconButton label={`More, ${slider.label}`} disabled={props.disabled || props.value >= slider.max} onClick={() => step(1)}><Plus size={16} /></IconButton>
         </div>
       </Show>
     </div>

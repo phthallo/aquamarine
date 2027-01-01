@@ -134,6 +134,9 @@ export interface ChannelNeed { kind: "channel_plans" | "channel_check"; id: stri
 // What an outside agent asks more access for, or asks to delete.
 export interface AccessNeed { id: string; at: string; access: AccessCard }
 
+// A sheet with a part that is still open; `id` is the run's that it stands under.
+export interface SheetNeed { id: string; at: string; title: string; questions: string[]; project_id?: string | null }
+
 // A workflow the server paused after 3 failed runs in a row, with its last
 // run's error; `id` is the workflow's, `agent` the agent's that owns it.
 export interface PausedWorkflow { id: string; at: string; workflow_name: string; error: string | null; failure?: RunFailure | null; agent?: AgentRef }
@@ -151,7 +154,7 @@ export interface ToStart { id: string; at: string; workflow_id: string; workflow
 // records are encrypted. `places`: the extensions' questions that may show,
 // of those that ask by themselves (asks_here.ts). `capped`: workflows the member's monthly token or
 // daily run limit stopped, shaped as paused ones, with the limit's message.
-interface Remote { generation: number; items: RemoteQuestion[]; channels: ChannelNeed[]; access: AccessNeed[]; paused: PausedWorkflow[]; capped: PausedWorkflow[]; browser: BrowserNeed[]; toStart: ToStart[]; leftOff: LeftOffItem[]; drawn?: RemoteQuestion[]; places?: Set<string> }
+interface Remote { generation: number; items: RemoteQuestion[]; channels: ChannelNeed[]; access: AccessNeed[]; paused: PausedWorkflow[]; capped: PausedWorkflow[]; browser: BrowserNeed[]; toStart: ToStart[]; leftOff: LeftOffItem[]; sheets?: SheetNeed[]; drawn?: RemoteQuestion[]; places?: Set<string> }
 const [remote, setRemote] = createSignal<Remote>({ generation: -1, items: [], channels: [], access: [], paused: [], capped: [], browser: [], toStart: [], leftOff: [] });
 
 // An answer older than the one shown is dropped. One asked for before a
@@ -250,6 +253,11 @@ export function accessNeeds(store: Store): AccessNeed[] {
   return store.stale(generation) ? [] : access.filter((n) => awake(store, cardKey.access(n)));
 }
 
+export function sheetNeeds(store: Store): SheetNeed[] {
+  const { generation, sheets = [] } = remote();
+  return store.stale(generation) ? [] : sheets.filter((s) => awake(store, cardKey.sheet(s)));
+}
+
 export function workCount(work: readonly { why: string | null }[]) {
   return `${work.length} ${work.some((w) => w.why === "stopped") ? "" : "finished "}${work.length === 1 ? "task" : "tasks"}`;
 }
@@ -276,7 +284,7 @@ export async function refreshNeeds(store: Store) {
   const generation = store.generation;
   const mine = ++asked;
   try {
-    type Page = { items: ({ kind: "question" | "channel_question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "access" } & AccessNeed | ChannelNeed | { kind: "to_start" } & ToStart | { kind: "changes"; at: string } | { kind: "moment"; id: string; at: string; card: MomentCard })[]; left_off?: LeftOffItem[]; snoozed?: { key: string; back_on: string }[]; next?: string | null };
+    type Page = { items: ({ kind: "question" | "channel_question" } & RemoteQuestion | { kind: "paused" | "capped" } & PausedWorkflow | { kind: "browser" } & BrowserNeed | { kind: "access" } & AccessNeed | { kind: "sheet" } & SheetNeed | ChannelNeed | { kind: "to_start" } & ToStart | { kind: "changes"; at: string } | { kind: "moment"; id: string; at: string; card: MomentCard })[]; left_off?: LeftOffItem[]; snoozed?: { key: string; back_on: string }[]; next?: string | null };
     const page = await store.api.get<Page>("/needs", { limit: "50" });
     // The server lists the newest first, and the longest waiting is on top here.
     let whole = true;
@@ -301,6 +309,7 @@ export async function refreshNeeds(store: Store) {
       browser: older(known.browser, page.items.filter((i) => i.kind === "browser")),
       channels: older(known.channels, page.items.filter((i): i is ChannelNeed => i.kind === "channel_plans" || i.kind === "channel_check")),
       access: older(known.access, page.items.filter((i) => i.kind === "access")),
+      sheets: older(known.sheets ?? [], page.items.filter((i) => i.kind === "sheet")),
       toStart: older(known.toStart, page.items.filter((i) => i.kind === "to_start")),
       items: older(known.items, page.items.flatMap((i) => (i.kind === "moment" ? asMoment(i.id, i.at, i.card) : i.kind === "question" || i.kind === "channel_question" ? i : []))),
       paused: older(known.paused, page.items.filter((i): i is { kind: "paused" } & PausedWorkflow => i.kind === "paused")),
@@ -308,8 +317,8 @@ export async function refreshNeeds(store: Store) {
     }));
     // Asked again as the oldest question or plan runs out. This device's clock can be
     // ahead of the server's, or so far behind that a timer can't hold the wait.
-    const { items, channels, access } = remote();
-    const oldest = [...items, ...access, ...channels.flatMap((n) => n.plans ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
+    const { items, channels, access, sheets = [] } = remote();
+    const oldest = [...items, ...access, ...sheets, ...channels.flatMap((n) => n.plans ?? [])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))[0];
     clearTimeout(runsOut);
     if (oldest) runsOut = setTimeout(() => void refreshNeeds(store), Math.min(Math.max(Date.parse(oldest.at) + 7 * 864e5 - Date.now(), 6e4), 6048e5));
     if (page.snoozed) store.takeSnoozed(page.snoozed);
@@ -400,7 +409,8 @@ export function rankedCards(store: Store): RankedCard[] {
     ...questions.filter((q) => !itself(q)).map((q) => ({ key: laterKey.question(q.id), at: Date.parse(q.at) })),
     ...browserNeeds(store).map((b) => ({ key: cardKey.browser(b), at: Date.parse(b.at) })),
     ...channelNeeds(store).map((n) => ({ key: cardKey.channel(n), at: Date.parse(n.at) })),
-    ...accessNeeds(store).map((n) => ({ key: cardKey.access(n), at: Date.parse(n.at) }))
+    ...accessNeeds(store).map((n) => ({ key: cardKey.access(n), at: Date.parse(n.at) })),
+    ...sheetNeeds(store).map((s) => ({ key: cardKey.sheet(s), at: Date.parse(s.at) }))
   ];
   const first = (list: { key: string; at: number }[]) => list.sort((a, b) => (a.at === b.at ? 0 : a.at - b.at)).map((c) => c.key);
   // The assistant's own and those of MCP clients, then each agent's and

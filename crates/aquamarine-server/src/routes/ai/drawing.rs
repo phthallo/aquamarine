@@ -16,7 +16,7 @@ use super::workspace::array;
 use crate::routes::tasks::Ws;
 use crate::{ApiError, params};
 
-mod formula;
+pub(super) mod formula;
 
 pub(super) const DRAW: &str = "draw";
 pub(super) const BLOCK: &str = "drawing";
@@ -398,7 +398,7 @@ async fn cited(
 }
 
 /// A part's own fields, and the lines of its text version.
-type Content = Result<(Map<String, Value>, Vec<String>), String>;
+pub(super) type Content = Result<(Map<String, Value>, Vec<String>), String>;
 
 fn fields(value: Value) -> Map<String, Value> {
     match value {
@@ -408,7 +408,7 @@ fn fields(value: Value) -> Map<String, Value> {
 }
 
 /// Text of the model on one line, without what can't be seen.
-fn text(value: Option<&Value>, limit: usize) -> String {
+pub(super) fn text(value: Option<&Value>, limit: usize) -> String {
     let text = squished(value, usize::MAX);
     cut_at_word(
         &squished(Some(&json!(untrusted::clean(&text))), usize::MAX),
@@ -657,7 +657,7 @@ fn range(value: Option<&Value>, name: &str) -> Result<Range, String> {
     })
 }
 
-fn graph(input: &Value) -> Content {
+pub(super) fn graph(input: &Value) -> Content {
     let given = array(input.get("curves"));
     if given.is_empty() {
         return Err("curves is empty; give each a name and a formula or points".into());

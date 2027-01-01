@@ -1492,6 +1492,9 @@ export type AiBlock =
   // model's: shown as text only. `text` stands for it in an app that doesn't
   // know the block, and each part's own for a part that this app can't draw.
   | { type: "drawing"; text?: string; parts: DrawingPart[] }
+  | AnswerSheet
+  // The run whose sheet this one changed.
+  | { type: "sheet_at"; run: string }
   // A service the member added, which was signed out during the run. `id`: its
   // AiServer. `acted`: the run may have changed something in another service.
   | { type: "sign_in"; id: string; name: string; service?: string | null; acted?: true }
@@ -1500,6 +1503,38 @@ export type AiBlock =
   // a folder or note for "note" (null for the top level), a note for
   // "append", a project for "project", null for "recipe".
   | { type: "filing"; anchor: string | null; kind: "note" | "append" | "project" | "recipe"; destination_id: string | null; title: string; confidence: number; reason: string };
+
+// A plan as parts that the member fills with a press (answer_sheet.ts). The
+// words in it are the model's: shown as text only. `picks` are by the part: the
+// id of a thing, "choice" or "x", the slider. `added`: the things whose tasks
+// were added, by press; `rounds`: how often those of a thing were taken back.
+// `last`: the change that Undo takes back, with what it replaced. `v` counts up.
+export interface SheetOption { id: string; date: string; from?: string; to?: string }
+// `count`: how many, a formula of the slider. `names`: who can be picked, and
+// `who` is set instead when nobody has to pick. `task`: the id its task gets.
+export interface SheetItem { id: string; text: string; count?: string; who?: string; question?: string; names?: { id: string; name: string }[]; task: string }
+export interface SheetPick { value: string | number; at: number; press: string }
+export type SheetPicks = Record<string, SheetPick | null | undefined>;
+export interface SheetContent {
+  title: string;
+  choice?: { question: string; label: string; options: SheetOption[] } | null;
+  list?: { title: string; items: SheetItem[] } | null;
+  graph?: Pick<GraphPart, "title" | "x" | "y" | "curves" | "sliders"> | null;
+  tasks?: { days_before: number } | null;
+  picks?: SheetPicks | null;
+}
+export interface AnswerSheet extends SheetContent {
+  type: "sheet";
+  text?: string;
+  v: number;
+  project_id?: string;
+  added?: string[][];
+  rounds?: Record<string, number>;
+  last?: { id: string; was: Partial<SheetContent> };
+  dismissed?: boolean;
+}
+// A press, as `POST /ai/runs/:id/sheet` takes it.
+export type SheetPress = { id: string } & ({ part: string; value: string | number } | { undo: string } | { add: Record<string, number> } | { remove: Record<string, number> } | { dismissed: boolean });
 
 // `notes`: what it is made from; none, and it is not from the member's notes.
 // `added`: what in it isn't from them. `differs`: what they say otherwise.

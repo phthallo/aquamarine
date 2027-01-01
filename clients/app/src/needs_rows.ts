@@ -15,7 +15,7 @@ import { conversationOf, titleOf } from "./reply_send";
 import { followUps, stuckTasks } from "./task_agents";
 import { dayOf } from "./zone";
 import {
-  accessNeeds, answersMessage, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, channelNeeds, heldSets, laterKey, offersOf, openQuestions, ownerOf, pausedWorkflows, PEOPLE, proposalSets, remoteQuestions, samePairs, todayOf, workCount, workflowRef, workflowsToStart,
+  accessNeeds, answersMessage, asksToAnswer, browserNeeds, cappedWorkflows, cardKey, channelNeeds, heldSets, laterKey, offersOf, openQuestions, ownerOf, pausedWorkflows, PEOPLE, proposalSets, remoteQuestions, samePairs, sheetNeeds, todayOf, workCount, workflowRef, workflowsToStart,
   type AgentRef, type ChannelNeed, type PausedWorkflow, type RemoteQuestion, type ToStart
 } from "./needs";
 import { setTitle } from "./needs_titles";
@@ -166,6 +166,7 @@ export function needRows(store: Store): Map<string, NeedRow> {
   }
   for (const n of channelNeeds(store)) rows.set(cardKey.channel(n), { ...channelRow(n), project: projectName(store, n.channel) });
   for (const n of accessNeeds(store)) rows.set(cardKey.access(n), { title: accessTitle(n.access), why: `${n.access.agent} is waiting`, mark: "client" });
+  for (const s of sheetNeeds(store)) rows.set(cardKey.sheet(s), { title: s.title, project: projectName(store, s.project_id), why: s.questions.join(" "), mark: "ai" });
   for (const b of browserNeeds(store)) rows.set(cardKey.browser(b), { title: b.browser.title || askText(b.browser.waiting[0]!), why: "Your browser task is waiting", mark: "browser" });
   for (const f of followUps(store)) {
     const paused = store.tasks.get(f.task_id)?.paused_at;

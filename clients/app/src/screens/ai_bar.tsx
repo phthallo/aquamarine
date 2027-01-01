@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, ErrorBoundary, For, Index, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, ErrorBoundary, For, Index, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, type JSX } from "solid-js";
 import { ChevronRight, GripVertical, SquareCheckBig } from "lucide-solid";
 import { draggable } from "../dnd";
 import { canvasFor } from "../canvas/hub";
@@ -60,6 +60,25 @@ function Drawn(props: { store?: Store | undefined; nav?: Pick<Nav, "page">; rout
       })()}
     </ErrorBoundary>
   );
+}
+
+// A sheet, whose code loads with the first one (answer_sheet.tsx).
+function Plan(props: { store: Store; nav?: Pick<Nav, "go">; run: AiRun; past?: boolean }) {
+  return (
+    <ErrorBoundary fallback={(_, again) => <p class="muted">This sheet stopped working. <Button variant="link" size="sm" onClick={again}>Try again</Button></p>}>
+      {(() => {
+        const Sheet = lazy(() => import("./answer_sheet").then((m) => ({ default: m.Sheet })));
+        return <Suspense><Sheet store={props.store} nav={props.nav} run={props.run} past={props.past} /></Suspense>;
+      })()}
+    </ErrorBoundary>
+  );
+}
+
+// The sheet that this answer changed shows under the message it was made for,
+// or here while that is folded away. It is asked for again, as it was drawn before.
+function PlanChanged(props: { store: Store; nav: Pick<Nav, "go">; run: string; latest: boolean; hidden: AiRun[] | undefined }) {
+  onMount(() => { if (props.latest) void import("../answer_sheet").then((m) => m.refetch(props.store, props.run)).catch(() => {}); });
+  return <Show when={props.hidden?.find((run) => run.id === props.run)}>{(run) => <Plan store={props.store} nav={props.nav} run={run()} />}</Show>;
 }
 
 const count = (n: number | undefined, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : null);
@@ -173,6 +192,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
         return <For each={props.run.blocks}>{(b) => (
           <Switch>
             <Match when={b.type === "records" && !!(b.items.length || b.empty) && b}>{(b) => <Records store={store()} nav={nav} block={b()} />}</Match>
+            <Match when={b.type === "sheet"}><Plan store={store()} nav={nav} run={props.run} past /></Match>
             <Match when={b.type === "answered" && b}>{(b) => <p class="muted">{answeredText(b())}</p>}</Match>
             <Match when={b.type === "sources" && !!(b.notes.length || b.web) && b}>{(b) => <Sources store={store()} nav={nav} block={b()} />}</Match>
           </Switch>
@@ -562,8 +582,10 @@ export function AnswerAnnouncer(props: { run: () => AiRun | undefined }) {
 // the person opened. `again` asks its question again after a sign-in; a
 // capture has none. `open`: the latest answer of a conversation with its write
 // box under it. A question that another place decides (one_place.ts) is one line
-// here. `skip`: the blocks that what is above the answer says already.
-export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other?: (() => void) | undefined; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean; again?: AsksAgain; open?: boolean; skip?: ((block: AiBlock) => boolean) | undefined }) {
+// here. `skip`: the blocks that what is above the answer says already. `hidden`:
+// the earlier messages that are folded away: a sheet of one that this answer
+// changed shows here.
+export function Answer(props: { store: Store; nav: Navigate; route: () => string; run: AiRun; latest: boolean; send: (text: string) => void; other?: (() => void) | undefined; leave?: (() => void) | undefined; brief?: boolean; narrow?: boolean; whole?: boolean; again?: AsksAgain; open?: boolean; skip?: ((block: AiBlock) => boolean) | undefined; hidden?: AiRun[] }) {
   const store = useStore(props.store);
   const drafted = () => store().ai.draftIds(props.run).length > 0;
   const blocks = (): AiBlock[] => {
@@ -591,6 +613,8 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
           </>
         )}</Match>
         <Match when={block().type === "drawing" && (block() as DrawingBlock)}>{(b) => <Drawn store={props.store} nav={props.nav} route={props.route} block={b()} />}</Match>
+        <Match when={block().type === "sheet"}><Plan store={props.store} nav={props.nav} run={props.run} /></Match>
+        <Match when={block().type === "sheet_at" && (block() as Extract<AiBlock, { type: "sheet_at" }>).run}>{(of) => <PlanChanged store={props.store} nav={props.nav} run={of()} latest={props.latest} hidden={props.hidden} />}</Match>
         <Match when={block().type === "sources" && (block() as SourcesBlock)}>{(b) => <Sources store={props.store} nav={props.nav} block={b()} />}</Match>
         <Match when={block().type === "records" && (block() as RecordsBlock)}>{(b) => (
           <Show when={b().items.length || b().empty || blocks().length === 1}><Records store={props.store} nav={props.nav} block={b()} /></Show>
