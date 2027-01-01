@@ -467,7 +467,9 @@ code, pre { font-family: var(--font-mono); font-size: var(--text-sm); }
 pre { background: var(--surface); padding: 12px; border-radius: var(--radius); overflow: auto; }
 hr { border: 0; border-top: 1px solid var(--line); margin: calc(var(--space) * 2) 0; }
 table { border-collapse: collapse; width: 100%; }
-th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th, td { text-align: left; padding: 8px 10px; vertical-align: top; }
+/* Lines only between two rows. */
+:where(thead tr, tr:not(:last-child)) > :is(th, td) { border-bottom: 1px solid var(--line); }
 th { font-weight: 500; color: var(--ink-2); font-size: var(--text-sm); }
 details > summary { cursor: pointer; color: var(--ink-2); }
 details > summary::-webkit-details-marker { display: none; }
@@ -659,7 +661,7 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 @media (hover: hover) and (pointer: fine) { .chip-remove:hover { opacity: 1; background: color-mix(in srgb, currentColor 15%, transparent); } }
 
 .project-row .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c); flex: none; }
-.project-row a { color: var(--ink); font-weight: 500; }
+.project-row a { color: var(--ink); }
 .project-row .count { margin-left: auto; color: var(--ink-3); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 
 /* Task views (shared with the desktop app) */
@@ -857,7 +859,8 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .bars .bar.peak > i { background: var(--accent); }
 
 /* Settings */
-.provider { display: grid; grid-template-columns: 1fr auto; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.provider { display: grid; grid-template-columns: 1fr auto; gap: 12px; padding: 14px 0; }
+.provider + .provider { border-top: 1px solid var(--line); }
 .provider h3 { display: flex; gap: 8px; align-items: center; }
 .token { font-family: var(--font-mono); font-size: var(--text-sm); background: var(--surface); padding: 8px 10px; border-radius: var(--radius); word-break: break-all; user-select: all; }
 
