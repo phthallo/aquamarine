@@ -310,7 +310,7 @@ fn respond(b: &mut Browser, page: Option<&str>, title: &str, doc: &Doc) -> Respo
 async fn index(mut b: Browser) -> Response {
     let mut body = String::from(
         r#"<h1>Docs</h1>
-<p class="docs-lede">Using Aquamarine, running it, building on it and sharing pages publicly. Every page is also served as Markdown, listed in <a href="/llms.txt">llms.txt</a>.</p>
+<p>Using Aquamarine, running it, building on it and sharing pages publicly. Every page is also served as Markdown, listed in <a href="/llms.txt">llms.txt</a>.</p>
 
 <dl class="docs-index">"#,
     );
@@ -512,7 +512,7 @@ fn built_in_html(source: &str, base_url: &str) -> Doc {
     let regions: HashMap<&str, String> = parts
         .iter()
         .filter_map(|part| match part {
-            Part::Region(name, inner) => Some((*name, render(inner, "", false).body)),
+            Part::Region(name, inner) => Some((*name, render(inner, "").body)),
             _ => None,
         })
         .collect();
@@ -535,7 +535,7 @@ fn built_in_html(source: &str, base_url: &str) -> Doc {
             Part::MarkdownOnly(_) | Part::Region(..) => {}
         }
     }
-    let mut doc = render(&markdown, "", true);
+    let mut doc = render(&markdown, "");
     for (i, html) in blocks.iter().enumerate() {
         doc.body = doc
             .body
@@ -799,7 +799,7 @@ fn markdown_docs() -> &'static [(&'static str, Doc)] {
     DOCS.get_or_init(|| {
         MARKDOWN
             .iter()
-            .map(|(page, path, source)| (*page, render(source, path, false)))
+            .map(|(page, path, source)| (*page, render(source, path)))
             .collect()
     })
 }
@@ -807,15 +807,13 @@ fn markdown_docs() -> &'static [(&'static str, Doc)] {
 #[derive(Default)]
 struct Rendering {
     outline: Vec<(String, String)>,
-    /// Whether the paragraph under the `h1` gets the docs' lede style.
-    lede: bool,
 }
 
 /// `markdown_doc`: Commonmarker's defaults with raw HTML dropped and soft
 /// line breaks kept; `h2` and `h3` get GitHub's anchors, lists the docs
 /// class, tables a scrolling wrapper, and links to the other rendered
 /// files point at their docs page.
-fn render(source: &str, path: &str, lede: bool) -> Doc {
+fn render(source: &str, path: &str) -> Doc {
     let mut options = Options::default();
     options.extension.strikethrough = true;
     options.extension.table = true;
@@ -830,12 +828,9 @@ fn render(source: &str, path: &str, lede: bool) -> Doc {
         }
     }
     let mut body = String::new();
-    let rendering = Rendering {
-        outline: Vec::new(),
-        lede,
-    };
-    let rendering = MarkdownFormatter::format_document(root, &options, &mut body, rendering)
-        .expect("writing to a String");
+    let rendering =
+        MarkdownFormatter::format_document(root, &options, &mut body, Rendering::default())
+            .expect("writing to a String");
     Doc {
         body,
         outline: rendering.outline,
@@ -859,21 +854,6 @@ create_formatter!(MarkdownFormatter<Rendering>, {
             }
         } else {
             write!(context, "</h{}>", heading.level)?;
-            context.lf()?;
-        }
-    },
-    NodeValue::Paragraph => |context, node, entering| {
-        let under_title = node.previous_sibling().is_some_and(|previous| {
-            matches!(previous.data().value, NodeValue::Heading(ref h) if h.level == 1)
-        });
-        if !(context.user.lede && under_title) {
-            return format_node_default(context, node, entering);
-        }
-        if entering {
-            context.cr()?;
-            context.write_str("<p class=\"docs-lede\">")?;
-        } else {
-            context.write_str("</p>")?;
             context.lf()?;
         }
     },
