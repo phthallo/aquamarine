@@ -8,8 +8,8 @@
   line-height: calc(20px * var(--text-scale));
 }
 .uc-results { position: relative; }
-.uc-result-list { margin: 0; padding: 2px 0; border-radius: 10px; background: var(--uc-result-bg); list-style: none; }
-.uc-result { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 8px var(--uc-result-pad); }
+.uc-result-list { container: uc-rows / inline-size; margin: 0; padding: 2px 0; border-radius: 10px; background: var(--uc-result-bg); list-style: none; }
+.uc-result { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 10px; padding: 8px var(--uc-result-pad); }
 .uc-result > svg { flex: none; margin-top: calc(10px * var(--text-scale) - 8px); }
 .uc-result-body { flex: 1; min-width: 0; }
 .uc-result-name { display: block; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
@@ -18,7 +18,7 @@ button.uc-result-name { cursor: pointer; }
 .uc-result-words { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .uc-result-state { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .uc-result-state > b { color: var(--ink); font-size: var(--text-base); font-weight: 600; }
-.uc-result-state > :is(s, span:not(.sr-only)):not(:first-child) { margin-inline-start: 4px; }
+.uc-result-state > :is(s, span:not(.sr-only)):not(:first-child, .ai-due ~ span, input ~ span) { margin-inline-start: 4px; }
 .uc-result[data-tone="off"] .uc-result-words { text-decoration: line-through; }
 .uc-result[data-tone="ask"] .uc-result-words { color: var(--ink); font-size: var(--text-base); font-weight: 600; }
 .uc-result-act { flex: none; line-height: inherit; }
@@ -39,6 +39,8 @@ button.uc-result-name { cursor: pointer; }
 .uc-result-short { flex: 0 1 auto; min-width: 0; }
 .uc-result-line > b { flex: none; max-width: 100%; color: var(--ink); font-weight: 600; }
 .uc-result-short ~ b { max-width: 60%; }
+.uc-results[data-asks] .uc-result-short { color: var(--ink); font-weight: 600; }
+.uc-results[data-asks] .uc-result-line > b { color: var(--ink-2); font-weight: 400; }
 @media (hover: hover) and (pointer: fine) {
   button.uc-result-name:hover { text-decoration: underline; }
   .uc-result-act.link:hover { color: var(--ink); }

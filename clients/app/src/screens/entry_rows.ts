@@ -1,15 +1,15 @@
 // What an entry's changes came to, as the words of a row for each record.
 import { CalendarDays, CircleCheck, FileText, Folder, Plug, Puzzle, User, Workflow } from "lucide-solid";
-import { itemLabel, summaryText, targetOf } from "../ai_session";
-import { changeDetail, newField, shownFields } from "../change_detail";
+import { CORE, itemLabel, kindsOf, pastOf, summaryText, targetOf } from "../ai_session";
+import { changeDetail, changedFields, newField, shownFields } from "../change_detail";
 import { doneWords, quoted } from "../done_words";
-import { fmtMinutes, noteTitle } from "../format";
+import { fmtDay, fmtMinutes, noteTitle, titleDay, workspaceTimeOfDay } from "../format";
 import { closedWord, eventTimesOf, taskWhen } from "../result_words";
 import type { Store } from "../store";
 import { PRIORITIES } from "../task_choices";
+import { askedLine } from "./ai_args";
 import type { AiAction, CalendarEvent, Task } from "../types";
 import type { ResultIcon } from "../ui/result-row";
-import { stateOf } from "./ai_bar";
 
 // The changes that one record got, oldest first.
 export interface Made { key: string; kind: "task" | "event" | "page" | null; id: string; actions: AiAction[] }
@@ -57,6 +57,10 @@ function others(store: Store, record: Task | CalendarEvent, actions: AiAction[])
 }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const small = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
+// The word for a change that is done, none where its own words say so.
+const stateOf = (action: AiAction) => (action.status !== "applied" || doneWords(action) ? "" : capital(pastOf(action)));
 const joined = (parts: string[]) => capital(parts.filter(Boolean).join(", "));
 
 // What the changes did, where the record has no state to show.
@@ -76,9 +80,10 @@ function did(store: Store, actions: AiAction[], name: string): string {
 }
 
 function iconOf({ kind, actions: [action] }: Made): ResultIcon {
-  if (kind) return { task: CircleCheck, event: CalendarDays, page: FileText }[kind];
-  if (action!.remote) return Plug;
+  if (!kind && action!.remote) return Plug;
   const [of] = action!.tool.split("_");
+  const known = { tasks: CircleCheck, events: CalendarDays, notes: FileText }[kind ? `${kind === "page" ? "note" : kind}s` : of!];
+  if (known) return known;
   return of === "people" ? User : of === "projects" ? Folder : of === "workflows" || of === "routines" ? Workflow : Puzzle;
 }
 
@@ -119,4 +124,84 @@ export function wordsOf(store: Store, made: Made, record: Task | CalendarEvent |
     }
   }
   return { icon, name, state: state || (created ? "Added" : did(store, applied, name)), was: was.filter(Boolean) };
+}
+
+// A change's own words without the name they quote: "Add entries: “Decisions”".
+function without(text: string, name: string) {
+  const at = text.indexOf(`“${name}”`);
+  if (at < 0) return text === name ? "" : text;
+  const before = text.slice(0, at).trim().replace(/ (?:to|in|into|from|of|under|on|with)$/, ""), after = text.slice(at + name.length + 2);
+  return `${before}${after}`.trim().replace(/[:,]$/, "");
+}
+
+// The name of what a change is about, from the change's own fields, else from
+// the server's words.
+function nameOf(store: Store, action: AiAction) {
+  const { tool, remote, moves } = action, args = action.arguments ?? {}, target = targetOf(action);
+  const server = `${action.server}: `;
+  const text = remote && action.summary.startsWith(server) ? capital(action.summary.slice(server.length)) : summaryText(action);
+  const said = quoted(text)?.name;
+  if (moves) return { text, name: moves.title || str(args.title) || "An event" };
+  // A line that is asked about is the question's own.
+  if (!remote && target && !askedLine(action)) {
+    const page = target.kind === "page" ? store.pages.get(store.serverId(target.id)) ?? store.pages.get(target.id) : undefined;
+    if (page) return { text, name: page.locked ? "Encrypted note" : noteTitle(page), said };
+    const record = target.kind === "task" ? store.knownTask(store.serverId(target.id)) : target.kind === "event" ? store.eventNow(store.serverId(target.id)) : undefined;
+    if (record?.title) return { text, name: record.title, said };
+  }
+  const title = !remote && /_(create|upsert)$/.test(tool) ? str(args.title).trim() || str(args.name).trim() : "";
+  // A record without a name is called by its day.
+  const dayOnly = !(tool in CORE) && !!titleDay(quoted(action.summary)?.name ?? "");
+  return { text, name: title ? noteTitle({ title }) : (!dayOnly && said) || itemLabel(remote ? { ...action, summary: text } : action) || "Untitled", said };
+}
+
+// What a waiting change would leave: its name and, under it, the value, with
+// the one it takes the place of. `mixed`: it stands among changes of another
+// kind, so a new record says that it is one. `leaveOut`: fields that the row
+// shows itself, before these words. `before`: the event, where this device
+// doesn't hold it.
+export interface Wording { mixed?: boolean | undefined; leaveOut?: string[] | undefined; before?: CalendarEvent | undefined }
+export function waitingWords(store: Store, action: AiAction, { mixed, leaveOut = [], before }: Wording = {}): Words {
+  const icon = iconOf({ key: "", kind: targetOf(action)?.kind ?? null, id: "", actions: [action] });
+  const { text, name, said } = nameOf(store, action);
+  if (action.moves) {
+    const { from, to, at, all_day, until } = action.moves, day = (ymd: string) => fmtDay(ymd, store.today?.date || undefined);
+    const times = at ? at.map((time) => workspaceTimeOfDay(time)).join("–") : all_day ? "all day" : "";
+    return { icon, name, state: joined([day(to), times, until ? `until ${day(until)}` : ""]), was: from === to ? [] : [capital(day(from))] };
+  }
+  const [{ verb, noun }] = kindsOf([action]) as [ReturnType<typeof kindsOf>[number]];
+  const own = without(text, text.includes(`“${name}”`) ? name : said ?? name);
+  if (action.remote) return { icon, name, note: own ? `${own} in ${action.server || "another service"}` : `In ${action.server || "another service"}` };
+  const fields = changedFields(store, action, before);
+  if (fields?.length) {
+    const was = fields.filter((f) => f.from && f.from !== "none").map((f) => (fields.length > 1 ? [f.label, f.from].filter(Boolean).join(" ") : capital(f.from)));
+    const now = joined(fields.map((f) => [f.label, f.to].filter(Boolean).join(" ")));
+    return was.length ? { icon, name, state: now, was } : { icon, name, note: now };
+  }
+  const detail = changeDetail(store, action, leaveOut).join(", ");
+  if (leaveOut.length) return { icon, name, note: [mixed && `new ${noun}`, detail].filter(Boolean).join(", ") };
+  if (verb === "Add" && action.tool.endsWith("_create")) {
+    return { icon, name, note: mixed || !detail ? joined([`New ${noun}`, detail && small(detail)]) : capital(detail) };
+  }
+  // "Delete", where its icon says of what.
+  return { icon, name, note: joined([own === `${verb} ${noun}` && /^(task|event|note|project)$/.test(noun) ? verb : own, detail && small(detail)]) };
+}
+
+// A change as it stands, in the words of its row.
+export function changeWords(store: Store, action: AiAction, wording: Wording = {}): Words {
+  const waiting = waitingWords(store, action, wording), { icon, name } = waiting;
+  const off = (note: string): Words => ({ icon, name, note, tone: "off" });
+  switch (action.status) {
+    case "proposed": case "tried": return waiting;
+    case "rejected": return off(askedLine(action) ? "Kept" : "Dismissed");
+    case "undone": return off("Undone");
+    case "replaced": return off("Replaced");
+    case "failed": return { icon, name, note: "Failed" };
+    default: {
+      if (action.remote) return { icon, name, state: `Sent to ${action.server || "another service"}` };
+      const [made] = madeOf(store, [{ ...action, status: "applied" }]) as [Made];
+      const words = wordsOf(store, made, made.kind === "task" ? store.knownTask(made.id) : made.kind === "event" ? store.eventNow(made.id) : undefined);
+      return made.kind ? words : { ...words, name };
+    }
+  }
 }

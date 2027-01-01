@@ -19,7 +19,7 @@ describe("ChangeSet", () => {
     const decided: string[][] = [];
     const el = document.body.appendChild(document.createElement("div"));
     const dispose = render(() => (
-      <ChangeSet label="Changes" actions={actions()} passed={(a) => (typeof passed === "function" ? passed(a.id) : passed.includes(a.id))} item={(a, tick) => <li>{tick}{a.summary}</li>} decide={(chosen) => {
+      <ChangeSet label="Changes" layout="foot" shown={5} actions={actions()} passed={(a) => (typeof passed === "function" ? passed(a.id) : passed.includes(a.id))} item={(a, tick) => <li>{tick}{a.summary}</li>} decide={(chosen) => {
         const ids = chosen.map((a) => a.id);
         decided.push(ids);
         setActions(actions().map((a) => (ids.includes(a.id) ? { ...a, status: "applied" } : a)));
@@ -83,7 +83,7 @@ describe("ChangeSet", () => {
     expect(ticks()).toEqual([false, false, true]);
   });
 
-  it("says why a long set, whose rows are in its sheet, accepts fewer than all", () => {
+  it("says why a set that shows only some of its rows accepts fewer than all", () => {
     const many = Array.from({ length: 11 }, (_, i) => ({ ...task(`a${i}`, `Task ${i}`), depends_on: i === 2 || i === 3 ? ["a1"] : [] }) as AiAction);
     const card = open(many, ["a1"]);
     expect([card.accept().textContent, card.notice()]).toEqual(["Add 8", "Leaves out 1 past event and 2 changes that use it."]);

@@ -630,7 +630,7 @@ describe("today timeline", () => {
     const row = () => screen.el.querySelector<HTMLElement>('.tray-reply [data-ai-action="x1"], .tray-reply .ai-item');
     await vi.waitFor(() => expect(row()).not.toBeNull());
     // The server saves a capture's tasks at once; this stand-in waits to be accepted.
-    button(row()!, "Add task").click();
+    button(row()!, "Add").click();
     // Done, it is a row under the words, whose name opens the task.
     await vi.waitFor(() => expect(screen.el.querySelector("button.uc-result-name")?.textContent).toBe("Check prod deploy"));
     screen.el.querySelector<HTMLButtonElement>("button.uc-result-name")!.click();

@@ -442,18 +442,6 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   }));
   const proposedOn = (ymd: string) => proposedBlocks()
     .filter(({ event }) => { const at = parseTime(event.starts_at); return !!at && dayIn(at, event.all_day ? event.timezone || savedZone() : zone()) === ymd; });
-  // The day and time a change puts its event on, and how it repeats:
-  // "tomorrow, 07:00–07:30, daily". Empty for an event of days not loaded.
-  const proposedWhen = (action: AiAction) => {
-    const args = action.arguments;
-    const before = action.tool === "events_create" ? undefined : eventById(args.id);
-    const change = withInstants(store(), action);
-    const event = !before ? pendingEvent(change) : args.starts_at || args.ends_at ? movedEvent(change, before) : before;
-    return eventWhen(
-      { start: parseTime(event.starts_at), end: parseTime(event.ends_at), allDay: !!event.all_day, zone: event.timezone || undefined, recurrence: args.recurrence ?? before?.recurrence },
-      { today: today(), timeFormat: store().timeFormat, zone: zone() }
-    );
-  };
   // The bar decides the changes of one answer, the newest first, and names
   // the others beside it. While it decides them, or some failed, it stays
   // on that answer.
@@ -1224,7 +1212,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
         {/* Outside the scroll area, which would cut the open list in a short pane. */}
         <Show when={barShown() || left()}>
           <div class="calendar-proposals">
-            <ProposalBar store={props.store} bulkKey="calendar" actions={set() ? answer().actions : []} earlier={answer().others} left={left()} among={store().ai.proposals} when={proposedWhen} list />
+            <ProposalBar store={props.store} bulkKey="calendar" actions={set() ? answer().actions : []} earlier={answer().others} left={left()} among={store().ai.proposals} list />
           </div>
         </Show>
         <Show when={hourPages() > 1}>

@@ -713,11 +713,6 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .vcol > h2 { padding: 2px 4px 8px; }
 /* A proposed task in the box where it would go, lined up with the cards. */
 .vcards > .ai-pending-group { flex: none; margin: 0; }
-.vcards .task.ai-pending { flex-wrap: wrap; row-gap: 0; padding-inline: 10px; }
-/* Where the title would get less, the buttons go under it. */
-.vcards .ai-pending > .body { flex: 1 1 min(120px, 100% - 30px); }
-.vcards .ai-pending > .ai-decide { margin-left: auto; }
-.vcards .ai-pending .title { font-size: var(--text-base); white-space: normal; overflow-wrap: anywhere; }
 .side .favorites { padding-bottom: 4px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
 .vcol .vcards { display: flex; flex-direction: column; gap: calc(var(--space) - 2px); min-height: 40px; flex: 1; }
 .vadd { margin-left: auto; align-self: center; color: var(--ink-3); }

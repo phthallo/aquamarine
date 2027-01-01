@@ -760,9 +760,9 @@ describe("settings sections", () => {
       button(trySection(), "Try on last week").click();
       await wait(50);
       expect(server.state.requests.filter((r) => r.method === "POST" && r.path === "/workflows/w1/try").map((r) => r.body)).toEqual([{ on: "last_week" }]);
-      expect(trySection().textContent).toContain("Add task “Order compost”");
+      expect(trySection().textContent).toContain("Order compost");
       expect(trySection().querySelector("[role=status]")!.textContent).toBe("Nothing from a try is saved.");
-      expect([...trySection().querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Add task");
+      expect([...trySection().querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Add");
     } finally {
       vi.useRealTimers();
     }
@@ -1184,7 +1184,7 @@ describe("settings sections", () => {
       const { el, wait } = await workflows({ workflows: [{ ...saved, id: "e1", name: "News" }], workflowRuns: { e1: [run, { ...bare, id: "r2", status: "running" }, { ...bare, id: "r3", asked_by: "Claude" }] } });
       button(rowOf(el, "News"), "News").click();
       await wait();
-      expect([...el.querySelectorAll(".ai-history-thread li")].map((li) => li.querySelector(".muted")?.textContent)).toEqual(["Waiting for one of your devices", "Added when you opened the app", reason]);
+      expect([...el.querySelectorAll(".ai-history-thread li")].map((li) => li.querySelector(".wait-reason")?.textContent)).toEqual(["Waiting for one of your devices", "Added when you opened the app", reason]);
       // Each run's row says how it stands beside its start time, and a run an
       // outside client asked for names it. Only the run with a change to
       // review starts open.
@@ -1519,7 +1519,7 @@ describe("settings sections", () => {
       await wait();
       const run = el.querySelector(".ai-history-thread .run-row")!;
       expect(run.querySelector(".ai-run-when")!.textContent).toMatch(/^Today at \d\d:\d\d$/);
-      expect([...run.querySelectorAll(".ai-actions .summary")].map((s) => s.textContent)).toEqual(["Start a routine"]);
+      expect([...run.querySelectorAll(".uc-result-name")].map((s) => s.textContent)).toEqual(["Start a routine"]);
     } finally {
       vi.useRealTimers();
     }

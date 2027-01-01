@@ -6,10 +6,6 @@
 .agent[open] > .row { padding-left: 16px; }
 .settings .agent .row:not(.block) > .segment, .settings .add-row-details .row:not(.block) > .segment { max-width: 100%; }
 @media (pointer: coarse) { .settings :is(.agent, .add-row-details) .segment button { min-height: 44px; } }
-.ai-actions { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 6px; }
-.ai-actions li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-radius: var(--radius-lg); background: var(--surface); font-size: var(--text-base); }
-.ai-actions li .summary { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
-.ai-actions li[data-status="rejected"] .summary, .ai-actions li[data-status="undone"] .summary { color: var(--ink-3); text-decoration: line-through; }
 .ai-args { flex-basis: 100%; font-size: var(--text-sm); }
 .ai-args summary { cursor: pointer; color: var(--ink-3); }
 :root[data-eink="on"] .ai-args summary { padding-block: 14px; min-height: 48px; }

@@ -18,7 +18,7 @@ function show(spot: Spot, id: string, keyboard: boolean) {
   const el = partOf(spot, id);
   el.scrollIntoView?.({ block: "nearest" });
   flash(el);
-  if (keyboard) (el.querySelector<HTMLElement>(".ai-decide button:enabled") ?? el.querySelector<HTMLElement>("button:enabled") ?? (el as HTMLElement)).focus?.({ preventScroll: true });
+  if (keyboard) (el.querySelector<HTMLElement>(".ai-decide button:enabled") ?? el.querySelector<HTMLElement>(":is(button, input):enabled") ?? (el as HTMLElement)).focus?.({ preventScroll: true });
 }
 
 // "1 task below": what shows at `spot`, and a press goes there.

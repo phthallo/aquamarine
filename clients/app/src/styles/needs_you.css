@@ -101,22 +101,28 @@
 .needs-card :is(.needs-actions, .uc-foot, .uc-decide, .reply-foot, .tray-question-actions) > [data-variant="ghost"] { margin-inline-start: calc(-1px - var(--btn-pad-sm)); }
 .needs-card :is(.needs-actions, .uc-foot, .uc-decide, .reply-foot, .tray-question-actions) > :has(+ [data-variant="ghost"]) { margin-inline-end: calc(1px + var(--btn-pad-sm)); }
 .needs-actions > button { max-width: 100%; height: auto; min-height: var(--btn-h-sm); padding-block: 4px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
-.needs-change { display: flex; align-items: flex-start; gap: 10px; font-size: var(--text-base); }
-.needs-change[data-status="rejected"] { color: var(--ink-3); text-decoration: line-through; }
+.needs-change:not(.uc-result) { display: flex; align-items: flex-start; gap: 10px; font-size: var(--text-base); }
 .needs-change-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 /* A booking visitor's message: outside text, quiet, two lines until More. */
 .needs-message { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 2px; color: var(--ink-2); }
 .needs-change-text > .wait-reason { display: block; }
 /* What a suggestion would write scrolls in itself, so its buttons stay near. */
-.needs-change-text > .ai-args > :is(p, .ai-diff) { margin: 0 0 6px; }
-.needs-change-text > .ai-args > .ai-diff { max-height: 30vh; overflow-y: auto; }
-.needs-change:not(:only-child) > .needs-change-text > .ai-args > .ai-diff { max-height: 10vh; }
+:is(.needs-change-text, .uc-result-body) > .ai-args > :is(p, .ai-diff) { margin: 0 0 6px; }
+:is(.needs-change-text, .uc-result-body) > .ai-args > .ai-diff { max-height: 30vh; overflow-y: auto; }
+.needs-change:not(:only-child) > :is(.needs-change-text, .uc-result-body) > .ai-args > .ai-diff { max-height: 10vh; }
 .wait-reason + .needs-message { margin-top: 8px; }
 .needs-message-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .needs-message-text[data-open] { display: block; }
+.needs .needs-box .uc-items.uc-result-list { gap: 0; }
 /* A change set reads as what changes, the rows, one row of actions. */
 .needs-set .uc-set { border: 0; padding: 0; background: none; }
 .needs-set .uc-label { font-size: var(--text-md); font-weight: 600; }
+/* A record's name: two lines, then it is cut. */
+.needs[data-compact] [data-named] .uc-label, [data-named] .uc-label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.needs-value { color: var(--ink-2); font-size: var(--text-base); line-height: calc(20px * var(--text-scale)); }
+[data-named] .uc-set[data-layout="foot"] { gap: 4px; }
+[data-named] .uc-set > :is(.uc-items, .uc-foot) { margin-top: 8px; }
+.needs-set .needs-project { margin-top: 0; }
 .needs-review { margin: 0; font-size: var(--text-xs); color: var(--ink-3); overflow-wrap: anywhere; }
 
 .needs-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }

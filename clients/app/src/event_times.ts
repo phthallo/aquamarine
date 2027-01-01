@@ -5,7 +5,7 @@ import { occurrencesIn, occursAfter, parseRule, ruleWords, shiftDay } from "./re
 import { wasmLoaded } from "./wasm";
 import { allDayDays, dayOf, instant, validTimezone } from "./zone";
 
-export const TIME_PASSED = "This time has passed.";
+export const TIME_PASSED = "Time has passed";
 
 // The event a change is for, if this device has it.
 const eventOf = (store: Store, action: AiAction): CalendarEvent | undefined => store.cachedEvents().find((e) => e.id === action.arguments?.id);

@@ -3,10 +3,7 @@ import type { AiAction } from "../types";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
 import { useStore } from "../solid";
-import { summaryText } from "../ai_session";
 import { todayOf } from "../needs";
-import { decideWithUndo } from "~/ui/proposal-row";
-import { ChangeSet } from "~/ui/change-set";
 import { Facts } from "~/ui/facts";
 import { tileSizeOf, useBox } from "~/ui/responsive";
 import { filterCount } from "../views/task_filters";
@@ -65,25 +62,8 @@ function Drawn(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; vi
 }
 
 // What the view shows, and as which kind.
-function What(props: { store: Store; action: AiAction }) {
+export function What(props: { store: Store; action: AiAction }) {
   const s = useStore(props.store);
   const view = createMemo(() => (s(), proposedView(props.store, props.action)));
   return <Show when={view()}>{(v) => <p class="ai-view-what"><Facts of={[sourceName(s(), v().source), KIND_OPTIONS.find((k) => k.id === v().kind)?.name]} /></p>}</Show>;
-}
-
-// A saved view that waits for the person: what it is, the two buttons, and
-// the view, which can be taller than the card it is in.
-export default function ViewProposal(props: { store: Store; nav: Pick<Nav, "go" | "task" | "page">; action: AiAction }) {
-  const [busy, setBusy] = createSignal(false);
-  const decide = async (verb: "apply" | "reject" | "undo") => {
-    setBusy(true);
-    await decideWithUndo(props.store, props.action, verb);
-    setBusy(false);
-  };
-  return (
-    <ChangeSet label={summaryText(props.action)} actions={[props.action]} busy={busy()} decide={(_, verb) => void decide(verb)} layout="foot" buttonsFirst primary
-      verbs={{ accept: props.action.tool === "views_create" ? "Add view" : "Change view", dismiss: "Dismiss" }}
-      under={<What store={props.store} action={props.action} />}
-      item={() => <li><ViewPreview store={props.store} nav={props.nav} action={props.action} /></li>} />
-  );
 }
