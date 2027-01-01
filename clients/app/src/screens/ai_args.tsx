@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import type { Store } from "../store";
 import type { AiAction } from "../types";
-import { diffText } from "../text_diff";
+import { diffText, labelled } from "../text_diff";
 import { fmtDay, noteTitle, workspaceToday } from "../format";
 import { CORE, makesView } from "../ai_session";
 import { changeClock, labelOf, moment, taskDetail } from "../change_detail";
@@ -147,7 +147,7 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
   const change = () => (loaded(), noteChange(props.action, props.store));
   const parts = createMemo(() => {
     const c = change();
-    return c ? diffText(c.before, c.after) : [];
+    return c ? labelled(diffText(c.before, c.after)) : [];
   });
   const own = createMemo(() => ownOf(props.store, props.action));
   const rest = () => {
@@ -172,7 +172,7 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
           <Show when={cutTitle(props.action)}>{(title) => <p class={props.class}>{title()}</p>}</Show>
           <Show when={taskLine(props.action, props.store)}>{(line) => <p class={props.class}>{line()}</p>}</Show>
         </Show>
-        <Show when={taskText(props.action)}>{(notes) => <div class="ai-diff"><ins>{notes()}</ins></div>}</Show>
+        <Show when={taskText(props.action)}>{(notes) => <div class="ai-diff"><ins>{labelled([{ op: "ins", text: notes() }])[0]!.text}</ins></div>}</Show>
       </>
     }>
       <Show when={(loaded(), unread(props.action, props.store))}><p class={props.class}>Replaces the note's text</p></Show>

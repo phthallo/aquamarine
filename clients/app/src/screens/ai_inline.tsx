@@ -16,7 +16,7 @@ import { dayOf } from "../zone";
 import { TIME_PASSED, timePassed, workspaceTime } from "../event_times";
 import { leftOutText, passedText, UsesPassed, usesTexts, withUsers } from "../linked_changes";
 import { todayOf } from "../needs";
-import { compose, diffText, hunks, type Part } from "../text_diff";
+import { compose, diffText, hunks, labelled, type Part } from "../text_diff";
 import { marks } from "./ai_marks";
 import { ChangeRow, ChangeRows, type InSet } from "./change_rows";
 import { createPlace, drawsIn, flash, isDrawn, PlaceProvider, ROW, usePlaced, type Place } from "../one_place";
@@ -341,7 +341,7 @@ export function NoteProposal(props: { store: Store; pageId: string; body: string
   };
   const segments = () => {
     const out: { hunk?: number | undefined; parts: Part[] }[] = [];
-    for (const part of parts()) {
+    for (const part of labelled(parts())) {
       const last = out.at(-1);
       if (last && last.hunk === part.hunk && part.hunk !== undefined) last.parts.push(part);
       else out.push({ hunk: part.hunk, parts: [part] });
