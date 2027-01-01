@@ -183,10 +183,6 @@ fn events_url(calendar: &str, more: &[&str]) -> String {
     url.to_string()
 }
 
-fn iso8601(at: NaiveDateTime) -> String {
-    at.format("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
-
 /// `Client#list_events`: every page, with the next sync token. A stored
 /// token that expired (410) falls back to a full listing.
 async fn list_events(
@@ -216,8 +212,8 @@ async fn list_events(
                 }
                 None => {
                     query
-                        .append_pair("timeMin", &iso8601(now - TimeDelta::days(30)))
-                        .append_pair("timeMax", &iso8601(now + TimeDelta::days(90)));
+                        .append_pair("timeMin", &time::utc_text(now - TimeDelta::days(30)))
+                        .append_pair("timeMax", &time::utc_text(now + TimeDelta::days(90)));
                 }
             }
         }
@@ -387,7 +383,7 @@ async fn ensure_watch(pool: &PgPool, connection: &Connection, calendar: &str) ->
                 "channel_id": channel_id,
                 "channel_token": token,
                 "channel_resource_id": resource_id,
-                "channel_expires_at": iso8601(expires),
+                "channel_expires_at": time::utc_text(expires),
                 "channel_calendar": calendar,
             }),
         )
@@ -582,8 +578,8 @@ async fn apply_remote(
                 "title".into(),
                 json!(summary.unwrap_or_else(|| "(No title)".into())),
             );
-            fields.insert("starts_at".into(), json!(time_param(starts)));
-            fields.insert("ends_at".into(), json!(time_param(ends)));
+            fields.insert("starts_at".into(), json!(time::utc_micros_text(starts)));
+            fields.insert("ends_at".into(), json!(time::utc_micros_text(ends)));
             fields.insert("all_day".into(), json!(all_day));
             fields.insert("location".into(), json!(text(event.get("location"))));
             fields.insert("meeting_url".into(), json!(meeting_url));
@@ -676,11 +672,6 @@ async fn wrote_event(
         }
     }
     Ok(false)
-}
-
-/// A UTC time as the calendar helpers' `starts_at` and `ends_at` read it.
-fn time_param(at: NaiveDateTime) -> String {
-    at.format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
 }
 
 /// Google signs nothing: the channel id and token must match a stored
