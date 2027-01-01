@@ -7,6 +7,7 @@ import { repeatLabel } from "./repeat";
 import { instant, toInput } from "./zone";
 import { localId } from "./store/shared";
 import { firstDay, parseRule, shiftDay, withRule } from "./recurrence";
+import { todayOf } from "./needs_keys";
 
 // What the composer can do with the words in it. Task and Event come from
 // the core's readings (quick_parse.ts); Journal and Ask AI are the app's
@@ -302,7 +303,7 @@ const isOver = (store: Store, day: string, at: Date) => day === store.today?.dat
 // event takes its times on the clock from its first meeting, so it starts on
 // the first one still ahead whose start and end no clock change skips.
 function eventDay(store: Store, e: IntentEvent) {
-  const day = e.date ?? store.today?.date ?? new Date().toISOString().slice(0, 10);
+  const day = e.date ?? todayOf(store);
   if (!e.repeat || !e.time) return day;
   const zone = store.timezone;
   const [start, length] = eventMinutes(e, e.time);

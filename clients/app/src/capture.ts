@@ -1,6 +1,5 @@
 import { isLocal, type Store } from "./store";
 import { ApiError, staysQueued, Superseded, type TakenEntry } from "./api";
-import { isoDate } from "./format";
 import { dayOf } from "./zone";
 import { taskLinesOf, trimEntry } from "./quick_parse";
 import type { ReplyDraft } from "./unsent_replies";
@@ -1549,7 +1548,7 @@ export class CaptureChat {
       ...(quickIds.length ? { quick_task_ids: quickIds.map((id) => (isLocal(id) ? null : id)) } : {})
     };
     if (!(await this.startRun(message)) || store.stale(generation)) return;
-    const day = isoDate(message.sent);
+    const day = dayOf(message.sent, store.timezone);
     if (!message.to && day !== this.conversationDay) {
       const kept = await this.keptConversation(day);
       if (left()) return;
@@ -1662,7 +1661,7 @@ export class CaptureChat {
   private async keepEntryRun(item: EntryRun) {
     const key = this.store.keptKey(ENTRY_RUNS);
     // One the phone kept from an earlier day must not take today's off the list.
-    if (key == null || item.day !== isoDate(new Date())) return;
+    if (key == null || item.day !== this.today) return;
     try {
       await underLock(key, async () => {
         const list = (await this.readEntryRuns(key)).filter((k) => k.day === item.day && k.run !== item.run);
@@ -1683,7 +1682,7 @@ export class CaptureChat {
     this.restoredEntries = generation;
     this.entriesWait = false;
     try {
-      const day = isoDate(new Date());
+      const day = this.today;
       const list = (await this.readEntryRuns(key)).filter((k) => k.day === day);
       for (const conversation of new Set(list.map((k) => k.conversation))) {
         const runs = await this.runsFrom(conversation, list.filter((k) => k.conversation === conversation).map((k) => k.run));

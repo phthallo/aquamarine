@@ -28,7 +28,7 @@ import { tip } from "~/ui/tip";
 import { SplitIconButton } from "~/ui/split-icon-button";
 import { Logo } from "~/ui/logo";
 import { COARSE, NARROW, PHONE_BAR_TIGHT, TOUCH_PHONE, useMedia } from "~/ui/responsive";
-import { fmtRelative, isoDate, noteTitle } from "../format";
+import { fmtRelative, noteTitle } from "../format";
 import { attempt, changesAt, notice, redoLast, Refused, skipTask, undoIn, undoLast, undoNote } from "../notify";
 import { isClosed } from "../task_status";
 import { contextTask, trackContextTask } from "../context_task";
@@ -73,6 +73,7 @@ import { hideCutRows } from "../eink_rows";
 import { BOTTOM_ROUTES, BottomNav, MoreButton, noteMore } from "./bottom_nav";
 import { followLauncher } from "./launcher_target";
 import { nextTask } from "../next_task";
+import { todayOf } from "../needs_keys";
 
 // Where Back and Forward show, history_nav replaces this to number each entry.
 let pushRoute = (route: string) => { location.hash = `#/${route}`; };
@@ -1221,7 +1222,7 @@ export function Shell(props: { store: Store }) {
       { label: "New section", kind: "Do", glyph: Rows3, run: () => tree?.create("section") },
       { label: "Daily note", kind: "Do", glyph: NotebookPen, aliases: ["journal", "today's note"], run: () => nav.daily() },
       { label: "Weekly note", kind: "Do", glyph: CalendarRange, aliases: ["this week's note", "week note"], run: () => attempt(async () => {
-        const start = weekStart(s.today?.date || isoDate(new Date()), s.pref("week_start") === "sunday");
+        const start = weekStart(todayOf(s), s.pref("week_start") === "sunday");
         nav.page((await s.weeklyPageFor(start)).id);
       }) },
       { label: "New tab", kind: "Do", glyph: SquarePlus, keys: keysOf("new-tab"), run: () => ws.openTab(s.pref("start_page") || "today") },
@@ -1453,8 +1454,8 @@ export function Shell(props: { store: Store }) {
         <Show when={!notesScreenOnly()}><SidebarResizer width={sidebar.width()} set={sidebar.set} /></Show>
       </aside>
       <main class="content" id="main">{ws.el}</main>
-      {/* Before the day's data loads (offline, a failed sync) it is this device's date. */}
-      <Show when={chatOpen() && (store().today?.date || isoDate(new Date()))} keyed>{(date) => (
+      {/* Before the day's data loads (offline, a failed sync) it is the date in the workspace's zone. */}
+      <Show when={chatOpen() && todayOf(store())} keyed>{(date) => (
         <DayTray store={s} nav={nav} date={date} offset={0} draft={draft()} route={route} docked sheet={narrow()} onClose={() => setChatOpen(false)} />
       )}</Show>
       <Show when={anchored()}>

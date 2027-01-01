@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, 
 import { Portal } from "solid-js/web";
 import { referenceHref, referenceLabel, referenceMarkdown, referenceOver } from "../references";
 import { BLANK, contextDay, dayGone, dayInContext, daysNamed, lineAt, MASK, maskText, noteStructure, plainLine, refKey, saysEnough, taskAt, TASK_AT, timeLabel, typedText, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
-import { fmtDate, fmtDay, fmtDayMonth, fmtFullDate, fmtWeekday, isoDate, localDay, noteTitle } from "../format";
+import { fmtDate, fmtDay, fmtDayMonth, fmtFullDate, fmtWeekday, isoDate, localDay, noteTitle, workspaceToday } from "../format";
 import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
 import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
@@ -369,7 +369,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
   const known = createMemo<Known>(() => ({ notes: others(), records: records(), tags: tags() }));
   const context = createMemo(() => {
     const note = page.note?.();
-    return note ? noteContext({ ...note, people: records().filter((r) => r.person).map((r) => r.name), today: isoDate(new Date()) }) : { kind: null, score: 1, lines: new Map<string, number>() };
+    return note ? noteContext({ ...note, people: records().filter((r) => r.person).map((r) => r.name), today: workspaceToday() }) : { kind: null, score: 1, lines: new Map<string, number>() };
   });
   const anyway = createMemo(() => (suggestionSaves(), noteSuggestMode(store, page.pageId()) === "always"));
   syncSuggestionCounts(store);
@@ -710,7 +710,7 @@ interface Card {
 
 // "tomorrow", else the weekday and the whole date: "Tue 29 Dec".
 function dayInFull(ymd: string) {
-  const today = isoDate(new Date());
+  const today = workspaceToday();
   const near = fmtDay(ymd, today);
   if (/^[a-z]/.test(near)) return near;
   return (ymd.slice(0, 4) === today.slice(0, 4) ? fmtDate : fmtFullDate)(localDay(ymd));
@@ -722,7 +722,7 @@ const dotHue = (ai: boolean) => (ai ? markHue("agent") : "var(--ink-3)");
 // "Mon 9 Nov 10:00", or "tomorrow 10:00" close by.
 function whenText(stamp: string, format: string) {
   const [day, time] = stamp.split("T");
-  const label = fmtDay(day, isoDate(new Date()));
+  const label = fmtDay(day, workspaceToday());
   return time ? `${label} ${timeLabel(time, format)}` : label;
 }
 
@@ -892,7 +892,7 @@ const WEEKDAY_STARTS = ["su", "mo", "tu", "we", "th", "fr", "sa"];
 // Dec", a Saturday): the word as written, the date, and the day with that
 // weekday nearest the date (Friday 18 Dec), the two readings a card offers.
 export function weekdayReadings(text: string, order: DateOrder) {
-  const p = datePhrases(text, isoDate(new Date()), order).find((p) => p.weekday_differs && p.date);
+  const p = datePhrases(text, workspaceToday(), order).find((p) => p.weekday_differs && p.date);
   const word = p && text.slice(p.from, p.to).match(/[A-Za-z]+/g)?.find((w) => !/^(?:on|next|nxt|this|by|due|before|b4|until|till)$/i.test(w));
   const want = word ? WEEKDAY_STARTS.indexOf(word.slice(0, 2).toLowerCase()) : -1;
   if (!p?.date || !word || want < 0) return null;
@@ -914,7 +914,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const s = source();
     return new Vocabulary(s?.on() ? s.known() : { notes: [], records: [], tags: [] }, s?.self() ?? []);
   });
-  const tracker = new SuggestionTracker(vocab, { today: () => isoDate(new Date()), anchor: () => source()?.anchor() ?? null, dateOrder: () => source()?.dateOrder() ?? null });
+  const tracker = new SuggestionTracker(vocab, { today: () => workspaceToday(), anchor: () => source()?.anchor() ?? null, dateOrder: () => source()?.dateOrder() ?? null });
   const ai = new AiSuggester({
     request: (body) => source()!.request(body),
     allowed: () => {
@@ -1466,7 +1466,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const gone = (x: { from: number; to: number }, p: () => Proposed) => (decisions.length + people.length > 0) && isDismissed(decisions, people, p(), others(x.from, x.to));
 
     const ctx = s.context();
-    const today = isoDate(new Date());
+    const today = workspaceToday();
     // The model's word on whether a proposal is the writer's own outranks
     // the device's reading of the note. Questions and cancellations stay
     // quiet even with Always.
@@ -1932,7 +1932,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // The day named by the lines `block` sits under.
   function dayAbove(block: Block): ContextDay | null {
     const place = places[blocks.indexOf(block)];
-    return place?.chain.length ? contextDay(blocks, place, source()?.anchor() ?? isoDate(new Date())) : null;
+    return place?.chain.length ? contextDay(blocks, place, source()?.anchor() ?? workspaceToday()) : null;
   }
 
   // The lead-in line, else the nearest heading, that block `i` sits under.
@@ -1949,7 +1949,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (lead == null) return null;
     const rows = batchRows(batches.get(lead) ?? []);
     if (rows.length < 2 || !rows.some((r) => r.item === item)) return null;
-    const day = contextDay(blocks, { chain: [lead], leadIn: true }, source()?.anchor() ?? isoDate(new Date()));
+    const day = contextDay(blocks, { chain: [lead], leadIn: true }, source()?.anchor() ?? workspaceToday());
     return { summary: batchSummary(rows, day?.text ?? null, plainLine(blocks[lead].text).replace(/:\s*$/, "")), rows };
   }
 
@@ -2133,7 +2133,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // the days and the other links in them stay, except words that `title`, the
   // record's, repeats. `hidden` is the words with their inline code hidden.
   function linkedPart(s: SuggestSource, words: string, written: Written[], title: string, hidden = hideCode(words)) {
-    const daysOf = (text: string) => datePhrases(maskText(text), isoDate(new Date()), s.dateOrder());
+    const daysOf = (text: string) => datePhrases(maskText(text), workspaceToday(), s.dateOrder());
     return linkBounds(hidden, daysOf(hidden), written.filter((w) => !ENTRY_HREF.test(w.href)).map((w) => ({ from: w.start, to: w.end })), { text: title, dated: daysOf(title).length > 0 }, words);
   }
 
@@ -2646,7 +2646,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const above = dayAbove(block);
     const days = daysIn(block);
     const written = fieldsDay(fields);
-    const today = s.anchor() ?? isoDate(new Date());
+    const today = s.anchor() ?? workspaceToday();
     // A day that the words say has been is no day to fill in.
     const all = daysNamed(maskText(block.text), today, s.dateOrder()).filter((p) => written || !dayGone(block.text, p, vocab(), today));
     const phrases = all.filter((p) => p.from < b && a < p.to);
@@ -2797,7 +2797,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     };
     if (s.kind === "date") {
       const when = s.refs[0] as DateRef;
-      const today = isoDate(new Date());
+      const today = workspaceToday();
       const head = [when.date ? fmtDay(when.date, today) : null, when.time ? timeLabel(when.time, src.timeFormat()) : null, when.weekdayDiffers ? "(not the weekday written)" : null].filter(Boolean).join(" ");
       const day = when.date ?? (when.time ? src.anchor() ?? today : null);
       const block = blockAt(s.from);

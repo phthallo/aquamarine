@@ -205,10 +205,12 @@ function timeText(kind: string, value: string, formats: { date: string; time: st
   const date = day ? new Date(+day[1], +day[2] - 1, +day[3]) : new Date(value);
   if (Number.isNaN(date.getTime()) || (kind === "day") !== !!day) return null;
   const time = kind === "time" ? ` ${fmtTime(value, formats.time)}` : "";
+  // The device's day, as the extension's own are.
+  const today = isoDate(new Date());
   const sameYear = date.getFullYear() === new Date().getFullYear();
-  const text = weekday === "near" ? `${fmtDay(isoDate(date), undefined, formats.date)}${time}`
+  const text = weekday === "near" ? `${fmtDay(isoDate(date), today, formats.date)}${time}`
     : weekday === "date" ? (sameYear ? fmtDate : fmtFullDate)(date, formats.date)
-    : `${fmtDayLabel(date, undefined, formats.date)}${time}`;
+    : `${fmtDayLabel(date, today, formats.date)}${time}`;
   return { text, full: `${fmtFullDate(date, formats.date)}${time}` };
 }
 

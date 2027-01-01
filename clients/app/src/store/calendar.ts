@@ -1,6 +1,6 @@
 import { ApiError } from "../api";
 import type { Calendar, CalendarDay, CalendarEvent, Task } from "../types";
-import { isoDate } from "../format";
+import { workspaceToday } from "../format";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { addDays } from "../calendar";
 import { EVENT_FIELDS } from "../sealing";
@@ -9,6 +9,7 @@ import { CALENDARS_KEPT, isLocal, localId, placeEvent, withSkip } from "./shared
 import { StoreHolds } from "./holds";
 import { isClosed } from "../task_status";
 import { timesOf } from "../task_times";
+import { dayOf } from "../zone";
 
 export abstract class StoreCalendar extends StoreHolds {
   // Calendar ---------------------------------------------------------------
@@ -190,12 +191,13 @@ export abstract class StoreCalendar extends StoreHolds {
     const cached = [...this.calendars.values()].reverse();
     const roots = [...this.tasks.values()].filter((t) => t.parent_id == null);
     const time = (t: Task) => new Date(t.scheduled_at!).getTime();
+    const timed = roots.flatMap((t) => timesOf(t)).filter((t) => t.scheduled_at).map((t) => ({ t, day: dayOf(new Date(t.scheduled_at!), this.timezone) }));
     const days: CalendarDay[] = [];
     for (let date = from; date <= to; date = addDays(date, 1)) {
       const events = this.today?.date === date
         ? this.today.events
         : cached.flatMap((c) => c.days).find((d) => d.date === date)?.events || [];
-      const scheduled = roots.flatMap((t) => timesOf(t)).filter((t) => t.scheduled_at && isoDate(new Date(t.scheduled_at)) === date).sort((a, b) => time(a) - time(b));
+      const scheduled = timed.filter((x) => x.day === date).map((x) => x.t).sort((a, b) => time(a) - time(b));
       days.push({
         date,
         events,
@@ -203,6 +205,6 @@ export abstract class StoreCalendar extends StoreHolds {
         due: roots.filter((t) => !isClosed(t) && t.due_on === date && !scheduled.some((s) => s.id === t.id))
       });
     }
-    return { from, to, today: this.today?.date || isoDate(new Date()), hours: cached[0]?.hours || [], days };
+    return { from, to, today: this.today?.date || workspaceToday(), hours: cached[0]?.hours || [], days };
   }
 }

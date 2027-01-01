@@ -1,5 +1,5 @@
 import { createSignal, getListener } from "solid-js";
-import { dayOf, wallClock } from "./zone";
+import { dayOf, toInput, wallClock } from "./zone";
 
 // Time and duration formatting, following the workspace's time format.
 export function fmtTime(at: string | null | undefined, timeFormat?: string, tz?: string) {
@@ -71,7 +71,10 @@ let workspace: { timezone?: string | undefined; timeFormat?: string } = {};
 export function setWorkspaceClock(timezone: string | undefined, timeFormat: string) {
   workspace = { timezone, timeFormat };
 }
+export const workspaceZone = () => workspace.timezone;
 export const workspaceToday = () => dayOf(new Date(), workspace.timezone);
+// The date of a time on the workspace's clock, as the functions below take it.
+export const workspaceDate = (at: string) => localDay(toInput(new Date(at), workspace.timezone).slice(0, 10));
 export const workspaceTimeOfDay = (time: string) => fmtTimeOfDay(time, workspace.timeFormat);
 const numeric = (format: string) => format === "dmy" || format === "mdy" || format === "iso";
 
@@ -109,7 +112,7 @@ export const fmtRange = (a: Date, b: Date, format = dateFormat) => fmtDateSpan(a
 export const fmtShortRange = (a: Date, b: Date, format = dateFormat) => fmtDateSpan(a, b, false, format === "month_day" || format === "mdy" ? "month_day" : "day_month");
 
 // With the year when it isn't this year's.
-export function fmtSpan(a: Date, b: Date, todayYmd: string = isoDate(new Date()), format = dateFormat) {
+export function fmtSpan(a: Date, b: Date, todayYmd: string = workspaceToday(), format = dateFormat) {
   const thisYear = Number(todayYmd.slice(0, 4));
   if (a.getFullYear() !== b.getFullYear() && a.getFullYear() !== thisYear) return `${fmtDayLabel(a, todayYmd, format)} – ${fmtDayLabel(b, todayYmd, format)}`;
   return fmtDateSpan(a, b, b.getFullYear() !== thisYear, format);
@@ -138,7 +141,7 @@ export function fmtDayMonth(d: Date, format = dateFormat) {
 // weekday and date within six days ("Wed 16"), then "Sat 12 Dec", with the
 // year when it isn't this year. `todayYmd` is the workspace's date from the
 // server, which can differ from the machine's.
-export function dayLabel(ymd: string, todayYmd: string = isoDate(new Date()), format = dateFormat) {
+export function dayLabel(ymd: string, todayYmd: string = workspaceToday(), format = dateFormat) {
   const [y, m, d] = ymd.split("-").map(Number);
   const [ty, tm, td] = todayYmd.split("-").map(Number);
   const date = new Date(y, m - 1, d);
@@ -151,14 +154,14 @@ export function dayLabel(ymd: string, todayYmd: string = isoDate(new Date()), fo
 }
 
 // dayLabel for the middle of a phrase: "due today", "due Wed 16".
-export function fmtDay(ymd: string, todayYmd: string = isoDate(new Date()), format = dateFormat) {
+export function fmtDay(ymd: string, todayYmd: string = workspaceToday(), format = dateFormat) {
   const label = dayLabel(ymd, todayYmd, format);
   return /^(Today|Tomorrow|Yesterday)$/.test(label) ? label.toLowerCase() : label;
 }
 
 // A day in running text, such as a link to a daily note: "14 Dec", with the
 // year when it isn't this year's. The numeric formats always carry it.
-export function fmtDayLabel(d: Date, todayYmd: string = isoDate(new Date()), format = dateFormat) {
+export function fmtDayLabel(d: Date, todayYmd: string = workspaceToday(), format = dateFormat) {
   const day = fmtDayMonth(d, format);
   return numeric(format) || d.getFullYear() === Number(todayYmd.slice(0, 4)) ? day : `${day} ${d.getFullYear()}`;
 }
@@ -220,7 +223,7 @@ export function fmtRelative(iso: string | null | undefined, form: "short" | "med
   if (minutes < 60) return ago(minutes, "m", "min", "minute");
   const hours = Math.round(minutes / 60);
   if (hours < 24) return ago(hours, "h", "h", "hour");
-  return fmtDate(d);
+  return fmtDate(workspaceDate(iso!));
 }
 
 export function isoDate(d: Date) {
