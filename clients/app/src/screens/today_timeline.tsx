@@ -828,10 +828,11 @@ export function PlainRow(props: { store: Store; nav: Nav; row: Row; band?: strin
         const until = () => `Until ${clock(rowEnd(r()), store().timeFormat, tz())}`;
         return (
         <li class={`tl-row ${props.running ? "now tl-running" : "tl-event"}${r().event.feed ? ` from-feed c-${r().event.feed!.colour}` : ""}`} data-band={props.band} data-ref={`event:${r().event.id}`}><time>{time()}</time><i />
-          <Show when={props.running} fallback={<>{title()}{note()}{related()}</>}>
+          <Show when={props.running} fallback={<>{title()}{note()}<Place event={r().event} />{related()}</>}>
             <div class="tl-now" role="group" aria-label={`Event now, ${until().toLowerCase()}`}>
               <span class="tl-now-when">Now, {until().toLowerCase()}</span>
               {title()}
+              <Place event={r().event} />
               <div class="tl-meta"><span class="tl-until">{until()}</span>{note()}</div>
               {related()}
             </div>
@@ -859,7 +860,8 @@ export function AllDayRows(props: { store: Store; nav: Nav; date: string; events
   const row = (event: CalendarEvent, first: () => boolean) => (
     <li class={`tl-row tl-event tl-all-day${event.feed ? ` from-feed c-${event.feed.colour}` : ""}`} data-ref={`event:${event.id}`}><time><span classList={{ "sr-only": !first() }}>All day</span></time><i />
       <button type="button" class="tl-title" onClick={() => openEvent(props.store, props.nav, event)}>{event.title || "Untitled"}</button>
-      <EventNote store={props.store} event={event} note={note(event)} /></li>
+      <EventNote store={props.store} event={event} note={note(event)} />
+      <Place event={event} /></li>
   );
   return (
     <>
@@ -871,6 +873,16 @@ export function AllDayRows(props: { store: Store; nav: Nav; date: string; events
       </Show>
     </>
   );
+}
+
+const [mapLink, setMapLink] = createSignal<typeof import("../ui/map-link").MapLink>();
+
+// Where an event is, under its title. A web address is no place to go to.
+function Place(props: { event: CalendarEvent }) {
+  const place = () => { const text = props.event.location?.trim(); return text && !/^(\w+:\/\/|www\.)\S+$/i.test(text) ? text : ""; };
+  createEffect(() => { if (place() && !mapLink()) import("../ui/map-link").then((m) => setMapLink(() => m.MapLink), () => {}); });
+  const text = () => <span class="block truncate">{place()}</span>;
+  return <Show when={place()}><div class="tl-place"><Show when={mapLink()} fallback={text()}>{(Link) => <Dynamic component={Link()} place={place()} plain={text()} />}</Show></div></Show>;
 }
 
 // What an event's row says after its title, or that it isn't saved yet.

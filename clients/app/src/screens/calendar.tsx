@@ -52,6 +52,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
 import { coreRef } from "../link_search";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { MapLink } from "~/ui/map-link";
 import { COARSE, NARROW, atMost, inHiddenTab, useMedia, useTileSize } from "~/ui/responsive";
 import { dayLabel, fmtDate, fmtDay, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, localDay, parseTime } from "../format";
 import { addDays, weekStart, weekTitle, type More, type Placed, type Timed } from "../calendar";
@@ -1792,6 +1793,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
       <Show when={shows("location")}>
         <EditorRow icon={<MapPin />}>
           <LocationField store={props.store} prefix="event" placeholder="Location" value={location()} onInput={typed("location", setLocation)} seen={props.options.locations} />
+          <MapLink place={location()} />
         </EditorRow>
       </Show>
       </fieldset>
