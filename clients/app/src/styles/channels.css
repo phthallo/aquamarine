@@ -1,7 +1,7 @@
 /* Channels (screens/channels.tsx): the list in the panel beside the icons, and
    a channel with its thread beside it. */
 .channel-list { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 8px; }
-.channel-list > h2 { margin: 0; padding: 6px 8px; font-size: var(--text-base); line-height: var(--text-line); font-weight: 600; }
+.channel-list > h2 { padding: 6px 8px; }
 .channel-row { flex: none; }
 .channel-row > svg { flex: none; color: var(--ink-3); }
 .channel-row > .presence-dot { --dot-ring: transparent; }
@@ -129,9 +129,8 @@
 .channel-thread { display: flex; flex: none; flex-direction: column; box-sizing: border-box; width: 352px; min-width: 0; border-left: 1px solid var(--line); }
 .channel-thread:focus { outline: none; }
 .channel-thread > header { display: flex; flex: none; align-items: center; gap: 4px; padding: 16px 12px 8px 20px; }
-.channel-thread > header > h2 { flex: 1; margin: 0; font-size: var(--text-base); line-height: var(--text-line); font-weight: 600; }
 .channel-thread > header > .who { margin-right: 4px; }
-.channel-thread > header > h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.channel-thread > header > h2 { flex: 1; font-size: var(--text-lg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .subagent-about { flex: none; padding: 0 20px 8px; font-size: var(--text-sm); line-height: var(--text-line); color: var(--ink-3); }
 .subagent-about > p { margin: 0; overflow-wrap: anywhere; }
 .subagent-about > button { margin-top: 8px; }
@@ -139,7 +138,7 @@
 .channel-thread .channel-log { padding: 8px; }
 .channel-thread .channel-line { padding: 12px 20px 16px; }
 .thread-task { flex: none; padding: 0 20px 8px; }
-.thread-task > h3 { margin: 0; font-size: var(--text-lg); line-height: var(--text-line); font-weight: 600; overflow-wrap: anywhere; }
+.thread-task > h3 { overflow-wrap: anywhere; }
 .thread-task .open-task { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .thread-task .open-task:hover { text-decoration: underline; }
 .thread-fields { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
