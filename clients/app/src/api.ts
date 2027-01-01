@@ -432,7 +432,7 @@ export class Api {
   onboarding() { return this.get<SetupState>("/onboarding"); }
   // `step` saves that step's answers; `at` records the step now shown. A
   // call with only `at` saves nothing else.
-  updateOnboarding(step: SetupStep | null, body: SetupUpdate) {
+  updateOnboarding(step: SetupStep | "sample" | null, body: SetupUpdate) {
     return this.patch<SetupState>("/onboarding", { ...(step ? { step } : {}), ...body });
   }
   onboardingFollowUp(body: { question: Question; answers: MemberAnswers; follow_ups: Partial<Record<Question, FollowUp>>; facts: Fact[] }) {

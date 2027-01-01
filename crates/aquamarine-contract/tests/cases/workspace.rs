@@ -20,6 +20,7 @@ pub const CASES: &[Case] = &[
         onboarding_starter,
     ),
     case("workspace/onboarding-starter-sets", onboarding_starter_sets),
+    case("workspace/onboarding-sample-once", onboarding_sample),
     case("workspace/onboarding-validates", onboarding_invalid),
     case(
         "workspace/onboarding-finish-writes-member-answers",
@@ -772,6 +773,19 @@ fn onboarding_member_finish(env: &Env) -> Outcome {
     );
     if made != (vec![], vec![], vec![]) {
         return Err(format!("skipping made {made:?}"));
+    }
+    Ok(())
+}
+
+/// Settings adds the sample content once while its note is there.
+fn onboarding_sample(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.patch("/onboarding", json!({ "step": "sample" }))?.ok()?;
+    let tasks = ws.get("/tasks")?.pluck("", "title").len();
+    ws.patch("/onboarding", json!({ "step": "sample" }))?
+        .status(422)?;
+    if tasks == 0 || ws.get("/tasks")?.pluck("", "title").len() != tasks {
+        return Err("the samples were not added exactly once".into());
     }
     Ok(())
 }
