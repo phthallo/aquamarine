@@ -34,6 +34,7 @@ import { inHiddenTab } from "~/ui/responsive";
 
 const POP_GAP = 12;
 const POP_WIDTH = 248;
+const POP_MIN = 200;
 const FLASH_MS = 1200;
 const SETTLE_MS = 400;
 
@@ -450,12 +451,13 @@ export default function NoteMarks(props: {
     const spot = layout().placed.find((p) => p.block === block);
     const h = popEl?.offsetHeight || 120;
     // A block the note shows differently, such as a table, has no place found.
-    if (!spot) { const clip = layout().clip; return clip && { x: Math.round(clip.right - POP_WIDTH - POP_GAP), y: Math.round(Math.max(8, clip.top) + POP_GAP) }; }
+    if (!spot) { const clip = layout().clip; return clip && { x: Math.round(clip.right - POP_WIDTH - POP_GAP), y: Math.round(Math.max(8, clip.top) + POP_GAP), width: POP_WIDTH }; }
     const { right, bottom } = safeEdges();
     let x = spot.x + POP_GAP, y = spot.y - 18;
+    let width = Math.min(POP_WIDTH, Math.floor(innerWidth - 8 - right - x));
     // No room in the margin: under the block, so the block stays readable.
-    if (x + POP_WIDTH > innerWidth - 8 - right) { x = Math.max(8, spot.x + 12 - POP_WIDTH); y = spot.rect.bottom + 6; }
-    return { x: Math.round(x), y: Math.round(Math.min(Math.max(8, y), innerHeight - h - 8 - bottom)) };
+    if (width < POP_MIN) { width = POP_WIDTH; x = Math.max(8, spot.x + 12 - POP_WIDTH); y = spot.rect.bottom + 6; }
+    return { x: Math.round(x), y: Math.round(Math.min(Math.max(8, y), innerHeight - h - 8 - bottom)), width };
   };
 
   // What the change's first block said before it; none for a block it added.
@@ -544,7 +546,7 @@ export default function NoteMarks(props: {
         return (
           <Portal>
             <div class="mark-pop" role="dialog" tabindex={-1} aria-label={`Change by ${writerName(entry().mark)}`} data-ai-ui ref={(el) => (popEl = el)}
-              style={{ transform: pos() ? `translate(${pos()!.x}px, ${pos()!.y}px)` : "translate(-9999px, 0)", "--mark-hue": markHue(entry().mark.writer.kind) }}
+              style={{ transform: pos() ? `translate(${pos()!.x}px, ${pos()!.y}px)` : "translate(-9999px, 0)", width: `${pos()?.width ?? POP_WIDTH}px`, "--mark-hue": markHue(entry().mark.writer.kind) }}
               onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } }}>
               <div class="mark-pop-head">
                 <span class="mark-pop-dot" data-kind={entry().mark.kind} aria-hidden="true" />
