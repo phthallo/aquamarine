@@ -92,8 +92,8 @@ describe("goals extension", () => {
     const div = await s.page("goals", "");
     const rows = [...div.querySelectorAll(".ext-rows li")].map((li) => li.textContent!.replace(/\s+/g, " ").trim());
     expect(rows).toEqual([
-      "Finish the thesis1 of 2 tasks, 2h of 5h this weekDue in 3 days",
-      "Run more1 of 1 tasks, 45m this week",
+      "Finish the thesis1 of 2 tasks 2h of 5h this weekdue Sat 13",
+      "Run more1 of 1 tasks 45m this week",
       "Learn WelshDone"
     ]);
     // This week runs from Monday.
@@ -101,7 +101,8 @@ describe("goals extension", () => {
 
     const detail = await s.page("goals", s.records("goals")[0].id);
     expect([...detail.querySelectorAll(".goal-facts")].map((el) => [...el.children].map((c) => c.textContent).join(", ")))
-      .toEqual(["1 of 2 tasks, Due in 3 days", "Time, 2h of 5h this week"]);
+      .toEqual(["due Sat 13", "Time, 2h of 5h this week"]);
+    expect(detail.querySelector(".ext-progress")!.textContent).toBe("Tasks1 of 2");
   });
 
   it("writes the week's review note once, so later edits to it stay", async () => {
@@ -125,7 +126,7 @@ describe("goals extension", () => {
   });
 
   it.each([
-    ["month_day", "Due May 13", "Week of March 8, 2027, 2h 45m logged."]
+    ["month_day", "due Thu 13 May", "Week of March 8, 2027, 2h 45m logged."]
   ])("writes dates in the workspace's %s format", async (format, due, line) => {
     today("2027-03-10");
     const s = await goals([], { date_format: format });
@@ -236,7 +237,7 @@ describe("goals extension", () => {
     const div = await s.page("goals", id);
     expect(div.querySelector("h1")!.textContent).toBe("Finish the thesis");
     expect([...div.querySelectorAll(".goal-tasks li [data-ref]")].map((el) => el.getAttribute("data-ref"))).toEqual([`aquamarine/task-${GOAL_TASK}`]);
-    expect(div.querySelector(".goal-facts strong")!.textContent).toBe("1 of 2 tasks");
+    expect(div.querySelector(".ext-progress-value")!.textContent).toBe("1 of 2");
     expect(div.querySelector("[data-app-part]")).toBeNull();
   });
 });
@@ -289,7 +290,7 @@ describe("a goal's next step and keeper", () => {
     expect(s.focused()).toBe("Undo");
     expect(s.server.state.tasks.map((t: any) => t.title)).toContain("Read two papers");
     // The view counts the new task.
-    await vi.waitFor(() => expect(s.screen.el.querySelector(".goal-facts strong")!.textContent).toBe("0 of 3 tasks"));
+    await vi.waitFor(() => expect(s.screen.el.querySelector(".ext-progress-value")!.textContent).toBe("0 of 3"));
 
     s.button("goal-step", "Dismiss").click();
     await vi.waitFor(() => expect(s.words("goal-step")).toEqual(["Dismissed"]));
@@ -387,7 +388,7 @@ describe("a goal's next step and keeper", () => {
     await vi.waitFor(() => expect(s.nav.task).toHaveBeenCalledWith("t2"));
     s.button("tasks", "Mark ‘Draft chapter 1’ done").click();
     await vi.waitFor(() => expect(s.words("tasks")).toEqual(["Outline"]));
-    await vi.waitFor(() => expect(s.screen.el.querySelector(".goal-facts strong")!.textContent).toBe("1 of 2 tasks"));
+    await vi.waitFor(() => expect(s.screen.el.querySelector(".ext-progress-value")!.textContent).toBe("1 of 2"));
     expect(document.querySelector(".notice, [role=status]")).toBeTruthy();
   });
 
