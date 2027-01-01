@@ -20,10 +20,10 @@
 .erow .field.shown > label { padding-left: 11px; font-weight: 400; color: var(--ink-3); white-space: nowrap; }
 .erow :is(input[type="date"], input[type="datetime-local"]) { width: auto; min-width: 0; max-width: 100%; }
 .erow :is(input[type="date"], input[type="datetime-local"])::-webkit-datetime-edit-fields-wrapper { color: inherit; }
-.erow :is(input:not([type="checkbox"]), select, textarea), .erow .pick .box { background-color: transparent; transition: background-color var(--t-state) var(--ease-out); }
-@media (hover: hover) and (pointer: fine) { .erow :is(input:not([type="checkbox"]), select, textarea):hover, .erow .pick .box:hover { background-color: var(--state-hover); } }
+.erow :is(input:not([type="checkbox"]), select, textarea, .tz-trigger), .erow .pick .box { background-color: transparent; transition: background-color var(--t-state) var(--ease-out); }
+@media (hover: hover) and (pointer: fine) { .erow :is(input:not([type="checkbox"]), select, textarea, .tz-trigger):hover, .erow .pick .box:hover { background-color: var(--state-hover); } }
 .erow .field :is(input:user-invalid, [aria-invalid="true"]) { background-color: var(--field-fill); }
-.erow :is(input:not([type="checkbox"]), select, textarea):focus, .erow .pick .box:focus-within { background-color: var(--field-fill-on); }
+.erow :is(input:not([type="checkbox"]), select, textarea):focus, .erow .tz-trigger:is(:focus-visible, [aria-expanded="true"]), .erow .pick .box:focus-within { background-color: var(--field-fill-on); }
 .erow .pick .box input:is(:hover, :focus) { background: none; }
 .erow select { width: auto; max-width: 100%; cursor: pointer; }
 /* ui/member-picker.tsx, looking as the selects around it do. */
