@@ -962,6 +962,43 @@ fn step_run(ws: &Workspace, workflow: &str, count: usize) -> Result<Value, Strin
     }
 }
 
+/// A tool step's record is looked up when the workflow is saved and again
+/// when it runs: a title, a deleted record and another workspace's are
+/// refused at their argument, and nothing waits for a note that is gone.
+fn record_is_checked(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let gone = "This note wasn't found. It may have been deleted.";
+    let note = ws.create("/pages", json!({ "title": "Log", "body": "" }))?;
+    let other = env
+        .workspace()?
+        .create("/pages", json!({ "title": "Log", "body": "" }))?;
+    let append = |id: &str| json!({ "kind": "tool", "tool": "notes_append", "arguments": { "id": id, "text": "Done" } });
+    let sent =
+        |steps: Value| json!({ "name": "Log", "level": "ask", "starts": [], "steps": steps });
+    for id in ["Log", other.as_str()] {
+        ws.post("/workflows", sent(json!([append(id)])))?
+            .refused(422, &format!("Note: {gone}"))?;
+    }
+    let plan = json!({ "kind": "tool", "tool": "tasks_create", "arguments": { "title": "Log" } });
+    ws.post("/workflows", sent(json!([plan, append("Log")])))?
+        .refused(422, &format!("Step 2: Note: {gone}"))?;
+    ws.post("/workflows", sent(json!([plan, append("{{step 1}}")])))?
+        .status(201)?;
+
+    let id = ws.create("/workflows", sent(json!([append(&note)])))?;
+    env.exec(sqlx::query("DELETE FROM pages WHERE id = $1::uuid").bind(note))?;
+    ws.post(&format!("/workflows/{id}/run"), json!({}))?
+        .status(201)?;
+    let run = step_run(&ws, &id, 1)?;
+    if run["status"] != json!("failed")
+        || run["error"] != json!(gone)
+        || run["actions"] != json!([])
+    {
+        return Err(format!("the run whose note is gone: {run}"));
+    }
+    Ok(())
+}
+
 /// A workflow that runs one tool with fixed arguments and no model. With AI
 /// turned off its owner lists the tools, saves it, runs it and accepts its
 /// change. In "Ask me first" the change waits. In "Save at once" it is
@@ -1068,7 +1105,7 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
                 step("notes_get", json!({ "id": routine })),
                 "The tool notes_get can't be run here",
             ),
-            (step("routines_start", json!({})), "Id is required"),
+            (step("routines_start", json!({})), "Routine is required"),
             (
                 step("routines_start", json!([routine])),
                 "Tool arguments must be an object",
@@ -1163,6 +1200,8 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
         {
             return Err(format!("the run that starts a routine: {started}"));
         }
+
+        record_is_checked(env)?;
 
         ws.patch(
             &path,

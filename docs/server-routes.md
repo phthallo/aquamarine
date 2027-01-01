@@ -2741,7 +2741,12 @@ the arguments a person would not type (`confirm`, `confirm_takedown`,
 `record_refs`, `series_id`, `source_anchor`) unless the tool requires them,
 and gives a description written for a person where the model's speaks to the
 model (`HIDDEN`, `ARGUMENT_HINTS` and `TOOL_HINTS` in `fixed_step.rs`). A
-workflow may still save those arguments. Extension and remote tools are
+workflow may still save those arguments. An argument that holds a record's id
+has an `x-ref` with the kind of record, as a collection's linked fields do,
+and a `title` ("Note"); `x-pages` narrows the notes it takes
+(`step_records.rs`). A save whose argument names no record of the workspace is
+refused with 422 "<title>: This note wasn't found. It may have been deleted.".
+Apart from that, extension and remote tools are
 listed as given. A server's tool has the name the app's AI is given it,
 `<server slug>__<tool>`, and carries the server's name and id; it may be saved
 only on a workflow whose `remote_server_ids` includes that server. The

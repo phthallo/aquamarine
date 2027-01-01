@@ -1,11 +1,14 @@
 import { For, Match, Show, Switch } from "solid-js";
+import type { Store } from "../../store";
 import type { ToolProperty, WorkflowTool } from "../../types";
+import { RecordField, recordKind } from "./record_field";
 
 // What the form holds for each argument: an input's text, or a checkbox's state.
 export type ToolValues = Record<string, string | boolean>;
 
 // "list": an array of strings, typed as one line separated by commas.
-type Kind = "select" | "checkbox" | "number" | "text" | "textarea" | "list" | "json";
+// "record": the id of a record, chosen by its name.
+type Kind = "record" | "select" | "checkbox" | "number" | "text" | "textarea" | "list" | "json";
 
 // As in the extension forms (`fieldKind` in extensions/ui.js).
 const LONG_TEXT = 200;
@@ -21,6 +24,7 @@ function kindOf(prop: ToolProperty): Kind {
   const type = typeOf(prop);
   if (type === "boolean") return "checkbox";
   if (type === "integer" || type === "number") return "number";
+  if (type === "string" && recordKind(prop)) return "record";
   if (type === "string") return prop["x-input"] === "textarea" || (prop.maxLength ?? 0) > LONG_TEXT ? "textarea" : "text";
   if (type === "array" && prop.items && typeof prop.items === "object" && typeOf(prop.items) === "string" && !prop.items.enum) return "list";
   return "json";
@@ -28,9 +32,9 @@ function kindOf(prop: ToolProperty): Kind {
 
 const labelOf = (key: string, prop: ToolProperty) => prop.title || (key.charAt(0).toUpperCase() + key.slice(1)).replace(/[_-]+/g, " ");
 
-// The required arguments first, in the order `required` lists them, then the
-// others in the properties' order: a server may list the properties
-// alphabetically, which puts "ends_at" before "starts_at".
+// The record that the tool is about first, then the required arguments, in the
+// order `required` lists them, then the others in the properties' order: a
+// server may list the properties alphabetically, which puts "ends_at" before "starts_at".
 function fieldsOf(tool: WorkflowTool) {
   const required = tool.input_schema?.required ?? [];
   const fields = Object.entries(tool.input_schema?.properties ?? {}).map(([key, given]) => {
@@ -38,7 +42,9 @@ function fieldsOf(tool: WorkflowTool) {
     return { key, prop, kind: kindOf(prop), label: labelOf(key, prop), required: required.includes(key) };
   });
   const rank = (key: string) => required.indexOf(key);
-  return [...fields.filter((f) => f.required).sort((a, b) => rank(a.key) - rank(b.key)), ...fields.filter((f) => !f.required)];
+  const about = fields.filter((f) => f.key === "id" && f.kind === "record");
+  const rest = fields.filter((f) => !about.includes(f));
+  return [...about, ...rest.filter((f) => f.required).sort((a, b) => rank(a.key) - rank(b.key)), ...rest.filter((f) => !f.required)];
 }
 
 // The inputs' values for `saved` arguments, or for the schema's defaults.
@@ -55,10 +61,20 @@ export function toolValues(tool: WorkflowTool, saved?: Record<string, unknown> |
   return values;
 }
 
+// What is wrong with one argument, shown at its input.
+export interface FieldProblem { key: string; text: string }
+
+// The argument that a server's refusal starts with: "Note: This note wasn't found."
+export function refusedField(tool: WorkflowTool | undefined, message: string): FieldProblem | null {
+  const text = message.replace(/^Step \d+: /, "");
+  const f = tool && fieldsOf(tool).find((f) => f.kind === "record" && text.startsWith(`${f.label}: `));
+  return f ? { key: f.key, text: text.slice(f.label.length + 2) } : null;
+}
+
 // The arguments to save, typed as the schema says, or what is wrong with the
-// first input that can't be read. An optional input left empty is left out,
-// and so is an optional checkbox left unchecked unless it is on by default.
-export function toolArguments(tool: WorkflowTool, values: ToolValues): { arguments: Record<string, unknown> } | { error: string } {
+// first input that can't be read, with its `key` where the input shows it. An
+// optional input left empty is left out, and so is an optional checkbox left unchecked unless it is on by default.
+export function toolArguments(tool: WorkflowTool, values: ToolValues): { arguments: Record<string, unknown> } | { error: string; key?: string } {
   const out: Record<string, unknown> = {};
   for (const { key, prop, kind, label, required } of fieldsOf(tool)) {
     if (kind === "checkbox") {
@@ -68,7 +84,7 @@ export function toolArguments(tool: WorkflowTool, values: ToolValues): { argumen
     }
     const text = String(values[key] ?? "").trim();
     if (!text) {
-      if (required) return { error: `${label} is required.` };
+      if (required) return { error: `${label} is required.`, ...(kind === "record" && { key }) };
       continue;
     }
     if (kind === "number") {
@@ -95,7 +111,8 @@ export function toolArguments(tool: WorkflowTool, values: ToolValues): { argumen
 
 // One input for each argument of `tool`, the required ones first.
 // `ids`: what the inputs' ids start with, unique to each step of the form.
-export function ToolFields(props: { tool: WorkflowTool; values: ToolValues; onChange: (key: string, value: string | boolean) => void; ids?: string }) {
+// `step`: the step they are in, from 1.
+export function ToolFields(props: { store: Store; step: number; problem?: FieldProblem | null; tool: WorkflowTool; values: ToolValues; onChange: (key: string, value: string | boolean) => void; ids?: string }) {
   const text = (key: string) => String(props.values[key] ?? "");
   const fields = () => fieldsOf(props.tool);
   return (
@@ -118,6 +135,10 @@ export function ToolFields(props: { tool: WorkflowTool; values: ToolValues; onCh
               <div class="field" classList={{ wide: f.kind === "textarea" || f.kind === "json" }}>
                 <label class="label" for={id}>{f.label}</label>
                 <Switch>
+                  <Match when={f.kind === "record"}>
+                    <RecordField store={props.store} id={id} kind={recordKind(f.prop)!} prop={f.prop} label={f.label} required={f.required} value={text(f.key)} step={props.step}
+                      error={props.problem?.key === f.key ? props.problem.text : undefined} describedBy={described} onChange={(value) => props.onChange(f.key, value)} />
+                  </Match>
                   <Match when={f.kind === "select"}>
                     <select id={id} aria-describedby={described} required={f.required} value={text(f.key)} onChange={set}>
                       <option value="">{f.required ? "" : "None"}</option>
