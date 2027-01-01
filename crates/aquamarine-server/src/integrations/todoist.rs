@@ -468,7 +468,7 @@ async fn save_known(
 /// What the command sets, by the names in [`remote_fields`].
 fn set_by(command: &Value) -> Map<String, Value> {
     match command["type"].as_str() {
-        Some("item_complete") => args(&[("checked", json!(true))]),
+        Some("item_close") => args(&[("checked", json!(true))]),
         Some("item_uncomplete") => args(&[("checked", json!(false))]),
         _ => {
             let mut fields = remote_fields(&command["args"]);
@@ -1913,9 +1913,11 @@ async fn linked(
     Ok(find().await?)
 }
 
+/// `item_close` moves a repeating task to its next date. Todoist doesn't say
+/// that `item_complete` does.
 fn status_command(task: &Stored) -> &'static str {
     if task.closed() {
-        "item_complete"
+        "item_close"
     } else {
         "item_uncomplete"
     }
