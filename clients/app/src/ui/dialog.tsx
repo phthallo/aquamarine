@@ -146,7 +146,7 @@ const DialogContent = <T extends ValidComponent = "div">(
           </div>
         </Show>
         <Show when={!sheet() && (props.closeButton ?? !launcher())}>
-        <DialogPrimitive.CloseButton as={IconButton} label="Close" aria-label="Close" size="sm" class="absolute right-4 top-4 size-6 rounded-sm pointer-coarse:right-2 pointer-coarse:top-2">
+        <DialogPrimitive.CloseButton as={IconButton} label="Close" aria-label="Close" size="sm" class="absolute right-4 top-4 pointer-coarse:right-2 pointer-coarse:top-2">
           <X size={16} />
         </DialogPrimitive.CloseButton>
         </Show>
