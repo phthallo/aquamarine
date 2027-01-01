@@ -153,10 +153,14 @@
 /* Lines between two conversations of a day, with an open thread counting as part of its row. */
 .history-row { display: flex; align-items: center; gap: 8px; }
 :is(.history-row, .ai-history .ai-history-thread) + .history-row { border-top: 1px solid var(--line); }
-.history-open { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 8px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.history-open { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .history-open:hover .history-prompt { text-decoration: underline; } }
+.history-open .history-prompt::first-letter { text-transform: uppercase; }
 .history-open .history-prompt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history-open .hint { font-size: var(--text-sm); color: var(--ink-3); }
+.history-open > :not(.history-prompt, .history-time) { grid-column: 1 / -1; }
+.history-open .history-time { font-variant-numeric: tabular-nums; }
+.history-open .hint[data-asks], .history-open:has([data-asks]) .history-prompt { color: var(--ink); font-weight: 600; }
 .history-failed { font-size: var(--text-sm); color: var(--danger); }
 /* Opened, the run shows its cause under the row. */
 .run-row[open] .run-cause { display: none; }
