@@ -1,6 +1,7 @@
 import { batch, createComputed, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
-import { ArrowDown, ArrowLeft, ChevronDown, CircleCheck, CloudOff, Ellipsis, Hash, ListChecks, Plug, Plus, PowerOff, Reply, X } from "lucide-solid";
+import { ArrowDown, ChevronDown, CircleCheck, CloudOff, Ellipsis, Hash, ListChecks, Plug, Plus, PowerOff, Reply, X } from "lucide-solid";
+import { BackButton } from "~/ui/back-button";
 import { Button } from "~/ui/button";
 import { Chip } from "~/ui/chip";
 import { Composer } from "~/ui/composer";
@@ -252,7 +253,7 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
       <section class="channel-body" aria-label={name()}>
         <header class="channel-head">
           <Show when={!channelPanel()}>
-            <a class="icon-btn channel-back" data-size="touch" href="#/channels" aria-label="All channels" title="All channels"><ArrowLeft size={16} aria-hidden="true" /></a>
+            <BackButton class="channel-back" title="All channels" onClick={() => props.nav.go("channels")} />
           </Show>
           <h1 class="repeats-bar">{name()}</h1>
           <Show when={project()}>
@@ -315,9 +316,9 @@ function Thread(props: { store: Store; nav: Nav; channels: Channels; channel: Ch
   return (
     <aside class="channel-thread" aria-labelledby="channel-thread" ref={el} tabIndex={-1}>
       <header>
-        <IconButton class="thread-back" size="touch" label="Back" onClick={() => props.onClose()}><ArrowLeft size={16} aria-hidden="true" /></IconButton>
+        <BackButton class="thread-back" onClick={() => props.onClose()} />
         <h2 id="channel-thread">Thread</h2>
-        <IconButton class="thread-close" label="Close thread" onClick={() => props.onClose()}><X size={16} aria-hidden="true" /></IconButton>
+        <IconButton size="sm" class="thread-close" label="Close thread" onClick={() => props.onClose()}><X size={16} aria-hidden="true" /></IconButton>
       </header>
       <Show when={task()}>{(task) => <TaskHead store={props.store} nav={props.nav} task={task()} known={known()} />}</Show>
       <Show when={props.channel.on && log.standing[0]()}>{(standing) => <WhereItStands standing={standing()} from={standingFrom(standing(), store())} />}</Show>
@@ -368,10 +369,10 @@ function SubagentPanel(props: { store: Store; nav: Nav; channels: Channels; chan
   return (
     <aside class="channel-thread channel-subagent" aria-labelledby="channel-subagent" ref={el} tabIndex={-1}>
       <header>
-        <IconButton class="thread-back" size="touch" label="Back" onClick={() => props.onClose()}><ArrowLeft size={16} aria-hidden="true" /></IconButton>
+        <BackButton class="thread-back" onClick={() => props.onClose()} />
         <WhoPicture name={name()} agent size="sm" />
         <h2 id="channel-subagent">{name()}</h2>
-        <IconButton class="thread-close" label={`Close ${name()}`} onClick={() => props.onClose()}><X size={16} aria-hidden="true" /></IconButton>
+        <IconButton size="sm" class="thread-close" label={`Close ${name()}`} onClick={() => props.onClose()}><X size={16} aria-hidden="true" /></IconButton>
       </header>
       <Show when={agent()}>
         <div class="subagent-about">
