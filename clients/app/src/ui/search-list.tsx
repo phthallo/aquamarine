@@ -9,14 +9,15 @@ const fold = (s: string) => s.toLowerCase().replace(/[_/\s]+/g, " ").trim()
 
 // The content of a popover that picks one of many options by typing part of
 // it. `limit` is how many show at once, for lists as long as a workspace's notes.
-export function SearchList(props: { open: boolean; label: string; placeholder: string; empty: string; options: SearchOption[]; value: string; limit?: number; onChoose: (value: string) => void }) {
+// `last` stays under whatever is found.
+export function SearchList(props: { open: boolean; label: string; placeholder: string; empty: string; options: SearchOption[]; value: string; limit?: number; last?: SearchOption | undefined; onChoose: (value: string) => void }) {
   const [query, setQuery] = createSignal("")
   const [active, setActive] = createSignal(0)
   const folded = createMemo(() => props.options.map((o) => ({ ...o, text: fold(o.text ?? o.label) })))
-  const shown = createMemo(() => {
+  const shown = createMemo((): SearchOption[] => {
     const words = fold(query()).split(" ").filter(Boolean)
     const found = words.length ? folded().filter((o) => words.every((w) => o.text.includes(w))) : folded()
-    return found.slice(0, props.limit)
+    return [...found.slice(0, props.limit), ...(props.last ? [props.last] : [])]
   })
   let list!: HTMLUListElement
   const listId = `list-${createUniqueId()}`

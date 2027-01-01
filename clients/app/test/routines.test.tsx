@@ -113,4 +113,34 @@ describe("routine editor", () => {
     expect(document.querySelector(".confirm")!.textContent).toContain("Discard changes?");
     expect(document.querySelector(".routine-editor")).not.toBeNull();
   });
+
+  const edit = async () => {
+    document.body.innerHTML = "";
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: fakeServer({ routines }).fetch });
+    await store.refresh();
+    void routineEditor(store, "r1");
+    await wait(10);
+    return document.querySelector(".routine-editor")!;
+  };
+
+  it("asks before dropping a change made in a step's menu and not saved", async () => {
+    const dialog = await edit();
+    const enter = () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true, bubbles: true }));
+    dialog.querySelector<HTMLElement>("[aria-label='More for step 1']")!.focus();
+    enter();
+    await wait(10);
+    [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((i) => i.textContent!.trim() === "Move down")!.focus();
+    enter();
+    expect([...dialog.querySelectorAll<HTMLInputElement>(".rt-name")].map((i) => i.value)).toEqual(["Coffee", "Stretch"]);
+    button(dialog, "Cancel").click();
+    await vi.waitFor(() => expect(document.querySelector(".confirm")?.textContent).toContain("Discard changes?"));
+  });
+
+  it("keeps the focus in a step's name while it is typed", async () => {
+    const field = (await edit()).querySelector<HTMLInputElement>("[aria-label='Step 2']")!;
+    field.focus();
+    field.value = "Coffee and";
+    field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    expect(document.activeElement).toBe(field);
+  });
 });

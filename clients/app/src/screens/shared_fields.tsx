@@ -160,16 +160,20 @@ export function linkedPage(store: Store, value: string, title: string): string |
   return store.createPage(title.trim() || "Untitled", "").id;
 }
 
-// Picks the note a task, project or routine step links to. With nothing
+// The notes to choose a linked note from, by title: the workspace's, and the
+// linked one where that is archived.
+export function linkablePages(store: Store, value: string): Page[] {
+  const list = [...(store.pageList as Page[])];
+  const linked = value ? store.pages.get(value) : undefined;
+  if (linked && !list.includes(linked)) list.push(linked);
+  return list.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
+}
+
+// Picks the note a project links to. With nothing
 // linked, New picks a note titled after the record; once linked, Open goes to it.
 export function PageLinkField(props: { store: Store; id: string; value: string; newTitle: () => string; onChange: (id: string) => void; onOpen?: (id: string) => void }) {
   const store = useStore(props.store);
-  const pages = createMemo(() => {
-    const list = [...(store().pageList as Page[])];
-    const linked = props.value ? store().pages.get(props.value) : undefined;
-    if (linked && !list.includes(linked)) list.push(linked);
-    return list.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
-  });
+  const pages = createMemo(() => linkablePages(store(), props.value));
   return (
     <div class="page-link">
       <select id={props.id} value={props.value} onInput={(e) => props.onChange(e.currentTarget.value)}>
