@@ -1,25 +1,25 @@
-import { createEffect, createMemo, createSignal, ErrorBoundary, For, Index, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js";
-import { ChevronRight, GripVertical, SquareCheckBig } from "lucide-solid";
+import { createEffect, createMemo, createSignal, ErrorBoundary, For, Index, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, type JSX } from "solid-js";
+import { GripVertical } from "lucide-solid";
 import { draggable } from "../dnd";
 import { canvasFor } from "../canvas/hub";
 import { answerCardText } from "../canvas/ai";
 import type { Store } from "../store";
 import type { AiAction, AiBlock, AiContext, AiRun } from "../types";
 import type { Nav } from "./shell";
-import { timePassed } from "../event_times";
 import { workflowRequestQuery } from "../composer_readings";
 import { useStore } from "../solid";
 import { render } from "../markdown_render";
 import { proseDates } from "../note_dates";
 import { fmtDay, noteTitle } from "../format";
-import { answeredText, blocksOf, doneLabel, groupActions, groupLabel, isDraftAction, isSentNotification, makesView, pastOf, pastOfAll, pendingTask, rowLabel, sentText, summaryText, type Group, type Thread, type Verb } from "../ai_session";
-import { changeText, doneWords } from "../done_words";
-import { BulkStatus, marks, showChange } from "./ai_inline";
+import { answeredText, blocksOf, groupActions, isDraftAction, isSentNotification, makesView, pendingTask, rowLabel, sentText, type Group, type Thread } from "../ai_session";
+import { showChange } from "./ai_inline";
+import { ChangeRow, ChangeRows, type InSet } from "./change_rows";
 import { createPlace, PAST, PlaceProvider, questionKey, TALK } from "../one_place";
-import { Leads, QuestionLead } from "../one_place_links";
+import { QuestionLead } from "../one_place_links";
 import { keepQuestion } from "../needs_talk";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
+import { ResultList } from "~/ui/result-row";
 import { Decide, TimePassed } from "~/ui/proposal-row";
 import { bulkWithUndo, heldReason, ProposalRow } from "~/ui/proposal-item";
 import { ChangeSet } from "~/ui/change-set";
@@ -28,7 +28,6 @@ import { todayOf } from "../needs";
 import { saysDay, type RefKey } from "../ai_refs";
 import { placedViews } from "../extensions/placed";
 import { ActionArgs, askedLine, hasDetails, isTask, taskText } from "./ai_args";
-import { changeDetail } from "../change_detail";
 import { ownTitle, ownAsk } from "../own_changes";
 import { OwnDone } from "./own_change";
 import { type CoveredBlock, CoveredLine } from "./covered_line";
@@ -42,8 +41,8 @@ import "../styles/related.css";
 const SignIn = lazy(() => import("./ai_sign_in").then((m) => ({ default: m.SignIn })));
 const OwnResult = lazy(() => import("./own_result").then((m) => ({ default: m.OwnResult })));
 const RunDrafts = lazy(() => import("./run_drafts").then((m) => ({ default: m.RunDrafts })));
-const ViewProposal = lazy(() => import("./view_proposal"));
 const ViewPreview = lazy(() => import("./view_proposal").then((m) => ({ default: m.ViewPreview })));
+const ViewWhat = lazy(() => import("./view_proposal").then((m) => ({ default: m.What })));
 const waitingView = (action: AiAction) => action.status === "proposed" && makesView(action);
 const PictureLinks = lazy(() => import("./picture_links").then((m) => ({ default: m.PictureLinks })));
 const SuggestedTask = lazy(() => import("./browser_task").then((m) => ({ default: m.SuggestedTask })));
@@ -140,23 +139,13 @@ export function useContextParts() {
   return { off, toggle, reset: () => setOff(new Set<ContextPart>()) };
 }
 
-const STATUS: Record<AiAction["status"], string> = { proposed: "", applied: "Done", rejected: "Dismissed", failed: "Failed", undone: "Undone", replaced: "Replaced", tried: "" };
-
-// The word beside a change's own words, none where those say that it is done.
-export const stateOf = (action: AiAction) => (action.status !== "applied" ? STATUS[action.status] : doneWords(action) ? "" : capitalized(pastOf(action)));
-
-// What became of a change in a past run. A write to an encrypted note that
-// a device applies without asking says which side of that it is on.
+// What a change in a past run says besides its state. A write to an encrypted
+// note that a device applies without asking says which side of that it is on.
 function outcome(action: AiAction) {
-  const held = heldReason(action);
-  if (held) return held;
-  if (isDraftAction(action)) return action.status === "proposed" ? "Draft" : STATUS[action.status];
+  if (isDraftAction(action) && action.status === "proposed") return "Draft";
   if (action.auto_apply && action.status === "proposed") return "Waiting for one of your devices";
   if (action.auto_apply && action.status === "applied") return "Added when you opened the app";
-  if (action.status === "rejected" && askedLine(action)) return "Kept";
-  // Its words say so.
-  if (action.status === "applied" && doneWords(action)) return "";
-  return STATUS[action.status];
+  return null;
 }
 
 function argsHeading(action: AiAction) {
@@ -175,8 +164,8 @@ function argsHeading(action: AiAction) {
 // `detail`: a line after the reply, such as whose access a limited run had.
 // `bare`: no heading and no "Stopped", for a run whose row already says both.
 // `retry` and `workflow` as in `RunFailure`.
-export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void; store?: Store; when?: string; detail?: JSX.Element; bare?: boolean; retry?: (() => void) | undefined; workflow?: string }) {
-  const session = props.store && !props.onUndo ? useStore(props.store) : undefined;
+export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void; store: Store; when?: string; detail?: JSX.Element; bare?: boolean; retry?: (() => void) | undefined; workflow?: string }) {
+  const session = !props.onUndo ? useStore(props.store) : undefined;
   const [el, setEl] = createSignal<HTMLElement>();
   const place = createPlace(PAST, el, () => (session ? props.run.actions.map((a) => session().ai.latest(a)).filter((a) => a.status === "proposed").map((a) => a.id) : []));
   return (
@@ -185,7 +174,7 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
       <Show when={!props.bare}>
         <Show when={props.when} fallback={<p class="ai-prompt">{props.run.prompt}</p>}><p class="ai-run-when">{props.when}</p></Show>
       </Show>
-      <Show when={props.run.pictures}>{(ids) => <Show when={props.store}>{(store) => <Suspense><PictureLinks store={store()} ids={ids()} /></Suspense>}</Show>}</Show>
+      <Show when={props.run.pictures}>{(ids) => <Suspense><PictureLinks store={props.store} ids={ids()} /></Suspense>}</Show>
       <Show when={props.run.reply}>{(reply) => <div class="ai-reply prose" innerHTML={render(reply(), { remoteImages: "drop", dates: true })} />}</Show>
       <Show when={props.run.blocks?.find((b): b is DrawingBlock => b.type === "drawing")}>{(b) => <Drawn store={props.store} block={b()} />}</Show>
       <Show when={props.store}>{(store) => {
@@ -204,37 +193,25 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
       <Show when={props.run.status === "failed"}><RunFailure run={props.run} store={props.store} retry={props.retry} workflow={props.workflow} /></Show>
       <Show when={props.run.status === "cancelled" && !props.bare}><p class="muted">Stopped</p></Show>
       <Show when={props.run.actions.length}>
-        <ul class="ai-actions">
+        <ResultList>
           <For each={props.run.actions}>{(given) => {
             const action = () => session?.().ai.latest(given) ?? given;
             return (
-              <li data-status={action().status}>
-                <span class="summary">{changeText(action())}</span>
-                <Show when={hasDetails(action(), props.store)}>
+              <ChangeRow store={props.store} action={action()} alone mixed
+                buttons={props.onUndo ? <Show when={action().status === "applied" && action().undoable}>
+                  <Button variant="link" tone="quiet" size="sm" class="uc-result-act" onClick={() => props.onUndo!(action())}>Undo</Button>
+                </Show> : undefined}
+                below={<Show when={hasDetails(action(), props.store)}>
                   <details class="ai-args" open={(action().remote && !action().reply && action().status === "proposed") || !!ownAsk(action())}>
                     <summary>{argsHeading(action())}</summary>
                     <ActionArgs action={action()} store={props.store} />
                   </details>
-                </Show>
-                <Show when={action().error}><span class="hint">{action().error}</span></Show>
-                <Show when={!props.onUndo && props.store} fallback={
-                  <>
-                    <span class="muted">{outcome(action()) || (action().status === "proposed" ? "Waiting" : action().status === "applied" ? "" : "Dismissed")}</span>
-                    <Show when={props.onUndo && action().status === "applied" && action().undoable}>
-                      <Button variant="ghost" size="sm" onClick={() => props.onUndo!(action())}>Undo</Button>
-                    </Show>
-                  </>
-                }>{(store) => (
-                  <>
-                    <Show when={outcome(action())}>{(text) => <span class="muted">{text()}</span>}</Show>
-                    <Decide store={store()} action={action()} />
-                    <TimePassed store={store()} action={action()} />
-                  </>
-                )}</Show>
-              </li>
+                </Show>}>
+                <Show when={outcome(action()) ?? (props.onUndo && action().status === "proposed" && "Waiting")}>{(text) => <span class="wait-reason">{text()}</span>}</Show>
+              </ChangeRow>
             );
           }}</For>
-        </ul>
+        </ResultList>
       </Show>
       </PlaceProvider>
     </div>
@@ -247,60 +224,61 @@ type Navigate = Pick<Nav, "go" | "task" | "page">;
 // waits for them so it applies what the user typed.
 type Saving = Set<Promise<boolean>>;
 
-// A proposed task's title and due date, editable while it waits.
-function TaskFields(props: { store: Store; action: AiAction; saving: Saving }) {
-  const store = useStore(props.store);
-  const task = () => pendingTask(props.action);
-  const [dating, setDating] = createSignal(false);
-  const save = (patch: Record<string, unknown>) => {
-    const saved = props.store.ai.edit(props.action, { ...props.action.arguments, ...patch });
-    props.saving.add(saved);
-    saved.finally(() => props.saving.delete(saved));
-  };
+// Changes a proposed task's fields while it waits.
+function saveTask(store: Store, action: AiAction, saving: Saving, patch: Record<string, unknown>) {
+  const saved = store.ai.edit(action, { ...action.arguments, ...patch });
+  saving.add(saved);
+  void saved.finally(() => saving.delete(saved));
+}
+
+// The title, edited in place of the row's name.
+function TaskTitle(props: { store: Store; action: AiAction; saving: Saving }) {
+  const title = () => pendingTask(props.action).title;
   const rename = (value: string) => {
-    const title = value.trim();
-    if (title && title !== task().title) save({ title });
+    const now = value.trim();
+    if (now && now !== title()) saveTask(props.store, props.action, props.saving, { title: now });
   };
-  const due = () => task().due_on;
+  // data-value is a hidden copy of the title that sizes the field, so a long
+  // title wraps instead of being cut off (ai.css).
   return (
-    <>
-      <SquareCheckBig size={16} class="ai-kind" aria-hidden="true" />
-      {/* data-value is a hidden copy of the title that sizes the field, so a
-          long title wraps instead of being cut off (ai.css). */}
-      <span class="ai-title" data-value={task().title}>
-        <textarea
-          aria-label="Title"
-          rows={1}
-          value={task().title}
-          onInput={(e) => {
-            const flat = e.currentTarget.value.replace(/\s*[\r\n]+\s*/g, " ");
-            if (flat !== e.currentTarget.value) e.currentTarget.value = flat;
-            e.currentTarget.parentElement!.dataset.value = flat;
-          }}
-          onChange={(e) => rename(e.currentTarget.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
-        />
-      </span>
-      <Show when={task().scheduled_at} fallback={
-        <Show when={dating()} fallback={
-          <button type="button" class="ai-due" classList={{ empty: !due() }} onClick={() => setDating(true)}>
-            {due() ? `due ${fmtDay(due()!, todayOf(store()))}` : "add date"}
-          </button>
-        }>
-          <input
-            type="date"
-            class="ai-date"
-            aria-label="Due date"
-            value={due() || ""}
-            ref={(el) => queueMicrotask(() => el.focus())}
-            onChange={(e) => { save({ due_on: e.currentTarget.value || null }); setDating(false); }}
-            onBlur={() => setDating(false)}
-          />
-        </Show>
-      }>
-        {(at) => <span class="ai-due">{changeDetail(store(), { ...props.action, arguments: { scheduled_at: at() } })}</span>}
-      </Show>
-    </>
+    <span class="ai-title" data-value={title()}>
+      <textarea
+        aria-label="Title"
+        rows={1}
+        value={title()}
+        onInput={(e) => {
+          const flat = e.currentTarget.value.replace(/\s*[\r\n]+\s*/g, " ");
+          if (flat !== e.currentTarget.value) e.currentTarget.value = flat;
+          e.currentTarget.parentElement!.dataset.value = flat;
+        }}
+        onChange={(e) => rename(e.currentTarget.value)}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
+      />
+    </span>
+  );
+}
+
+// The due date, edited where the row has its value.
+function TaskDue(props: { store: Store; action: AiAction; saving: Saving }) {
+  const store = useStore(props.store);
+  const [dating, setDating] = createSignal(false);
+  const due = () => pendingTask(props.action).due_on;
+  return (
+    <Show when={dating()} fallback={
+      <button type="button" class="ai-due" classList={{ empty: !due() }} onClick={() => setDating(true)}>
+        {due() ? `Due ${fmtDay(due()!, todayOf(store()))}` : "Add date"}
+      </button>
+    }>
+      <input
+        type="date"
+        class="ai-date"
+        aria-label="Due date"
+        value={due() || ""}
+        ref={(el) => queueMicrotask(() => el.focus())}
+        onChange={(e) => { saveTask(props.store, props.action, props.saving, { due_on: e.currentTarget.value || null }); setDating(false); }}
+        onBlur={() => setDating(false)}
+      />
+    </Show>
   );
 }
 
@@ -313,78 +291,48 @@ function showAsk(el: HTMLElement) {
   });
 }
 
-// One change, one line: what it does, which finds it on screen, then its
-// buttons right after it. A new task's title and date edit in place. Under
-// that, its day, time and changed fields, so nothing is accepted unseen; the
-// other arguments open beneath when asked for. Under a group head the name is
-// enough; alone, the row needs the verb too. `detail` tells apart rows with
-// the same name; `icons` fits the buttons into a narrow card;
-// `headSaysDone` leaves out "Added" when the group head already says it. A
-// change whose words say that it is done (done_words.ts) has no state.
-function Item(props: { store: Store; nav: Navigate; action: AiAction; alone?: boolean; saving: Saving; detail?: string | undefined; icons?: boolean; headSaysDone?: boolean; tick?: JSX.Element | null }) {
+// One change of an answer. Its name finds it on the screen; a new task's title
+// and date edit in place. What its value doesn't say opens under it on
+// "Details". `twin`: tells apart rows with the same name.
+function Item(props: { store: Store; nav: Navigate; action: AiAction; set: InSet; saving: Saving; twin?: string | undefined }) {
   const store = useStore(props.store);
   const action = () => store().ai.latest(props.action);
   const [details, setDetails] = createSignal(false);
   const editable = () => action().tool === "tasks_create" && action().status === "proposed";
-  const done = () => (action().status === "applied" ? doneWords(action()) : null);
+  // A task planned for a time shows that, which has no field.
+  const dated = () => editable() && !pendingTask(action()).scheduled_at;
   // A collection made or changed shows with its first records, and one that
   // asks says what goes above its buttons.
   const collection = () => (action().status === "applied" ? action().collection : undefined);
   const asks = () => ownAsk(action());
   const waitsToSend = () => action().remote && action().status === "proposed";
-  // An editable task shows its time, else its due date, in its own field.
-  const sets = () => changeDetail(store(), action(), editable() ? [action().arguments.scheduled_at ? "scheduled_at" : "due_on"] : []);
-  // The line under a task's name already holds what its details would, but
-  // for its notes.
-  const folds = () => !collection() && !asks() && (isTask(action()) ? !!taskText(action()) : hasDetails(action(), props.store));
-  // The lines under a done change give its day and fields already.
-  const label = () => {
-    const words = done();
-    if (props.alone || (words && !sets().length)) return changeText(action());
-    return words ? `${words.lead} ${words.name}` : rowLabel(action());
-  };
+  // The value of a task or an event holds what its details would, but for a text.
+  const told = () => isTask(action()) ? !taskText(action()) : /^events_/.test(action().tool) && !action().remote && !action().arguments.description && !action().arguments.meeting_url;
+  const folds = () => !collection() && !asks() && !waitsToSend() && !told() && hasDetails(action(), props.store);
   const show = () => {
     if (!showChange(props.store, props.nav, action())) setDetails(!details());
   };
+  const field = () => (editable() ? <TaskTitle store={props.store} action={action()} saving={props.saving} />
+    : collection() ? <OwnDone action={action()} />
+    : asks() ? <div class="own-ask" ref={showAsk}><p class="own-question">{ownTitle(action())}</p><ActionArgs action={action()} store={props.store} /></div> : undefined);
+  const kind = createMemo(() => (editable() ? "edit" : collection() ? "done" : asks() ? "ask" : ""));
   return (
-    <ProposalRow as="li" class="ai-item" store={props.store} action={action()} icons={props.icons && !asks()} before={() => Promise.all(props.saving)} {...marks(action())}
-      name={
-        <>
-          {props.tick}
-          <Show when={editable()} fallback={
-            <Show when={collection()} fallback={
-              <Show when={asks()} fallback={<button type="button" class="name" title={changeText(action())} onClick={show}>{label()}</button>}>
-                <div class="own-ask" ref={showAsk}><p class="own-question">{ownTitle(action())}</p><ActionArgs action={action()} store={props.store} /></div>
-              </Show>
-            }><OwnDone action={action()} /></Show>
-          }>
-            <TaskFields store={props.store} action={action()} saving={props.saving} />
-          </Show>
-          <Show when={props.detail}><span class="state">{props.detail}</span></Show>
-          <Show when={action().error}><span class="err" title={action().error!}>{action().error}</span></Show>
-          <For each={sets()}>{(line) => <span class="detail">{line}</span>}</For>
-        </>
-      }
-      state={
-        <>
-          <Show when={!collection() && stateOf(action()) && !(props.headSaysDone && action().status === "applied")}><span class="state">{stateOf(action())}</span></Show>
-          <Show when={!waitsToSend() && folds()}>
-            <button type="button" class="ai-more" aria-expanded={details() ? "true" : "false"} aria-label="Details" title={argsHeading(action())} onClick={() => setDetails(!details())}><ChevronRight size={12} class="chev" /></button>
-          </Show>
-        </>
-      }>
-      <Show when={!props.alone && waitingView(action())}><div class="ai-view-row"><Suspense><ViewPreview store={props.store} nav={props.nav} action={action()} /></Suspense></div></Show>
-      <Show when={(details() && folds()) || waitsToSend()}>
-        <div class="ai-args"><ActionArgs action={action()} store={props.store} named /></div>
-      </Show>
-      <Show when={collection()}><Suspense><OwnResult store={props.store} nav={props.nav} action={action()} /></Suspense></Show>
-    </ProposalRow>
+    <ChangeRow store={props.store} action={action()} {...props.set} before={() => Promise.all(props.saving)} onOpen={show}
+      field={<Show when={kind()} keyed>{field()}</Show>} leaveOut={dated() ? ["due_on"] : undefined}
+      lead={<Show when={dated()}><TaskDue store={props.store} action={action()} saving={props.saving} /></Show>}
+      below={<>
+        <Show when={waitingView(action())}><div class="ai-view-row"><Suspense><ViewPreview store={props.store} nav={props.nav} action={action()} /></Suspense></div></Show>
+        <Show when={(details() && folds()) || waitsToSend()}><div class="ai-args"><ActionArgs action={action()} store={props.store} named /></div></Show>
+        <Show when={collection()}><Suspense><OwnResult store={props.store} nav={props.nav} action={action()} /></Suspense></Show>
+      </>}>
+      <Show when={waitingView(action())}><Suspense><ViewWhat store={props.store} action={action()} /></Suspense></Show>
+      <Show when={props.twin}><span class="wait-reason">{props.twin}</span></Show>
+      <Show when={folds()}><Button variant="link" tone="quiet" size="sm" class="ai-more" aria-expanded={details()} onClick={() => setDetails(!details())}>Details</Button></Show>
+    </ChangeRow>
   );
 }
 
-const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
-type GroupProps = { store: Store; nav: Navigate; group: Group; route: () => string; narrow?: boolean; open?: boolean | undefined };
+type GroupProps = { store: Store; nav: Navigate; group: Group; route: () => string; open?: boolean | undefined; within?: boolean };
 
 // A run's changes, unless an extension's page already shows all of them among
 // its entries. When it shows only some, the card still lists every one, so
@@ -412,60 +360,14 @@ function RunGroup(props: GroupProps & { leave?: (() => void) | undefined }) {
   );
 }
 
-// The changes as one card: a change set (ui/change-set.tsx) with one line
-// per change, or the one change's row.
 function GroupRow(props: GroupProps) {
   const store = useStore(props.store);
-  const actions = () => props.group.actions.map((a) => store().ai.latest(a));
+  const actions = createMemo(() => props.group.actions.map((a) => store().ai.latest(a)));
   const twice = createMemo(() => repeatedNames(actions().map(rowLabel)));
-  const detail = (a: AiAction) =>
-    twice().has(rowLabel(a)) ? savedWhen(store(), a.tool.startsWith("notes_") ? "note" : "task", a.arguments.id) : undefined;
-  const proposed = () => actions().filter((a) => a.status === "proposed");
-  const applied = () => actions().filter((a) => a.status === "applied");
-  const running = () => !!store().ai.bulks.get(props.group.key)?.running;
-  const done = () => (!proposed().length && applied().length === actions().length ? doneLabel(props.group.label) : null);
-  const [groupEl, setGroupEl] = createSignal<HTMLDivElement>();
-  // A message to another person is sent from its card only.
-  const place = createPlace(props.open ? TALK : PAST, groupEl, () => proposed().filter((a) => !a.reply).map((a) => a.id));
-  // The changes that a row or a card on this screen decides are links to it,
-  // in place of a second copy of them and their buttons.
-  const there = createMemo(() => proposed().filter((a) => place.elsewhere(a.id)));
-  const allThere = () => there().length > 0 && there().length === proposed().length;
-  const here = createMemo(() => (there().length ? actions().filter((a) => !there().includes(a)) : actions()));
-  const label = () => (there().length ? groupLabel(here()) : props.group.label);
+  const twin = (a: AiAction) => (twice().has(rowLabel(a)) ? savedWhen(store(), a.tool.startsWith("notes_") ? "note" : "task", a.arguments.id) : undefined);
   const saving: Saving = new Set();
-  const bulk = (list: AiAction[], verb: Verb) => bulkWithUndo(props.store, props.group.key, list, verb, false, () => Promise.all(saving));
-  const item = (a: AiAction, tick: JSX.Element | null = null) => (
-    <Item store={props.store} nav={props.nav} action={a} alone={here().length === 1} saving={saving} detail={detail(a)} icons={!!props.narrow} headSaysDone={!!done()?.endsWith(pastOf(a))} tick={tick} />
-  );
-  return (
-    <div class="ai-group" ref={setGroupEl} data-settled={proposed().length ? undefined : ""} {...(props.group.actions.length === 1 ? marks(actions()[0]) : {})}>
-      <PlaceProvider value={place}>
-      <Show when={!allThere() && here().length > 1}>
-        <ChangeSet
-          label={label()}
-          actions={here()}
-          busy={running()}
-          status={<BulkStatus store={props.store} bulkKey={props.group.key} />}
-          decide={bulk}
-          item={item}
-          passed={(a, at) => timePassed(store(), a, at)}
-        />
-      </Show>
-      <Show when={!allThere() && here().length === 1}>
-        <Show when={waitingView(here()[0])} fallback={<ul class="ai-items">{item(here()[0])}</ul>}>
-          <Suspense><ViewProposal store={props.store} nav={props.nav} action={here()[0]} /></Suspense>
-        </Show>
-      </Show>
-      </PlaceProvider>
-      <Show when={there().length}>
-        <div class="ai-group-head">
-          <Leads place={place} actions={there()} />
-          <Show when={allThere() && applied().length}><span class="ai-applied">{applied().length} {pastOfAll(applied())}</span></Show>
-        </div>
-      </Show>
-    </div>
-  );
+  return <ChangeRows store={props.store} of={props.group.key} rank={props.open ? TALK : PAST} actions={actions()} within={!!props.within} before={() => Promise.all(saving)}
+    item={(a, set) => <Item store={props.store} nav={props.nav} action={a} set={set} saving={saving} twin={twin(a)} />} />;
 }
 
 type RecordsBlock = Extract<AiBlock, { type: "records" }>;
@@ -637,7 +539,7 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
           <SignIn store={props.store} run={props.run} block={b()} again={props.again} />
         )}</Match>
         <Match when={block().type === "proposals"}>
-          <Index each={groupActions(props.left ? { ...props.run, actions: props.left } : props.run)}>{(group) => <RunGroup store={props.store} nav={props.nav} group={group()} route={props.route} narrow={!!props.narrow} leave={props.leave} open={props.open} />}</Index>
+          <Index each={groupActions(props.left ? { ...props.run, actions: props.left } : props.run)}>{(group) => <RunGroup store={props.store} nav={props.nav} group={group()} route={props.route} leave={props.leave} open={props.open} within={!!props.left} />}</Index>
           <Show when={drafted()}><RunDrafts store={props.store} nav={props.nav} run={props.run} /></Show>
         </Match>
         <Match when={block().type === "question" && (block() as QuestionBlock)}>{(q) => (

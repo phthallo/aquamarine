@@ -3,7 +3,7 @@ import { Check, ChevronRight, X } from "lucide-solid"
 
 import type { Store } from "~/store"
 import type { AiAction } from "~/types"
-import { acceptVerb, countLabel, doneText, makesView, ownVerbs, summaryText, type Verb } from "~/ai_session"
+import { acceptVerb, countLabel, doneText, itemLabel, makesView, summaryText, type Verb } from "~/ai_session"
 import { ApiError } from "~/api"
 import { TIME_PASSED, timePassed } from "~/event_times"
 import { UsesPassed } from "~/linked_changes"
@@ -11,27 +11,14 @@ import { openNeeds } from "~/needs"
 import { pressAccept } from "~/keep_focus"
 import { NOTHING, notice, partly, Refused, silentUndo } from "~/notify"
 import { createPlace, drawsIn, ROW, usePlaced } from "~/one_place"
-import { isOwnTool, ownOf } from "~/own_words"
 import { useNow, useStore } from "~/solid"
 import { Button } from "~/ui/button"
 import { IconButton } from "~/ui/icon-button"
 
-const OBJECTS: Record<string, string> = { tasks: "task", events: "event", notes: "note", routines: "routine", notify: "notification", views: "view" }
-
-// The accept button's words: "Add task", "Apply edit", "Add people". A
-// message to another person is sent from its card in Needs you only.
-export function acceptLabel(action: AiAction, store: Store) {
-  if (action.reply) return "Open in Needs you"
-  const own = ownVerbs(action)
-  if (own) return own.accept
-  const verb = acceptVerb(action)
-  if (verb === "Accept") return verb
-  if (verb === "Apply") return "Apply edit"
-  const object = isOwnTool(action) ? ownOf(store, action)?.singular : OBJECTS[action.tool.split("_")[0]] ?? action.summary.match(/^([^:]+):/)?.[1].toLowerCase()
-  return object ? `${verb} ${object}` : verb
-}
-
-export const dismissLabel = (action: AiAction) => ownVerbs(action)?.dismiss ?? "Dismiss"
+// The accept button's word. A message to another person is sent from its card
+// in Needs you only.
+export const acceptLabel = (action: AiAction) => (action.reply ? "Open in Needs you" : acceptVerb(action))
+export const DISMISS = "Dismiss"
 
 export function usePassed(store: Store, action: () => AiAction) {
   const live = useStore(store)
@@ -150,6 +137,8 @@ export type DecideProps = {
   icons?: boolean | undefined
   // Awaited before the decision is sent, such as edits still saving.
   before?: (() => Promise<unknown>) | undefined
+  // What the change is called, which tells its buttons apart from others'.
+  name?: string | undefined
 }
 
 // Accept and Dismiss for a proposal, or Undo once accepted. Clicks stay off
@@ -169,12 +158,13 @@ export function Decide(props: DecideProps) {
 function DecideButtons(props: DecideProps & { ref: (el: HTMLElement) => void }) {
   const [busy, setBusy] = createSignal(false)
   const passed = usePassed(props.store, () => props.action)
+  const name = () => props.name ?? itemLabel(props.action)
   const run = async (e: MouseEvent, verb: Verb) => {
     e.stopPropagation()
     if (busy()) return
     if (verb === "apply" && props.action.reply) return openNeeds()
     const { id } = props.action
-    const row = e.currentTarget instanceof Element ? e.currentTarget.closest(".uc-set, .ai-items") : null
+    const row = e.currentTarget instanceof Element ? e.currentTarget.closest(".uc-set") : null
     const decide = async () => {
       setBusy(true)
       await decideWithUndo(props.store, props.action, verb, props.before)
@@ -187,17 +177,17 @@ function DecideButtons(props: DecideProps & { ref: (el: HTMLElement) => void }) 
     <span class="ai-decide" ref={props.ref} data-passed={passed() ? "" : undefined} onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
       <Show when={props.action.status === "proposed"} fallback={
         <Show when={props.action.status === "applied" && props.action.undoable}>
-          <Button variant="ghost" size="sm" disabled={busy()} onClick={(e: MouseEvent) => run(e, "undo")}>Undo</Button>
+          <Button variant="link" tone="quiet" size="sm" class="uc-result-act" aria-label={`Undo ${name()}`} disabled={busy()} onClick={(e: MouseEvent) => run(e, "undo")}>Undo</Button>
         </Show>
       }>
         <Show when={props.icons} fallback={
           <>
-            <Button variant={passed() ? "ghost" : "outline"} size="sm" class="accept" disabled={busy()} onClick={(e: MouseEvent) => run(e, "apply")}>{acceptLabel(props.action, props.store)}</Button>
-            <Button variant={passed() ? "outline" : "ghost"} size="sm" disabled={busy()} onClick={(e: MouseEvent) => run(e, "reject")}>{dismissLabel(props.action)}</Button>
+            <Button variant={passed() ? "ghost" : "default"} size="sm" class="accept" aria-label={`${acceptLabel(props.action)} ${name()}`} disabled={busy()} onClick={(e: MouseEvent) => run(e, "apply")}>{acceptLabel(props.action)}</Button>
+            <Button variant="ghost" size="sm" aria-label={`${DISMISS} ${name()}`} disabled={busy()} onClick={(e: MouseEvent) => run(e, "reject")}>{DISMISS}</Button>
           </>
         }>
-          <IconButton class="accept" label={passed() ? `${acceptLabel(props.action, props.store)}. ${TIME_PASSED}` : acceptLabel(props.action, props.store)} disabled={busy()} onClick={(e) => run(e, "apply")}>{props.action.reply ? <ChevronRight size={12} /> : <Check size={12} />}</IconButton>
-          <IconButton label={dismissLabel(props.action)} disabled={busy()} onClick={(e) => run(e, "reject")}><X size={16} /></IconButton>
+          <IconButton class="accept" label={`${acceptLabel(props.action)} ${name()}${passed() ? `. ${TIME_PASSED}` : ""}`} disabled={busy()} onClick={(e) => run(e, "apply")}>{props.action.reply ? <ChevronRight size={12} /> : <Check size={12} />}</IconButton>
+          <IconButton label={`${DISMISS} ${name()}`} disabled={busy()} onClick={(e) => run(e, "reject")}><X size={16} /></IconButton>
         </Show>
       </Show>
     </span>

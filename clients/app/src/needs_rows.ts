@@ -2,12 +2,14 @@
 // who asks, and one plain reason. A reason states what the data says, so only a
 // run or a person that can't go on without the answer "is waiting".
 import type { Store } from "./store";
-import type { AiAction } from "./types";
+import type { AiAction, CalendarEvent } from "./types";
 import { accessTitle } from "./access_words";
 import { askText } from "./browser_task";
+import { ownAsk } from "./own_changes";
 import { askedLine } from "./screens/ai_args";
+import { waitingWords } from "./screens/entry_rows";
 import { hostFor } from "./extensions/hosts";
-import { isTalk, kindsOf, kindSummary } from "./ai_session";
+import { isOffer, isTalk, kindsOf, kindSummary } from "./ai_session";
 import { eventTimes, timePassed } from "./event_times";
 import { pageOf } from "./filing";
 import { fmtDay, noteTitle } from "./format";
@@ -19,9 +21,11 @@ import {
   type AgentRef, type ChannelNeed, type PausedWorkflow, type RemoteQuestion, type ToStart
 } from "./needs";
 import { setTitle } from "./needs_titles";
+import type { ResultIcon } from "./ui/result-row";
 
 export type Mark = "ai" | "workflow" | "agent" | "client" | "browser" | "message" | "booking" | "extension" | "journal" | "note" | "people" | "place" | "study" | "goal" | "project" | "date";
-export interface NeedRow { title: string; project?: string | undefined; why: string; mark: Mark }
+// `icon`: in place of the mark's, that of the record a change is about.
+export interface NeedRow { title: string; project?: string | undefined; why: string; mark: Mark; icon?: ResultIcon | undefined }
 
 export const noteName = (store: Store, id: string) => {
   const page = pageOf(store, id);
@@ -82,6 +86,20 @@ export function setLabel(store: Store, set: AiAction[]): string {
   return set.length > 1 && set.every(isTalk) ? `Add ${set.length} talks` : setTitle(store, set);
 }
 
+// The words of the first change of a set, whose card has the record's name for
+// a title. None for one that asks something else, such as an offer.
+export function setWords(store: Store, set: AiAction[], before?: CalendarEvent) {
+  const [first] = set;
+  const asks = !first || first.reply || first.burst_id || first.booking || first.memory || first.remote && !first.summary.includes("“") || askedLine(first) || ownAsk(first) || isOffer(first) || set.some(isTalk) || ["workflows_tune", "notes_add_results"].includes(first.tool);
+  return asks ? undefined : waitingWords(store, first, { before });
+}
+
+// The row of a set: the first record's name, and how many changes wait.
+function setRow(store: Store, set: AiAction[], why: string): NeedRow {
+  const words = setWords(store, set), row = { title: words?.name ?? setLabel(store, set), project: projectOfSet(store, set), why, mark: markOf(set[0]!) };
+  return words ? { ...row, icon: words.icon, ...(set.length > 1 && { why: `${why}, ${set.length} to review` }) } : row;
+}
+
 function markOf(action: AiAction): Mark {
   if (action.booking) return "booking";
   if (action.reply) return "message";
@@ -107,7 +125,7 @@ function burstTitle(actions: AiAction[]): string {
 export const sourceOf = (action: AiAction) => ownerOf(action)?.name ?? action.client ?? "AI";
 
 function fromOf(action: AiAction): string {
-  if (ownerOf(action) || action.client) return `From ${sourceOf(action)}`;
+  if (ownerOf(action) || action.client) return sourceOf(action);
   if (action.memory) return action.memory.note ? `From ${action.memory.note.title}` : "From your notes";
   return action.run_id ? "From your AI conversation" : "From AI";
 }
@@ -154,8 +172,8 @@ export function needRows(store: Store): Map<string, NeedRow> {
   const rows = new Map<string, NeedRow>();
   const today = todayOf(store);
   const host = hostFor(store);
-  for (const set of proposalSets(store)) rows.set(cardKey.changes(set), { title: setLabel(store, set), project: projectOfSet(store, set), why: setWhy(store, set[0]), mark: markOf(set[0]) });
-  for (const set of heldSets(store)) rows.set(heldKey(set), { title: setLabel(store, set), project: projectOfSet(store, set), why: `Held back from ${sourceOf(set[0])}`, mark: markOf(set[0]) });
+  for (const set of proposalSets(store)) rows.set(cardKey.changes(set), setRow(store, set, setWhy(store, set[0])));
+  for (const set of heldSets(store)) rows.set(heldKey(set), setRow(store, set, `Held back from ${sourceOf(set[0])}`));
   for (const run of openQuestions(store)) rows.set(laterKey.question(run.id), { title: run.question!.text, why: "AI is waiting", mark: "ai" });
   for (const q of remoteQuestions(store)) {
     if (q.moment) { rows.set(laterKey.question(q.id), { title: q.moment.title, project: q.moment.place, why: q.moment.row, mark: q.moment.mark }); continue; }

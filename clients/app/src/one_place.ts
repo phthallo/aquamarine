@@ -11,7 +11,7 @@ import type { Store } from "./store";
 // app's own rows, which can draw a link instead.
 // TALK: the latest answer of a conversation that has its write box under it.
 export const FRAME = 0, ROW = 1, TALK = 2, CARD = 3, PAST = 4, ABOVE = 5, LAST = 6;
-type Rank = typeof FRAME | typeof ROW | typeof TALK | typeof CARD | typeof PAST | typeof ABOVE | typeof LAST;
+export type Rank = typeof FRAME | typeof ROW | typeof TALK | typeof CARD | typeof PAST | typeof ABOVE | typeof LAST;
 // `at`: the box with the buttons of a change, where a row or a bar drew them.
 // `shows`: the one of `ids` that is in view, where only one is.
 export interface Spot { el: Element; rank: Rank; ids: () => readonly string[]; at: (id: string) => Element | undefined; go?: ((id: string) => void) | undefined; shows?: (() => string) | undefined }

@@ -195,7 +195,7 @@ describe("a proposed change's details", () => {
     const comment = (id: string, status: AiAction["status"]) => action("work__comment", { body: "Hi" }, { id, status, remote: true, server: "Work", summary: "Comment" });
     const run: AiRun = { id: "r1", conversation_id: "c1", prompt: "", reply: null, status: "done", error: null, question: null, actions: [comment("a1", "proposed"), comment("a2", "applied")], created_at: "2026-12-13T09:00:00Z" };
     const el = document.createElement("div");
-    render(() => <AiRunView run={run} />, el);
+    render(() => <AiRunView run={run} store={Object.assign(new EventTarget(), store, { ai: { latest: (a: AiAction) => a, threads: [], bulks: new Map() }, subscribe: () => () => {} }) as unknown as Store} />, el);
     expect([...el.querySelectorAll("details")].map((d) => [d.querySelector("summary")!.textContent, d.open])).toEqual([["Will be sent to Work", true], ["Sent to Work", false]]);
   });
 });

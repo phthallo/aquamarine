@@ -1,5 +1,4 @@
 import { createSignal, Show, splitProps, type JSX } from "solid-js"
-import { Dynamic } from "solid-js/web"
 import { Check, ChevronRight, Undo2, X } from "lucide-solid"
 import type { MenuEntry } from "~/actions/action"
 import { ownMenu } from "~/menu_target"
@@ -8,8 +7,8 @@ import type { AiAction } from "~/types"
 import type { BulkVerb, Verb } from "~/ai_session"
 import { openNeeds } from "~/needs"
 import { Refused } from "~/notify"
-import { createPlace, PlaceProvider, ROW, usePlaced } from "~/one_place"
-import { acceptLabel, dismissLabel, TimePassed, undos, idsOf, undoably, accepting, decideWithUndo, type DecideProps, Decide } from "./proposal-row"
+import { createPlace, PlaceProvider, ROW, usePlaced, type Place } from "~/one_place"
+import { acceptLabel, DISMISS, TimePassed, undos, idsOf, undoably, accepting, decideWithUndo, type DecideProps, Decide } from "./proposal-row"
 
 // Why a workflow's change that would have been saved at once waits for
 // a decision, while it waits. One that takes values out of sight says which.
@@ -45,34 +44,31 @@ export async function bulkWithUndo(store: Store, key: string, actions: AiAction[
   }
 }
 
-type ProposalRowProps = Omit<JSX.HTMLAttributes<HTMLElement>, "children" | "ref"> & DecideProps & {
-  as?: "div" | "li"
-  name: JSX.Element
-  state?: JSX.Element
-  // Drawn after the buttons, such as the action's arguments.
-  children?: JSX.Element
+// Right-clicking a change offers the buttons of its row.
+export function decideMenu(el: HTMLElement, place: Place, props: DecideProps) {
+  const decide = (verb: Verb) => () => decideWithUndo(props.store, props.action, verb, props.before)
+  ownMenu(el, (): MenuEntry[] => {
+    const a = props.action
+    if (a.status === "proposed") return place.elsewhere(a.id) ? [] : [{ label: acceptLabel(a), ...(a.reply ? { glyph: ChevronRight, run: openNeeds } : { glyph: Check, run: decide("apply") }) }, { label: DISMISS, glyph: X, run: decide("reject") }]
+    return a.status === "applied" && a.undoable ? [{ label: "Undo", glyph: Undo2, run: decide("undo") }] : []
+  })
 }
 
-// One proposed change: its name, its state, then Decide.
+type ProposalRowProps = Omit<JSX.HTMLAttributes<HTMLElement>, "children" | "ref"> & DecideProps & {
+  content: JSX.Element
+}
+
+// A proposed change on a record that it changes: what it does, then Decide.
 export function ProposalRow(props: ProposalRowProps) {
-  const [local, others] = splitProps(props, ["as", "name", "state", "children", "store", "action", "icons", "before"])
+  const [local, others] = splitProps(props, ["content", "store", "action", "icons", "before"])
   const [el, setEl] = createSignal<HTMLElement>()
   const place = usePlaced() ?? createPlace(ROW, el)
-  // Right-clicking the row offers Decide's own buttons.
-  const decide = (verb: Verb) => () => decideWithUndo(local.store, local.action, verb, local.before)
-  const menu = (): MenuEntry[] => {
-    const a = local.action
-    if (a.status === "proposed") return place.elsewhere(a.id) ? [] : [a.reply ? { label: acceptLabel(a, local.store), glyph: ChevronRight, run: openNeeds } : { label: acceptLabel(a, local.store), glyph: Check, run: decide("apply") },{ label: dismissLabel(a), glyph: X, run: decide("reject") }]
-    return a.status === "applied" && a.undoable ? [{ label: "Undo", glyph: Undo2, run: decide("undo") }] : []
-  }
   return (
-    <Dynamic component={local.as ?? "div"} data-status={local.action.status} ref={(row: HTMLElement) => { ownMenu(row, menu); setEl(row) }} {...others}>
-      {local.name}
-      {local.state}
-      <PlaceProvider value={place}><Decide store={local.store} action={local.action} icons={local.icons} before={local.before} /></PlaceProvider>
+    <div data-status={local.action.status} ref={(row) => { decideMenu(row, place, local); setEl(row) }} {...others}>
+      {local.content}
+      <PlaceProvider value={place}><Decide {...local} /></PlaceProvider>
       <TimePassed store={local.store} action={local.action} />
       <Show when={heldReason(local.action)}>{(reason) => <span class="wait-reason">{reason()}</span>}</Show>
-      {local.children}
-    </Dynamic>
+    </div>
   )
 }

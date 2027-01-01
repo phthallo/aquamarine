@@ -110,7 +110,7 @@ describe("accepting a link suggestion in the rich editor", () => {
   });
 });
 
-it("shows a mistake's whole correction in its card, and Change writes it", async () => {
+it("shows a mistake's whole correction in its card, and Apply writes it", async () => {
   const fix = "sealed by King John at Runnymede on 15 June 1215, after the barons had taken London and refused to pay for another war in France";
   const t = await edit("Trip", "", "Source", [], null, {}, null, [{ quote: "sealed in 1066", message: "The Magna Carta is from 1215.", fix }]);
   layOut(t.screen.el);
@@ -121,7 +121,7 @@ it("shows a mistake's whole correction in its card, and Change writes it", async
   row.click();
   // The button's label is cut at three lines, so the words can't be only there.
   expect(document.querySelector(".suggest-menu .sg-body")!.textContent).toContain(fix);
-  const change = [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Change")!;
+  const change = [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Apply")!;
   expect(described(change)).toBe(`“sealed in 1066” “${fix}”`);
   change.click();
   expect(source(t.screen.el).state.doc.toString()).toBe(`The Magna Carta was ${fix}.\n`);
@@ -274,7 +274,7 @@ describe("the day of a task made from the note", () => {
     dot.click();
     if (inEdit) await new Promise((r) => setTimeout(r, 100));
     if (/suggestions/.test(dot.ariaLabel!)) [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")][0].click();
-    const add = () => button("Add task") ?? button("Add event");
+    const add = () => button("Add") ?? button("Add");
     if (!add()) (button("Create task…") ?? button("Create event…"))!.click();
     if (title) {
       const field = document.querySelector<HTMLInputElement>(".suggest-menu input[aria-label=Title]")!;
@@ -310,8 +310,8 @@ describe("the day of a task made from the note", () => {
     const dot = await vi.waitFor(() => dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")), { timeout: 5000 });
     dot.click();
     // Both lines are offered: the first is the one with code.
-    if (!t.buttons().includes("Add task")) document.querySelector<HTMLButtonElement>(".suggest-menu button")!.click();
-    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Add task")!.click();
+    if (!t.buttons().includes("Add")) document.querySelector<HTMLButtonElement>(".suggest-menu button")!.click();
+    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Add")!.click();
     t.screen.dispose!();
     await vi.waitFor(() => expect(t.tasks()).toHaveLength(1));
     await new Promise((r) => setTimeout(r, 300));
@@ -368,7 +368,7 @@ describe("the day of a task made from the note", () => {
     const dot = await vi.waitFor(() => dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")), { timeout: 5000 });
     expect(names(t.screen.el)).toEqual([expect.stringMatching(/^Add task: call the landlord, /)]);
     dot.click();
-    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Add task")!.click();
+    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Add")!.click();
     await vi.waitFor(() => expect(t.body()?.replace(/\[([^\]]*)\]\(aquamarine:aquamarine\/task-[^)]*\)/, "<$1>")).toBe(table("<call the landlord> on friday")), { timeout: 5000 });
     t.screen.dispose!();
   });
@@ -397,8 +397,8 @@ describe("a line like an open task's title", () => {
   const TASK = "call sam about the lease and the keys";
   const rows: [line: string, main: string][] = [
     ["call sam on friday about the lease and the keys", "Link"],
-    ["call tim on friday about the lease and the keys", "Add task"],
-    ["call [[Tim]] on friday about the lease and the keys", "Add task"]
+    ["call tim on friday about the lease and the keys", "Add"],
+    ["call [[Tim]] on friday about the lease and the keys", "Add"]
   ];
   it.each((["Edit", "Source"] as const).flatMap((mode) => rows.map((row) => [mode, ...row] as const)))("is offered as that task only when it names nobody else: %s, %s", async (mode, line, main) => {
     // The task is due on the friday that the line names.
@@ -513,7 +513,7 @@ describe("an AI task or event whose words name a day or time", () => {
     write(t.screen.el, `${line}\n`);
     const dot = await vi.waitFor(() => { expect(t.answered()).toBeGreaterThan(0); return dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")); }, { timeout: 8000 });
     dot.click();
-    const add = await vi.waitFor(() => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Add event") ?? Promise.reject(new Error("no Add event")));
+    const add = await vi.waitFor(() => [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Add") ?? Promise.reject(new Error("no Add event")));
     add.click();
     await vi.waitFor(() => expect(t.events()).toEqual([expect.objectContaining({ starts_at: new Date(`${SAT}T${starts}`).toISOString(), ends_at: new Date(`${SAT}T${ends}`).toISOString() })]));
     t.screen.dispose!();
@@ -529,7 +529,7 @@ describe("an AI task or event whose words name a day or time", () => {
     const day = document.querySelector<HTMLInputElement>(".suggest-menu input[type=date]")!;
     day.value = SAT;
     day.dispatchEvent(new Event("change", { bubbles: true }));
-    await press("Add event");
+    await press("Add");
     await vi.waitFor(() => expect(t.events()).toEqual([expect.objectContaining({ starts_at: new Date(`${SAT}T18:00`).toISOString() })]));
     t.screen.dispose!();
   });
@@ -694,7 +694,7 @@ describe("the dot of the AI's proposals", () => {
     // Enter on the dot.
     source(t.screen.el).contentDOM.blur();
     dots(t.screen.el)[0].dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
-    expect(t.buttons()).toEqual(expect.arrayContaining(["Create note: Stretching", "Create note: Swimming", "Dismiss all"]));
+    expect(t.buttons()).toEqual(expect.arrayContaining(["Create note: Stretching", "Create note: Swimming", "Dismiss"]));
     [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Create note: Swimming")!.click();
     expect(t.buttons()).toContain("Create note");
     expect(document.querySelector(".suggest-menu")!.textContent).toContain("Swimming");
@@ -703,7 +703,7 @@ describe("the dot of the AI's proposals", () => {
     // Dismiss all goes back with one Undo.
     dots(t.screen.el)[0].click();
     dots(t.screen.el)[0].click();
-    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Dismiss all")!.click();
+    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Dismiss")!.click();
     await vi.waitFor(() => expect(dots(t.screen.el)).toEqual([]));
     const line = t.screen.el.querySelector<HTMLElement>(".suggest-line")!;
     expect(line.textContent).toBe("Dismissed 2 suggestions Undo");
