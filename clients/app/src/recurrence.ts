@@ -208,7 +208,7 @@ export interface SeriesWrites {
 }
 
 // What a new event that takes over from `occurrence` copies from it.
-const COPIED = ["title", "timezone", "all_day", "location", "meeting_url", "description", "record_refs", "tags"] as const;
+const COPIED = ["title", "timezone", "all_day", "location", "meeting_url", "description", "record_refs", "tags", "done_start"] as const;
 function copied(occurrence: CalendarEvent): Partial<CalendarEvent> {
   return Object.fromEntries(COPIED.filter((f) => occurrence[f] != null).map((f) => [f, occurrence[f]]));
 }

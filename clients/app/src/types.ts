@@ -199,6 +199,9 @@ export interface CalendarEvent {
   // event's id and the day it replaces.
   series_id?: string | null;
   original_date?: string | null;
+  // The start of the occurrence a member finished on Today (`eventDone` in
+  // today_timeline.ts).
+  done_start?: string | null;
   // IANA zone the times were entered in; null on imported events.
   timezone?: string | null;
   // When the member is reminded, in the words of `event_reminder`: "off", or
