@@ -753,7 +753,7 @@ export function DayTray(props: {
         )}</Index>
         {/* A reply to a button press has no entry of its own. */}
         <Show when={last()?.chip && !entryOf(last()) && reply()}>{(run) => <div class="tray-entry"><div class="tray-reply">{replyFor(() => last()!, run)}</div></div>}</Show>
-        <Index each={requested()}>{(m) => <Show when={m().workflow}>{(asked) => <Suspense><WorkflowLine store={props.store} nav={props.nav} id={m().id} asked={asked()} /></Suspense>}</Show>}</Index>
+        <Index each={requested()}>{(m) => <Show when={m().workflow}>{(asked) => <Suspense><WorkflowLine store={props.store} nav={props.nav} id={m().id} asked={asked()} follow /></Suspense>}</Show>}</Index>
       </div>
       <Show when={!phone() && linesOutsideJournal(page()?.body || "")}>{(n) => (
         <Button variant="link" size="sm" class="tray-more h-auto p-0" onClick={() => void openNote()}>{n()} more {n() === 1 ? "line" : "lines"} in the note</Button>

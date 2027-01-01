@@ -476,7 +476,8 @@ fn entry_read(env: &Env) -> Outcome {
         send(&made)?.same("/workflow", json!("started"))?;
         // One that joins a request which waits starts with that request's run.
         let waits = super::workflow_requests::ask(env, &plan, 0)?;
-        let answer = send(&to_read("plan the week"))?;
+        let week = to_read("plan the week");
+        let answer = send(&week)?;
         answer.same("/workflow", json!("queued"))?;
         answer.same("/workflow_run_id", json!(waits))?;
         let requests: Vec<Uuid> = env.scalar(
@@ -488,6 +489,23 @@ fn entry_read(env: &Env) -> Outcome {
         if requests != [uuid(&waits)?] {
             return Err(format!("the requests are {requests:?}"));
         }
+        // Another member who names the run takes nothing back.
+        let other = env.workspace()?;
+        other
+            .put(&format!("/journal/{waits}/taken"), json!({}))?
+            .status(200)?;
+        other
+            .delete(&format!("/journal/{waits}/workflow"))?
+            .status(204)?;
+        taken(&ws, &week)?.same("/workflow", json!("queued"))?;
+        // Stopped while it waits, it never starts.
+        let id = week["id"].as_str().unwrap_or_default();
+        ws.delete(&format!("/journal/{id}/workflow"))?.status(204)?;
+        taken(&ws, &week)?.same("/workflow", json!("answered"))?;
+        if super::workflow_requests::waits(env, &waits)? {
+            return Err("the workflow would still start".into());
+        }
+        super::workflow_requests::ask(env, &plan, 0)?;
         for n in 0..19 {
             let other = ws.create(
                 "/workflows",

@@ -10,7 +10,7 @@ import { cardsOf, nextSource, ServerUnreadable, SourceCards, sourcesOf, sourcesP
 import { Button } from "~/ui/button";
 import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { useStore } from "../../solid";
-import { causeOf } from "../../run_result";
+import { causeOf, runState } from "../../run_result";
 import { ApiError } from "../../api";
 import { attempt, deleteNote, errorText, notice } from "../../notify";
 import { noteTitle } from "../../format";
@@ -22,7 +22,7 @@ import { WorkflowTry } from "./workflow_try";
 import { Field, FormActions, LoadState, MoreMenu, NEEDS_AI, UNSAVED, UnsavedStatus, type MenuAction } from "./row";
 import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { choiceField, FilterRow } from "~/ui/filter-row";
-import { capital, dayAndTime, LevelMenu, Pane, runState, SearchBox, shortWhen, Table, usesModel, type Loaded } from "../workflows/shared";
+import { capital, dayAndTime, LevelMenu, Pane, SearchBox, shortWhen, Table, usesModel, type Loaded } from "../workflows/shared";
 import { aboutCost, lowKept, NOT_ALL_REPORTED, type Agent } from "../../agents";
 import { keyHint, keyLabels, removeWorkflowKey } from "./workflow_keys";
 import { confirm, unsavedGuard } from "../confirm";

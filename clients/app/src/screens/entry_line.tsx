@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, For, type JSX, on, Show } from "solid-js";
 import { CircleCheck, CircleHelp, FilePen, FileText, Folder, Link2, MessageSquare, Workflow } from "lucide-solid";
 import { ApiError } from "../api";
+import { askedWords, followAsked } from "../asked_run";
 import { blocksOf, isDraftAction, isSentNotification, itemLabel, sentText, summaryText } from "../ai_session";
 import type { CaptureMessage } from "../capture";
 import type { Filed } from "../filing";
@@ -120,6 +121,7 @@ export function EntryLine(props: {
   const store = useStore(props.store);
   let root!: HTMLDivElement;
   const entry = () => `entry at ${props.at}`;
+  followAsked(props.store, () => props.message?.workflow);
   const runs = () => props.fold?.runs() ?? [];
   const latest = createMemo(() => runs().flatMap((r) => r.actions).map((a) => store().ai.latest(a)));
   // Made, or made and taken back. A draft and a notification are no such row.
@@ -284,7 +286,7 @@ export function EntryLine(props: {
     if (todo) return { ...(named ?? { icon: FileText, name: todoName && itemLabel(todoName) }), state: todo };
     if (props.fold?.unread()) return { ...(named ?? { icon: MessageSquare }), state: "Not finished" };
     const workflow = props.message?.workflow;
-    if (workflow && (workflow.state === "ask" || !first)) return { icon: Workflow, name: workflow.name, state: { ask: "Not started", queued: "Waiting to start", starting: "Starting", started: "Started" }[workflow.state] };
+    if (workflow && (workflow.state === "ask" || !first)) return { icon: Workflow, name: workflow.name, state: askedWords(store(), workflow) };
     if (named) return { ...named, state: more.length ? `and ${more.length} more` : first.state || first.note };
     if (uncounted()) return { icon: CircleCheck, state: tasksAdded() };
     const [draft] = runs().flatMap((r) => store().ai.draftIds(r));
