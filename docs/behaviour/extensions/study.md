@@ -27,7 +27,7 @@ The person opens Study, presses "New course" and saves "Cell biology" with code 
 
 | Path | Shows |
 |---|---|
-| `""` | "Next two weeks" (assessments neither done nor marked, due in the next 14 days, across courses), then a section for each [term](#terms) with its courses, and "Courses" for those without a term, each with its grade so far |
+| `""` | "Next two weeks" (assessments neither done nor marked, due in the next 14 days, across courses), then a section for each [term](#terms) with its courses, and "Courses" for those without a term, each with its grade so far. The "Courses" heading is left out when nothing stands above it |
 | `term/<its dates or a course>` | The term's name and dates |
 | `new` | The course form |
 | `<course>` | The course page: grade lines, "Cards" (its decks, with "Review N" for them; nothing when it has none), "Upcoming", "Done", "Marked", "Linked from" |

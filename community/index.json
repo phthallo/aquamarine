@@ -59,9 +59,9 @@
     "name": "Study",
     "description": "A Study tab with your courses and your flashcards: each deadline as a task and each timed exam on your calendar, the score you need for your target grade, and cards from lines in your notes written as question :: answer, or pasted from an Anki export, reviewed on a spaced schedule (FSRS).",
     "author": "Aquamarine",
-    "version": "0.3.1",
+    "version": "0.3.2",
     "url": "study/",
-    "sha256": "0107b0010f2a1094be0fcf9b38315240f933b8612cb3af89b49192bb5d5078f4"
+    "sha256": "527b92890acb1d09e416b62e58a869de6ed0c370ee7bff9959a4ad2536a38d50"
   },
   {
     "id": "flashcards",
@@ -87,9 +87,9 @@
     "name": "Studio",
     "description": "For making art and writing: a library of reference images, moodboards, colour palettes you can save as a theme or export, commissions with their clients, a posting plan on your calendar, characters, and blueprints for a manuscript and practice routines.",
     "author": "Aquamarine",
-    "version": "1.1.6",
+    "version": "1.1.7",
     "url": "studio/",
-    "sha256": "0a0ed2f63e95263dbc9296f22c3c502496bcd43bd56e6a35a527898a42aab65c"
+    "sha256": "8be949f7344a70091fe3f9c0934ce4bf5dbb34b6b3cbc00ec86597be6b01d3b2"
   },
   {
     "id": "trackers",
