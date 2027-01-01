@@ -107,8 +107,6 @@
 }
 .pdf-highlights ul { margin: 0; padding: 6px; list-style: none; display: flex; flex-direction: column; gap: 2px; }
 .pdf-highlights li { display: flex; align-items: center; gap: 4px; padding: 0 4px 0 0; border-radius: var(--radius); }
-/* The chosen highlight among the others: a pressed cap with a 3:1 edge. */
-.pdf-highlights li[data-picked] { background: var(--key-pressed); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .pdf-highlight-row {
   flex: 1 1 auto;
   min-width: 0;

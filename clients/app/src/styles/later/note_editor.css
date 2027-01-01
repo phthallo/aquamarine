@@ -386,7 +386,6 @@ button.sg-chip { cursor: pointer; }
 .note-history-panes { display: grid; grid-template-columns: minmax(130px, 180px) minmax(0, 1fr); gap: 12px; min-height: 0; }
 .note-history-list { margin: 0; padding: 0; list-style: none; max-height: 60vh; overflow-y: auto; }
 .note-history-list button { width: 100%; padding: 6px 8px; border: 0; background: none; border-radius: var(--radius); text-align: left; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.note-history-list button[aria-current="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .note-history-list :is(b, .muted) { display: block; overflow-wrap: anywhere; }
 .note-history-list b, .note-history-head b { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; min-width: 0; }
 .note-history-list .muted { padding: 6px 8px; font-size: var(--text-sm); }
@@ -394,7 +393,7 @@ button.sg-chip { cursor: pointer; }
 .note-history-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: var(--btn-h); margin-bottom: 6px; font-size: var(--text-sm); }
 .note-history-head input { flex: 1 1 160px; min-width: 0; width: auto; }
 .note-history-preview { min-width: 0; max-height: 60vh; overflow-y: auto; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius); }
-@media (hover: hover) and (pointer: fine) { .note-history-list button:hover { background: var(--surface-2); } }
+@media (hover: hover) and (pointer: fine) { .note-history-list button:not([aria-current]):hover { background: var(--state-hover); } }
 @media (pointer: coarse) { .note-history-list button, .note-history-head input, .note-history .form-actions .end { min-height: 44px; } }
 @media (max-width: 600px) {
   .note-history-panes { grid-template-columns: minmax(0, 1fr); }

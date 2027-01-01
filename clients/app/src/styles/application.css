@@ -751,7 +751,11 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 .choices label:has(input:checked),
 .format-menu button[aria-pressed="true"],
 .vfilter.active,
-.steps .step.current { background: var(--key-pressed); color: var(--key-pressed-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.steps .step.current,
+.widget-body .toc a[aria-current="location"],
+.note-history-list button[aria-current="true"],
+.pdf-highlights li[data-picked],
+.icon-grid.own-icons button[aria-pressed="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 /* A tile that is a picture or a colour can't show the fill: a 2px outline. */
 .color-pick button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--ink); }
 
