@@ -98,8 +98,8 @@ export function RecordView(props: RecordViewProps) {
     <Show when={!props.source.missing()} fallback={<EmptyState size="line" title={props.source.missing()!} />}>
       <Show when={props.source.failed?.error()}>{(error) => <LoadState error={error()} retry={props.source.failed!.retry} />}</Show>
       <Show when={items().length || props.source.loading() || props.source.failed?.error() || ["calendar", "timeline"].includes(props.view.kind) || daysOfEvents(props.view)} fallback={
-        <Show when={!props.words?.trim()} fallback={<NothingMatches words={props.words} filters={props.filtered} />}>
-          <EmptyState size="line" title={props.filtered ? "Nothing matches these filters" : props.source.empty ?? `No ${props.source.name.toLowerCase()}`} />
+        <Show when={!props.words?.trim() && !props.filtered} fallback={<NothingMatches words={props.words} filters={props.filtered} />}>
+          <EmptyState size="line" title={props.source.empty ?? `No ${props.source.name.toLowerCase()}`} />
         </Show>
       }>
         <div class="view gview" data-kind={props.view.kind} data-size={props.size} data-own={props.source.titleLabel ? "" : undefined}>{body()}</div>
@@ -180,7 +180,7 @@ function Board(props: Drawn) {
   const movable = () => !!field() && props.source.movable.has(field()!.id);
   const subtitle = () => fieldOf(props.source, props.view.subtitle);
   return (
-    <Show when={field()} fallback={<EmptyState title="Pick a field to group by" />}>
+    <Show when={field()} fallback={<EmptyState size="line" title="Pick a field to group by" />}>
       <div class="vboard" style={{ "--cols": String(groups().length) }}>
         <Groups groups={groups()} class="vcol" attach={(el, g) => {
           if (!movable() || g.other) return;
@@ -280,8 +280,8 @@ function Days(props: Omit<Drawn, "size"> & { size: Layout["size"]; card: (item: 
       <Show when={props.view.source.kind === "events"}>
         <Nav unit={`${EVENT_DAYS} days`} label={fmtSpan(localDay(props.anchor), localDay(last()), props.today)} back={addDays(props.anchor, -EVENT_DAYS)} forward={addDays(props.anchor, EVENT_DAYS)} today={props.today} widget={props.widget} onAnchor={props.onAnchor} />
       </Show>
-      <Show when={field()} fallback={<EmptyState title={noDate(props.source)} />}>
-        <Show when={days().length || props.source.loading()} fallback={<p class="gview-none">Nothing in these days</p>}>
+      <Show when={field()} fallback={<EmptyState size="line" title={noDate(props.source)} />}>
+        <Show when={days().length || props.source.loading()} fallback={<EmptyState size="line" title="Nothing in these days" />}>
           <div class="vlist">
             <Paged items={days()}>{(d) => (
               <Groups groups={[d]} class="vgroup">{() => <div class="gview-rows" data-item={props.size}><Paged items={d.items}>{(item) => props.card(item, d.day)}</Paged></div>}</Groups>
@@ -369,7 +369,7 @@ function Timeline(props: Drawn) {
   return (
     <>
       <Nav unit={weeks() === 1 ? "week" : `${weeks()} weeks`} label={label()} back={addDays(first(), -7 * weeks())} forward={addDays(first(), 7 * weeks())} today={props.today} widget={props.widget} onAnchor={props.onAnchor} />
-      <Show when={start()} fallback={<EmptyState title={noDate(props.source)} />}>
+      <Show when={start()} fallback={<EmptyState size="line" title={noDate(props.source)} />}>
         <div class="gview-scroll">
           <div class="gview-lanes" style={{ "--days": String(days().length) }} role="list">
             <div class="gview-lane-head" aria-hidden="true" ref={setHead}>
@@ -396,7 +396,7 @@ function Timeline(props: Drawn) {
                 </div>
               );
             }}</Paged>
-            <Show when={!rows().length}><p class="gview-none">Nothing in these weeks</p></Show>
+            <Show when={!rows().length}><EmptyState size="line" title="Nothing in these weeks" /></Show>
           </div>
         </div>
       </Show>
@@ -425,9 +425,9 @@ function MonthGrid(props: Drawn) {
   return (
     <>
       <Nav unit="month" label={label()} back={shift(-1)} forward={shift(1)} today={props.today} widget={props.widget} onAnchor={props.onAnchor} />
-      <Show when={field()} fallback={<EmptyState title={noDate(props.source)} />}>
+      <Show when={field()} fallback={<EmptyState size="line" title={noDate(props.source)} />}>
         <Show when={!compact()} fallback={
-          <Show when={agenda().length} fallback={<p class="gview-none">Nothing this month</p>}>
+          <Show when={agenda().length} fallback={<EmptyState size="line" title="Nothing this month" />}>
             <div class="vlist">
               <For each={agenda()}>{([day, list]) => (
                 <section class="vgroup"><h2>{dayLabel(day, props.today)}<span class="count">{list.length}</span></h2>
@@ -473,7 +473,7 @@ function Chart(props: Drawn) {
   const max = () => Math.max(1, ...rows().map((r) => r.value));
   const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
   return (
-    <Show when={field()} fallback={<EmptyState title="Pick a field to count by" />}>
+    <Show when={field()} fallback={<EmptyState size="line" title="Pick a field to count by" />}>
       <figure class="gview-chart">
         <figcaption>{measure() ? `${measure()!.label} by ${field()!.label.toLowerCase()}` : `${props.source.name} by ${field()!.label.toLowerCase()}`}</figcaption>
         <ul>

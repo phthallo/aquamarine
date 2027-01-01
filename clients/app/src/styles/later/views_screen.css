@@ -3,9 +3,9 @@
 .prio.p3 { color: var(--danger); }
 /* A card is a tint on the module; inside a tinted column it takes the
    module's ground instead, so it never sits as a tint in a tint. */
-.vcard { display: flex; gap: calc(var(--space) + 2px); align-items: flex-start; padding: var(--space) calc(var(--space) + 2px); background: var(--surface); border: 1px solid transparent; border-radius: var(--radius-lg); cursor: pointer; }
-.vcol .vcard { background: var(--bg); }
-@media (hover: hover) and (pointer: fine) { .vcard:hover { background: var(--surface-2); } }
+.vcard { display: flex; gap: calc(var(--space) + 2px); align-items: flex-start; padding: var(--space) calc(var(--space) + 2px); --fill: var(--surface); background: var(--fill); border: 1px solid transparent; border-radius: var(--radius-lg); cursor: pointer; }
+.vcol .vcard { --fill: var(--bg); }
+@media (hover: hover) and (pointer: fine) { .vcard:hover { background: color-mix(in srgb, var(--ink) 6%, var(--fill)); } }
 .vcard[data-lift] { cursor: grab; }
 .vcard .check-btn { margin-top: 2px; }
 .vcard .vbody { min-width: 0; flex: 1; }
@@ -13,7 +13,7 @@
    instead of running under the chips beside it. */
 .vcard .vtitle { font-size: var(--text-base); display: flex; gap: 6px; align-items: baseline; overflow-wrap: anywhere; }
 .vcard.done .vtitle { color: var(--ink-3); text-decoration: line-through; }
-.vcard .vmeta { display: flex; gap: 8px; flex-wrap: wrap; font-size: var(--text-xs); color: var(--ink-2); margin-top: 3px; align-items: center; }
+.vcard .vmeta { display: flex; gap: 8px; flex-wrap: wrap; font-size: var(--text-xs); color: var(--ink-3); margin-top: 3px; align-items: center; }
 .vcard.compact { padding: 2px 6px; gap: 6px; border-radius: var(--radius); font-size: var(--text-xs); }
 .vcard.compact .check-btn { width: 14px; height: 14px; margin-top: 3px; }
 .vcard.compact .vtitle { font-size: var(--text-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
@@ -30,9 +30,10 @@
 .view-list .vlist .vmore { align-self: flex-start; margin: -16px 0 24px; }
 /* "Show N more" under a group's rows, in line with the titles. */
 .view-list .vlist .vgroup > .vmore { margin: 6px 0 0 calc(var(--check-size) + var(--space) + 2px); }
-.vboard { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(170px, 1fr)); gap: 10px; align-items: stretch; min-height: calc(100cqh - 230px); overflow-x: auto; }
+.vboard { display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(170px, 1fr)); gap: 8px; align-items: stretch; min-height: calc(100cqh - 230px); overflow-x: auto; }
 .vboard.days { grid-template-columns: repeat(var(--cols, 7), minmax(118px, 1fr)); }
-.vgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; align-items: start; }
+.vgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; align-items: start; }
+.vmatrix { gap: 8px; }
 .vcol .vfold { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; border-radius: var(--radius-sm); }
 .vcol .vfold:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .vcol .vfold svg { color: var(--ink-3); align-self: center; }
@@ -225,11 +226,10 @@
 [data-tile="full"] > .widget-body .compact-views .vlist .vgroup { margin-bottom: 0; }
 .compact-views { padding: 6px 8px; }
 .compact-views .vfilter { margin: 0 0 6px; }
-.vfilter-toggle { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 6px; padding: 2px 6px; border: 0; border-radius: var(--radius); background: none; color: var(--ink-3); font: inherit; font-size: var(--text-xs); cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .vfilter-toggle:hover { color: var(--ink); background: var(--state-hover); } }
-.vfilter-toggle.on { color: var(--accent-text); }
-.vfilter-toggle .chev { transition: transform var(--t-state) var(--ease-out); }
-.vfilter-toggle[aria-expanded="false"] .chev { transform: rotate(-90deg); }
+/* As high as the choices beside it. */
+.vfilter > .search-field { flex: 1 1 140px; width: auto; max-width: 240px; height: auto; border-block-width: 0; }
+.vfilter > .search-field > input { max-width: none; padding: 0; }
+@container (max-width: 559.98px) { .vfilter > .search-field { grid-column: 1 / -1; max-width: none; } }
 .left-for-later { font-size: var(--text-sm); }
 .left-for-later ul { list-style: none; margin: 0; padding: 0; }
 .left-for-later li { padding: 2px 0; overflow-wrap: anywhere; }
@@ -269,9 +269,7 @@
 }
 @media (min-width: 768px) and (min-height: 500.02px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {
   @container pane (width < 341px) {
-  .page.lists-page .vfilter > :is(input, select) { flex: 1 1 100%; min-width: 0; max-width: none; width: 100%; }
-  /* One line: the header's New task is the action. */
-  .page.lists-page .empty-state :is(.empty-state-art, .empty-state-text > :not(.empty-state-title)) { display: none; }
+  .page.lists-page .vfilter > :is(.search-field, input, select) { flex: 1 1 100%; min-width: 0; max-width: none; width: 100%; }
 }
 }
 @media (min-width: 768px) and (min-height: 500.02px), (min-width: 768px) and (pointer: fine), (min-width: 768px) and (pointer: none) {

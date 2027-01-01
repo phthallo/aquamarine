@@ -86,7 +86,7 @@ Within a group, cards are ordered by day, then scheduled time, then position. Th
 
 **Grid.** One column per active project in project order, then "No project". Only unfinished tasks. A task made here starts in that project (none in "No project"). Each column accepts drops, which change the project.
 
-**Planner.** Seven day columns starting at the first day shown (today at first), each headed with the weekday and date. The header shows the range, for example "Today to 18 Nov", with "Back", "Today" and "Forward". Every task whose day falls in the week is shown, finished or not. A task made here is due that day. Each column accepts drops, which move the task to that day.
+**Planner.** Seven day columns starting at the first day shown (today at first), each headed with the weekday and date. The header shows the range, for example "12 – 18 Nov", with "Back", "Today" and "Forward". Every task whose day falls in the week is shown, finished or not. A task made here is due that day. Each column accepts drops, which move the task to that day.
 
 **Skyline.** Five columns: "Today" (today and overdue), "This week", "This month", "This year" and "Someday" (later years and no date). Only unfinished tasks. A task made here is due today, tomorrow, the first day of next week, the first day of next month (none in December, so it gets no date), or no date, in that order. No column accepts drops.
 

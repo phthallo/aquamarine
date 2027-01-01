@@ -27,7 +27,7 @@ import { BOX_VIEWS, VIEWS, SHOWS_DONE, isViewId, applyMove, recentlyDone, TaskVi
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterClock, filterCount, filterTasks, onlyProject, ownedTasks, tagNames, taskOwner, typedText, keepTypedText, FilterBar, inProject, withUnread, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { isClosed } from "../task_status";
 import { Segmented } from "~/ui/segmented";
-import { Archive, CalendarClock, ChevronDown, Download, FolderPlus, LayoutGrid, List, ListFilter, MessageSquare, Plus, Repeat, RotateCcw, SlidersHorizontal, UserRound, Users } from "lucide-solid";
+import { Archive, CalendarClock, Download, FolderPlus, LayoutGrid, List, ListFilter, MessageSquare, Plus, Repeat, RotateCcw, SlidersHorizontal, UserRound, Users } from "lucide-solid";
 import { DropdownMenuCheckboxItem, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "~/ui/dropdown-menu";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { ViewPicker } from "~/ui/view-picker";
@@ -63,7 +63,7 @@ export interface TaskViewsOptions {
   own?: boolean;
   opened?: string | undefined;
   // Given by a pane whose settings menu opens the filters: the bar shows
-  // while true, and the compact Filters toggle is left out.
+  // while true.
   showFilter?: boolean;
 }
 
@@ -310,13 +310,6 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
       </Show>
       <Panel>
       <Show when={!savedId()} fallback={<OpenView store={props.store} nav={props.nav} id={savedId()!} slot={slot()} />}>
-      <Show when={props.compact && props.showFilter === undefined}>
-        <button class={filterActive(filter()) ? "vfilter-toggle on" : "vfilter-toggle"} type="button" aria-expanded={showFilter() ? "true" : "false"} onClick={toggleFilter}>
-          <ListFilter size={16} />
-          <span>{filterCount(filter()) ? `Filters ${filterCount(filter())}` : "Filters"}</span>
-          <ChevronDown size={12} class="chev" />
-        </button>
-      </Show>
       <Show when={showFilter()}>
         <FilterBar filter={filter()} projects={projects()} tags={tagNames(tasks()).filter((name) => !store().heldTags.has(name))} onChange={setFilter} field={(el) => { searchField = el; }} />
       </Show>
@@ -332,9 +325,8 @@ export function TaskViews(props: { store: Store; nav: Nav; initial?: string | un
         <EmptyState size="line" title="No tasks are yours or unassigned" action={<Button variant="link" size="sm" onClick={() => setOwner("everyone")}>Show everyone's</Button>} />
       </Show>
       <Show when={props.own || allTasks().length > 0 || proposals().length > 0} fallback={
-        <EmptyState title="No tasks yet" action={<Button size="sm" variant="outline" onClick={() => newTask({})}>New task</Button>}>
-          Tasks you add here, or write as <code>- [ ]</code> in a note, show up in this list.
-        </EmptyState>
+        // A pane has no header with New task.
+        <EmptyState size="line" title="No tasks yet" action={props.compact && <Button variant="link" size="sm" onClick={() => newTask({})}>New task</Button>} />
       }>
       <TaskView
         ref={selection.attach}

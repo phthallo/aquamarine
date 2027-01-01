@@ -4,8 +4,10 @@ import type { AiAction, Autoplan, AutoplanPlacement, AutoplanUnplaced } from "..
 import type { Verb } from "../ai_session";
 import { ChangeSet } from "~/ui/change-set";
 import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
+import { Facts } from "~/ui/facts";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
-import { fmtDay, fmtTime, fmtWeekday } from "../format";
+import { fmtDay, fmtTimeSpan, fmtWeekday } from "../format";
 import { attempt, notice, undoNote } from "../notify";
 import { dayOf, validTimezone } from "../zone";
 import { addDays } from "../calendar";
@@ -49,10 +51,10 @@ export async function resetDaySheet(store: Store) {
   const first = await ask(realistic.on());
   if (!first) return;
   const day = (p: AutoplanPlacement) => fmtWeekday(new Date(`${dayOf(new Date(p.scheduled_at), tz)}T12:00`));
-  const time = (p: AutoplanPlacement) => `${day(p)} ${fmtTime(p.scheduled_at, store.timeFormat, tz)} – ${fmtTime(placementEnd(p), store.timeFormat, tz)}`;
+  const time = (p: AutoplanPlacement) => `${day(p)} ${fmtTimeSpan(p.scheduled_at, placementEnd(p), store.timeFormat, tz)}`;
   const due = (p: AutoplanPlacement) => {
     const on = store.tasks.get(p.id)?.due_on;
-    return [givenLine(store, p), on ? `due ${fmtDay(on, today)}` : null].filter(Boolean).join(", ") || null;
+    return <Facts of={[givenLine(store, p), on && `due ${fmtDay(on, today)}`]} />;
   };
 
   await openDialog((close) => {
@@ -109,7 +111,7 @@ export async function resetDaySheet(store: Store) {
       const n = current.placements.length;
       return n
         ? <ChangeSet label={`Move ${plural(n, "overdue task")}`} actions={rows} item={item} decide={decide} busy={busy()} inDialog />
-        : <p class="muted">No task fits the free time.</p>;
+        : <EmptyState size="line" title="No task fits the free time." />;
     };
     return (
       <Dialog open onOpenChange={(next) => { if (!next) close(); }}>

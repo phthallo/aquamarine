@@ -19,6 +19,7 @@ import { useBox, useTileSize, atMost, type TileSize } from "~/ui/responsive";
 import { fitsMonthOfCards } from "../../screens/month_fit";
 import { Field } from "../../screens/shared_fields";
 import { confirm } from "../../screens/confirm";
+import { LoadState } from "../../screens/load_state";
 import { attempt, notice } from "../../notify";
 import { fmtRelative } from "../../format";
 import { todayOf } from "../../needs";
@@ -39,6 +40,8 @@ import { NAME_MAX, createView, deleteView, duplicateView, feedable, type ViewPat
 import { defaultsFor } from "./defaults";
 import { sameSource, type Layout, type SavedView, type ViewKind, type ViewSource } from "./types";
 import { Facts } from "~/ui/facts";
+import { RecordRow } from "~/ui/record-row";
+import { KIND_ICONS } from "./kinds";
 
 // A saved view's tab (`view/<id>`) and the list of them (`view`). The
 // heading holds one Display menu with the kind and its settings (option C
@@ -52,7 +55,7 @@ export function savedViewScreen(store: Store, nav: Nav, id: string) {
 }
 
 export function savedViewsScreen(store: Store, nav: Nav) {
-  return mountScreen(() => <SavedViewsIndex store={store} nav={nav} />, "page saved-views-page");
+  return mountScreen(() => <SavedViewsIndex store={store} nav={nav} />, "page wide");
 }
 
 function SavedViewPage(props: { store: Store; nav: Nav; id: string }) {
@@ -229,7 +232,7 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
       <PopoverContent class="gview-display" data-view={props.pane ? undefined : props.view.id} trapFocus onCloseAutoFocus={() => props.panel.closed()}>
         <div class="gview-kinds" role="radiogroup" aria-label="Show as">
           <Index each={KIND_OPTIONS}>{(k) => (
-            <button type="button" role="radio" aria-checked={props.view.kind === k().id} class={props.view.kind === k().id ? "on" : ""} onClick={() => set({ kind: k().id as ViewKind })}>
+            <button type="button" role="radio" aria-checked={props.view.kind === k().id} onClick={() => set({ kind: k().id as ViewKind })}>
               {(() => { const Icon = k().icon; return <Icon size={16} aria-hidden="true" />; })()}
               <span>{k().name}</span>
             </button>
@@ -341,7 +344,7 @@ export function feedDialog(store: Store, view: SavedView) {
       <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
         <DialogContent class="gview-dialog">
           <DialogTitle>Calendar feed</DialogTitle>
-          <Show when={!feeds.loading || made()} fallback={<p class="muted">Loading</p>}>
+          <Show when={made() || (!feeds.loading && !feeds.error)} fallback={<LoadState error={feeds.error?.message} retry={() => void refetch()} />}>
             <Show when={feed()} fallback={
               <div class="form-actions"><Button class="end" disabled={busy() || store.offline} onClick={make}>Make feed link</Button></div>
             }>
@@ -459,12 +462,9 @@ export function SavedViewWidget(props: WidgetProps) {
         <Show when={views().length} fallback={
           <Show when={props.config.view_id} fallback={empty("No saved views")}><NoView store={props.store}>{empty}</NoView></Show>
         }>
-          <ul class="gview-index" aria-label="Show a saved view">
-            <For each={views()}>{(v) => {
-              const kind = KIND_OPTIONS.find((k) => k.id === v.kind)!;
-              return <li><button type="button" onClick={() => pick(v.id)}><kind.icon size={16} aria-hidden="true" /><span class="name">{v.name}</span></button></li>;
-            }}</For>
-          </ul>
+          <div role="group" aria-label="Show a saved view">
+            <For each={views()}>{(v) => <RecordRow icon={KIND_ICONS[v.kind]} title={v.name} onClick={() => pick(v.id)} />}</For>
+          </div>
         </Show>
       }>
         {(v) => <ViewBody store={props.store} nav={props.nav} view={v()} compact headSlot={props.head} size={size} local={{ patch, set: change }} />}
@@ -484,23 +484,15 @@ function SavedViewsIndex(props: { store: Store; nav: Nav }) {
     <>
       <header>
         <h1 class="repeats-bar">Saved views</h1>
-        <div class="actions"><Button size="sm" onClick={add}><Plus size={16} aria-hidden="true" />New view</Button></div>
+        <div class="actions"><OverflowMenu actions={[{ label: "New view", icon: Plus, primary: true, run: () => void add() }]} /></div>
       </header>
-      <Show when={views().length} fallback={<EmptyState title="No saved views" action={<Button size="sm" variant="outline" onClick={add}>New view</Button>} />}>
-        <ul class="gview-index">
-          <For each={views()}>{(v) => {
-            const kind = KIND_OPTIONS.find((k) => k.id === v.kind)!;
-            return (
-              <li>
-                <button type="button" onClick={() => props.nav.open(`view/${v.id}`)}>
-                  <kind.icon size={16} aria-hidden="true" />
-                  <span class="name">{v.name}</span>
-                  <span class="muted"><Facts of={[sourceName(props.store, v.source), kind.name]} /></span>
-                </button>
-              </li>
-            );
-          }}</For>
-        </ul>
+      <Show when={views().length} fallback={<EmptyState size="line" title="No saved views" />}>
+        <div role="group" aria-label="Saved views">
+          <For each={views()}>{(v) => (
+            <RecordRow icon={KIND_ICONS[v.kind]} title={v.name} when={<Facts of={[sourceName(props.store, v.source), KIND_OPTIONS.find((k) => k.id === v.kind)!.name]} />}
+              onClick={() => props.nav.open(`view/${v.id}`)} />
+          )}</For>
+        </div>
       </Show>
     </>
   );
