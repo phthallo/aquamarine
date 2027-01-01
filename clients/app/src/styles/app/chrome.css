@@ -242,7 +242,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
    so the menu may grow to the room the popper has below the button. */
 .workspace-menu { display: flex; flex-direction: column; width: 260px; max-height: min(calc(var(--kb-popper-content-available-height, 100vh) - 8px), max(60vh, 400px)); padding: 6px; }
 .workspace-switcher { display: flex; flex-direction: column; min-height: 0; }
-.workspace-filter { flex: none; min-height: 32px; margin-bottom: 4px; }
+.workspace-filter { flex: none; margin-bottom: 4px; }
 .workspace-switcher .workspace-list { min-height: 0; overflow-y: auto; }
 :root .workspace-sheet { grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
 .workspace-group { padding: 6px var(--space) 2px; font-size: var(--text-xs); font-weight: 600; color: var(--ink-3); }

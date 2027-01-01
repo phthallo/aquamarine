@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { IconButton } from "~/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
 import { NARROW, useMedia } from "~/ui/responsive";
+import { SearchField } from "~/ui/search-field";
 import type { Store } from "../store";
 import { useStore } from "../solid";
 import { editedAt, fmtRelative, noteTitle } from "../format";
@@ -136,18 +137,16 @@ export function AddPicker(props: { store: Store; kind: Exclude<AddKind, "link">;
     <AddFrame spot={props.spot} label={PLACEHOLDER[props.kind]} onClose={props.onClose}>
       <div class="canvas-add-head">
         <IconButton label="Back to kinds" onClick={props.onBack}><ChevronLeft size={16} /></IconButton>
-        <input
-          type="search"
-          enterkeyhint="search"
+        <SearchField
           placeholder={PLACEHOLDER[props.kind]}
-          aria-label={PLACEHOLDER[props.kind]}
+          label={PLACEHOLDER[props.kind]}
           role="combobox"
           aria-expanded="true"
           aria-controls="canvas-add-list"
           aria-autocomplete="list"
           aria-activedescendant={items().length ? `canvas-add-${index()}` : undefined}
           value={query()}
-          onInput={(e) => { setQuery(e.currentTarget.value); setIndex(0); }}
+          onValue={(words) => { setQuery(words); setIndex(0); }}
           onKeyDown={(e) => {
             if (e.key === "ArrowDown") { e.preventDefault(); move(Math.max(0, Math.min(items().length - 1, index() + 1))); }
             else if (e.key === "ArrowUp") { e.preventDefault(); move(Math.max(0, index() - 1)); }
