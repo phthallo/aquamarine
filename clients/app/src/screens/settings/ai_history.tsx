@@ -7,6 +7,7 @@ import { confirm } from "../confirm";
 import { AiRunView } from "../ai_bar";
 import { LoadState, MoreMenu, PAGE_SIZE, useLoad, usePaging } from "./row";
 import { Facts } from "~/ui/facts";
+import { SearchField } from "~/ui/search-field";
 
 // Past this many conversations, a search box filters them by what was asked.
 const SEARCH_FROM = 10;
@@ -111,7 +112,7 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
       <Show when={!loaded()}><LoadState error={error()} retry={load} /></Show>
       <Show when={list().length} fallback={<Show when={loaded()}><p class="muted">No conversations yet</p></Show>}>
         <Show when={list().length > SEARCH_FROM}>
-          <input type="search" enterkeyhint="search" class="history-search" placeholder="Search conversations" aria-label="Search conversations" value={query()} onInput={(e) => { setQuery(e.currentTarget.value); paging.setPage(0); }} />
+          <SearchField class="history-search" label="Search conversations" placeholder="Search conversations" value={query()} onValue={(words) => { setQuery(words); paging.setPage(0); }} />
         </Show>
         <Show when={!found().length}><p class="muted">No conversation matches</p></Show>
         <For each={paging.shown()}>{(c, i) => (

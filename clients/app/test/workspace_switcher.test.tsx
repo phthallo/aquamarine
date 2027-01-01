@@ -36,7 +36,7 @@ describe("the workspace switcher", () => {
   it("filters a long list as you type, and picks with the arrow keys and Enter", async () => {
     const { store, dispose } = await mount(NAMES);
     const switched = vi.spyOn(store, "switchWorkspace").mockResolvedValue(undefined);
-    const filter = menu().querySelector<HTMLInputElement>("input.workspace-filter")!;
+    const filter = menu().querySelector<HTMLInputElement>(".workspace-filter input")!;
     await vi.waitFor(() => expect(document.activeElement).toBe(filter));
     expect(groups()).toEqual(["Recent", "Other workspaces"]);
 
@@ -101,7 +101,7 @@ describe("the workspace switcher", () => {
   it("shows every other workspace in place from the Show all row, by keyboard or click", async () => {
     for (const how of ["keyboard", "click"]) {
       const { dispose } = await mount(NAMES);
-      const filter = menu().querySelector<HTMLInputElement>("input.workspace-filter")!;
+      const filter = menu().querySelector<HTMLInputElement>(".workspace-filter input")!;
       const key = (k: string) => filter.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
       const more = menu().querySelector<HTMLElement>(".workspace-more")!;
       if (how === "click") more.click();
