@@ -11,6 +11,7 @@ import { todayOf } from "../needs";
 import { conversationOf, draftOf, flowOf, follow, leaveOpen, loadConversation, online, RECHECK_MS, saveDraft, sentTo, setDraft, showCard, signedOut, startSend, takeOver, titleOf, undoSend } from "../reply_send";
 import { Pencil } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { Facts } from "~/ui/facts";
 import { IconButton } from "~/ui/icon-button";
 import { sourceLine } from "~/ui/task-source";
 
@@ -211,7 +212,7 @@ export default function ReplyCard(props: {
         <p class="needs-from">{props.from}</p>
         <p class="reply-title">{title()}</p>
         {props.project}
-        <Show when={thread()?.address}>{(address) => <p class="reply-by reply-to" data-untrusted="true">{[address(), thread()!.subject].filter(Boolean).join(" · ")}</p>}</Show>
+        <Show when={thread()?.address}>{(address) => <p class="reply-by reply-to" data-untrusted="true"><Facts of={[address(), thread()!.subject]} /></p>}</Show>
         <Show when={thread()} fallback={<Show when={talk()?.loading}><p class="reply-by">Loading the conversation…</p></Show>}>
           {(t) => <Messages store={props.store} thread={t()} from={newerFrom()} />}
         </Show>

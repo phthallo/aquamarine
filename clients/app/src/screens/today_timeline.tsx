@@ -695,7 +695,7 @@ function TodayTimeline(props: { store: Store; nav: Nav; dismissed: ReadonlySet<s
               const [moving, setMoving] = createSignal(false);
               const about = () => <>
                 <div class="tl-meta">
-                  <Show when={r().task.due_on}>{(due) => <span class="tl-due"><Flag size={12} aria-hidden="true" />Due {fmtDay(due(), today())}</span>}</Show>
+                  <Show when={r().task.due_on}>{(due) => <span class="tl-due"><Flag size={16} aria-hidden="true" />due {fmtDay(due(), today())}</span>}</Show>
                   <Show when={blockedMeta(r().task, (id) => store().tasks.get(id))}>{(text) => <span>{text()}</span>}</Show>
                   <Show when={workingMeta(r().task.id)}>{(text) => <span>{text()}</span>}</Show>
                 </div>

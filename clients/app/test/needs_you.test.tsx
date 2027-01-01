@@ -581,7 +581,7 @@ describe("Needs you with agents and the Reviewer", () => {
     const buttons = (id: string) => [...card(id)!.querySelectorAll("button")].map((b) => b.textContent);
     const row = (title: string) => rows().find((r) => r.textContent!.startsWith(title));
     await show("Venue walkthrough");
-    expect(card("t1")!.querySelector(".needs-why")!.textContent).toMatch(/^Moved 4 times · due /);
+    expect(card("t1")!.querySelector(".needs-why")!.textContent).toMatch(/^Moved 4 times due /);
     expect(buttons("t1")).toEqual(["Venue walkthrough", "Split", "Give to agent", "Drop", "Keep"]);
     // Two runs' sets, the MCP change, and the four stuck tasks.
     expect(needsCount(store)).toBe(7);
