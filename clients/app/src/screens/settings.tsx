@@ -405,7 +405,7 @@ function SectionList(props: { pick: (e: MouseEvent, name: SettingsTab) => void }
     <nav class="settings-list" aria-label="Settings sections">
       <For each={SETTINGS_GROUPS}>{(group) => (
         <div class="settings-list-group">
-          <h2 class="settings-list-heading">{group.name}</h2>
+          <h2 class="settings-list-heading group-label">{group.name}</h2>
           <ul>
             <For each={group.tabs}>{(name) => (
               <li>
@@ -512,7 +512,7 @@ export function Settings(props: { store: Store; extension?: string | undefined; 
           <div class="settings-tabs" role="tablist" aria-label="Settings sections" aria-orientation="vertical" onKeyDown={onKey}>
             <For each={SETTINGS_GROUPS}>{(group) => (
               <div class="settings-tab-group" role="presentation">
-                <div class="settings-tab-heading" aria-hidden="true">{group.name}</div>
+                <div class="settings-tab-heading group-label" aria-hidden="true">{group.name}</div>
                 <For each={group.tabs}>{(name) => (
                   <button
                     type="button" role="tab" data-bold={name} id={`settings-tab-${settingsTabSlug(name)}`} aria-controls="settings-panel"

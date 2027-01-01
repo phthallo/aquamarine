@@ -173,7 +173,7 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
         <Row label="Preset" hint="Styles also change the font or frame colour." block>
           <For each={GROUPS}>{(g) => (
             <div class="preset-group">
-              <span class="preset-group-label" id={`preset-group-${g.label}`}>{g.label}</span>
+              <span class="preset-group-label group-label" id={`preset-group-${g.label}`}>{g.label}</span>
               <div class="preset-grid" role="group" aria-labelledby={`preset-group-${g.label}`}>
                 <For each={g.families}>{(f) => (
                   <PresetButton
