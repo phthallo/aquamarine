@@ -75,7 +75,7 @@
 .channel-newer { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); box-shadow: var(--shadow); }
 
 .message { display: grid; flex: none; grid-template-columns: 36px minmax(0, 1fr); gap: 0 12px; padding: 8px 12px; border-radius: var(--radius-lg); }
-@media (hover: hover) and (pointer: fine) { .channel-body .message:not([data-open]):hover { background: var(--surface); } }
+@media (hover: hover) and (pointer: fine) { .channel-body .message:not([data-open]):hover { background: var(--state-hover); } }
 /* In e-ink the open message is bold as what is selected, but its text isn't. */
 .message-main { min-width: 0; line-height: var(--text-line); font-weight: 400; }
 .message-main > header { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
@@ -104,7 +104,7 @@
 .message-column { flex: none; color: var(--ink-3); }
 .message-replies { display: flex; align-items: baseline; gap: 8px; min-height: 28px; margin-top: 4px; padding: 4px 0; border: 0; background: none; color: var(--ink-3); font: inherit; font-size: var(--text-sm); cursor: pointer; }
 .message-replies > b { font-size: var(--text-base); font-weight: 600; color: var(--accent-text); }
-.message-replies:hover > b { text-decoration: underline; }
+@media (hover: hover) { .message-replies:hover > b, .thread-task .open-task:hover { text-decoration: underline; } }
 .message.unsent .message-text { color: var(--ink-2); }
 
 .channel-thread > .ask-standing { flex: 0 1 auto; min-height: 64px; max-height: 30%; overflow-y: auto; padding: 0 20px 8px; line-height: var(--text-line); }
@@ -140,7 +140,6 @@
 .thread-task { flex: none; padding: 0 20px 8px; }
 .thread-task > h3 { overflow-wrap: anywhere; }
 .thread-task .open-task { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.thread-task .open-task:hover { text-decoration: underline; }
 .thread-fields { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .thread-fields > .member-picker { max-width: 100%; }
 .thread-task > .claim { margin-top: 8px; font-size: var(--text-sm); }

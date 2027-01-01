@@ -25,7 +25,7 @@
 .workflows-name > .workflows-under { display: none; }
 .workflows-attention { color: var(--ink-2); }
 .workflows-attention > button { min-height: 24px; margin-left: 8px; font-size: inherit; font-weight: 400; color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
-.workflows-attention > button:hover { text-decoration-color: currentColor; }
+@media (hover: hover) { .workflows-attention > button:hover { text-decoration-color: currentColor; } }
 .workflows-table .gview-open { display: inline-flex; align-items: center; min-height: 24px; }
 .workflows-failed { min-height: 24px; margin-left: -1px; font-size: inherit; font-weight: inherit; text-align: left; white-space: normal; }
 .workflows-result > span > .workflows-failed { justify-content: flex-start; gap: 0; max-width: 100%; white-space: nowrap; }
@@ -45,7 +45,10 @@
 .workflows-result > span:has(> .workflows-failed) { overflow: visible; }
 .workflows-row.off :is(td, .gview-open) { color: var(--ink-3); }
 /* A row's fill starts 8px before its text, which lines up with the page title. */
-.workflows-table tbody tr:hover > :first-child { box-shadow: -8px 0 var(--surface); }
+@media (hover: hover) {
+  .workflows-table tbody tr:hover { background: var(--state-hover); }
+  .workflows-table tbody tr:hover > :first-child { box-shadow: -8px 0 var(--state-hover); }
+}
 /* The page scrolls the list, not .ext-table, so the column heads can stick.
    A collapsed border stays behind when its cell sticks, so the line is a shadow. */
 .workflows-list .ext-table { overflow: visible; }
