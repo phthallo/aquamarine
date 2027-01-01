@@ -22,6 +22,24 @@ button.uc-result-name { cursor: pointer; }
 .uc-result[data-tone="off"] .uc-result-words { text-decoration: line-through; }
 .uc-result[data-tone="ask"] .uc-result-words { color: var(--ink); font-size: var(--text-base); font-weight: 600; }
 .uc-result-act { flex: none; line-height: inherit; }
+.uc-result > .ai-decide { flex: none; }
+/* Its buttons, on the first line, don't make that line higher. */
+.uc-result > .ai-decide:has(> .accept) { margin-block: 2px; }
+.uc-result > .ai-args { margin: 6px 0 2px 26px; flex: 1 0 calc(100% - 26px); min-width: 0; }
+.uc-result > .ai-view-row { flex: 1 0 100%; min-width: 0; margin-top: 8px; }
+.uc-result .ai-more { height: auto; padding: 0; }
+@container uc-rows (max-width: 430px) {
+  .uc-result > .ai-decide:has(> .accept) { flex-basis: 100%; margin: 8px 0 2px 26px; }
+  .uc-result > .ai-decide[data-passed] { margin-inline-start: calc(25px - var(--btn-pad-sm)); }
+}
+/* Answers to choose from: a line parts them, as they are one decision. */
+.uc-choices { padding: 0; overflow: hidden; }
+.uc-choices > li + li { border-top: 1px solid color-mix(in srgb, var(--ink) 12%, transparent); }
+.uc-choices button { display: block; width: 100%; min-height: 36px; padding: 8px var(--uc-result-pad); border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: var(--text-base); text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+.uc-choices button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.uc-choices button:disabled { color: var(--ink-3); cursor: default; }
+.uc-result-foot > .uc-foot { flex: 1; }
+.uc-result-foot:has(> .uc-foot) { margin-top: 8px; }
 .uc-result-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; min-height: var(--uc-result-key); margin-top: 2px; }
 .uc-result-toggle { display: grid; place-items: center; width: var(--uc-result-key); height: var(--uc-result-key); margin-inline: auto 6px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .uc-result-toggle > svg { flex: none; }
@@ -44,7 +62,7 @@ button.uc-result-name { cursor: pointer; }
 @media (hover: hover) and (pointer: fine) {
   button.uc-result-name:hover { text-decoration: underline; }
   .uc-result-act.link:hover { color: var(--ink); }
-  .uc-result-toggle:hover { background: var(--state-hover); }
+  :is(.uc-result-toggle, .uc-choices button:enabled):hover { background: var(--state-hover); }
 }
 @media (pointer: coarse) {
   :is(.uc-results, .uc-result-list) { --uc-result-key: 44px; }
@@ -52,7 +70,9 @@ button.uc-result-name { cursor: pointer; }
      an area of 44px that stays within the row. */
   .uc-result { min-height: 56px; }
   button.uc-result-name::after { content: ""; position: absolute; inset: 0; }
-  .uc-result-body > :nth-child(n + 3) { position: relative; z-index: 1; }
+  :is(.uc-result > :not(svg, .uc-tick, .uc-result-body), .uc-result-body > :nth-child(n + 3), .uc-result-state > button) { position: relative; z-index: 1; }
+  .uc-result > .uc-tick::before { z-index: 1; }
+  .uc-choices button, .uc-result .ai-more { min-height: 44px; }
   .uc-result-act.link { z-index: 1; min-width: 44px; min-height: 44px; margin: -12px calc(-1 * var(--uc-result-pad)) -12px 0; padding-inline: 8px var(--uc-result-pad); }
   .uc-result-foot { margin-top: 0; }
   .uc-result-foot > .link { min-width: 44px; min-height: 44px; justify-content: flex-start; }

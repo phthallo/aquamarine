@@ -61,7 +61,7 @@ import { timePassed } from "../event_times";
 import { ownTitle } from "../own_changes";
 import { TimePassed } from "~/ui/proposal-row";
 import { heldReason } from "~/ui/proposal-item";
-import { ResultList } from "~/ui/result-row";
+import { Choices, ResultList } from "~/ui/result-row";
 import { ChangeRow, eventBefore } from "./change_rows";
 import type { Words } from "./entry_rows";
 import { CARD, createPlace, flash, holderOf, isDrawn, placesMoved, questionKey, TALK, talkCards } from "../one_place";
@@ -1277,11 +1277,9 @@ function Asked(props: { store: Store; question: RemoteQuestion; go: Pick<Nav, "g
       <Show when={about?.shared}><p class="needs-why">Everyone here can read your answer.</p></Show>
       <Show when={!said() && gone()}>{(why) => <p class="needs-why" role="alert">{why()}</p>}</Show>
       <Show when={!said() && !gone() && reply.unsaved()}>{(full) => <p class="needs-why" role="alert">Not saved. {full().why}<Show when={full().page}>{(page) => <>{" "}<Button variant="link" onClick={() => props.go.go(`page/${page()}`)}>Open it</Button></>}</Show></p>}</Show>
+      <Show when={!gone() && options?.length}><Choices label={title} disabled={busy()} of={options.map((option, i) => ({ label: option, run: () => void send(option), key: i ? undefined : "a" }))} /></Show>
       <div class="needs-actions">
         <Show when={!gone()} fallback={<Button variant="outline" size="sm" onClick={() => { reply.drop(); dropRemoteQuestion(id); }}>Discard</Button>}>
-          <For each={options}>{(option, i) => (
-            <Button variant="outline" size="sm" disabled={busy()} data-key={i() === 0 ? "a" : undefined} onClick={() => send(option)}>{option}</Button>
-          )}</For>
           <Button variant="ghost" size="sm" data-key="e" hidden={!needs.compact()} onClick={props.open}>Reply</Button>
           <Button variant="ghost" size="sm" disabled={busy()} data-key="d" aria-describedby={questionId} onClick={dismiss}>Dismiss</Button>
         </Show>

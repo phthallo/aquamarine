@@ -83,7 +83,14 @@ export function ResultRow(given: ResultRowProps) {
 }
 
 // Rows on their own, where nothing closes them.
-export const ResultList = (props: { children?: JSX.Element }) => <ul class="uc-result-list">{props.children}</ul>
+export const ResultList = (props: { children?: JSX.Element; ref?: ((el: HTMLUListElement) => void) | undefined }) => <ul class="uc-result-list" ref={props.ref}>{props.children}</ul>
+
+// The answers to choose from, one row for each: a press sends it.
+export const Choices = (props: { label: string; disabled?: boolean | undefined; of: { label: string; run: () => void; key?: string | undefined }[] }) => (
+  <ul class="uc-result-list uc-choices" aria-label={props.label}>
+    <For each={props.of}>{(choice) => <li><button type="button" disabled={props.disabled} data-key={choice.key} onClick={() => choice.run()}>{choice.label}</button></li>}</For>
+  </ul>
+)
 
 // Rows with what stands under them, which one button closes to a line of its
 // icon, name and state, and opens again. It is the same button in both, so the
