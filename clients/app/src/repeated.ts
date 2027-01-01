@@ -66,12 +66,22 @@ function knownOf(store: Store, action: AiAction): Set<string> {
 // ready for you to accept". It would stay and be wrong once they are decided.
 const WAITS = /^(?:(?:the|these|those|your|both|all|one|two|three|four|five|six|seven|eight|nine|ten|\d+|new|proposed|suggested|of) )*(?:changes?|tasks?|events?|notes?|suggestions?|edits?) (?:are|is) (?:(?:ready|waiting|below) )+(?:for (?:you|your (?:review|approval|ok|yes)) )?(?:to (?:accept|add|apply|approve|confirm|review|check|dismiss|or|and| )+)?$/;
 
+const waits = (text: string) => WAITS.test(`${wordsOf(text).join(" ")} `);
+
 // Each part between two "and"s is about one change, so that a day of one is
 // not read as that of another.
-const repeats = (sentence: string, known: Set<string>[]) => WAITS.test(`${wordsOf(sentence).join(" ")} `) ||
-  TELLS.test(`${wordsOf(sentence).join(" ")} `) && /^[\p{L}\p{N}\s.,;:!'’‘"“”()*`–—-]+$/u.test(sentence)
-  && known.some((of) => wordsOf(sentence).some((word) => PROPOSES.includes(word) || of.has(word) && !PLAIN.has(word)))
-  && sentence.split(/,|;|\band\b/i).every((part) => known.some((of) => wordsOf(part).every((word) => of.has(word))));
+const named = (text: string, known: Set<string>[]) => /^[\p{L}\p{N}\s.,;:!'’‘"“”()*`–—-]*$/u.test(text)
+  && text.split(/,|;|\band\b/i).every((part) => known.some((of) => wordsOf(part).every((word) => of.has(word))));
+
+function repeats(sentence: string, known: Set<string>[]): boolean {
+  if (waits(sentence)) return true;
+  // "Two tasks are ready for you to accept: wash the trays, and order labels."
+  const colon = sentence.search(/:(?:\s|$)/);
+  if (colon > 0 && waits(sentence.slice(0, colon))) return named(sentence.slice(colon + 1), known);
+  const words = wordsOf(sentence);
+  return TELLS.test(`${words.join(" ")} `) && named(sentence, known)
+    && known.some((of) => words.some((word) => PROPOSES.includes(word) || of.has(word) && !PLAIN.has(word)));
+}
 
 // `running`: the last sentence may not have ended, and its last word not either.
 export function withoutRepeats(store: Store, text: string, actions: AiAction[], running: boolean): string {
