@@ -6,7 +6,7 @@ The "Appearance" tab in Settings changes how the whole app looks. The group head
 
 The theme, saved themes and custom CSS are each member's own preferences: a member's choice changes only their app, and any member can change them, not only owners and admins ([preferences](preferences.md)). A page a member publishes takes a copy of that member's look when it is published, and their custom CSS when the page's "Use my custom CSS" box is on ([publishing](../notes/publishing.md)). Settings and its tabs are described in [preferences](preferences.md). Font, density, panels and widgets are the rows above the "Theme" group and are not part of a preset.
 
-The theme has four parts. "Preset" is in the "Theme" group on the tab. "Colours and shape" and "Saved themes" (with a row for each saved theme) are subpages opened from the "Customise" group. A sample card ("Page title", "Muted text and a link", "Button", "Raised surface") on the "Colours and shape" subpage shows the colours.
+The theme has four parts. The presets are in the "Theme" group on the tab. "Colours and shape" and "Saved themes" (with a row for each saved theme) are subpages opened from the "Customise" group. A sample card ("Page title", "Muted text and a link", "Button", "Raised surface") on the "Colours and shape" subpage shows the colours.
 
 ## The simple case
 
@@ -30,7 +30,7 @@ stateDiagram-v2
 
 ### Starting
 
-**Preset.** Two groups of cards: "Colours" (palettes) and "Styles" (palettes that also set their own font or frame colour). Each card draws the variant small, as the app draws it: the frame, a panel, a grey button and the accent button. It shows the variant in use, or of the variant that choosing it would apply (light or dark, following the current scheme). The card for the family in use is pressed. Clicking a pressed card does nothing. Clicking another card applies that family's variant for the scheme on screen.
+**Presets.** Two groups of cards: "Colours" (palettes) and "Styles" (palettes that also set their own font or frame colour). Each card draws the variant small, as the app draws it: the frame, a panel, a grey button and the accent button. It shows the variant in use, or of the variant that choosing it would apply (light or dark, following the current scheme). The card for the family in use is pressed. Clicking a pressed card does nothing. Clicking another card applies that family's variant for the scheme on screen.
 
 When the family in use has more than one variant, a row of buttons for its variants shows below the groups, labelled with the variant's name. Clicking one applies it.
 

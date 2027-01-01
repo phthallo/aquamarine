@@ -5,7 +5,7 @@
   :root .wf-card .checks label { min-height: 44px; min-width: 44px; }
 }
 /* A settings row's problem, on its own line under the name. */
-.row-warning { display: block; font-size: var(--text-sm); font-weight: 400; color: var(--warn); }
+.row-warning { display: block; font-size: var(--text-sm); color: var(--warn); }
 .folder-path { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .settings .row .row:has(> .folder-path) { min-width: 0; }
 .storage-use { display: grid; gap: 6px; justify-items: end; font-size: var(--text-sm); color: var(--ink-2); }
@@ -90,8 +90,6 @@
 /* settings/agent_instructions.tsx: all of the text shows, without a scroll of
    its own, as Approve is for the whole of it. */
 .settings .agent-instructions { padding-bottom: 12px; }
-.settings .agent-instructions > .row > button { flex: 0 1 auto; min-width: 0; max-width: 60%; }
-.settings .agent-instructions .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .settings .agent-instructions > pre { margin: 4px 0 12px; padding: 12px; border-radius: var(--radius); background: var(--surface-2); color: var(--ink); font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.5; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; }
 .settings .webhook-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px 16px; margin-block: 8px; }
 .settings .webhook-events .group-label { display: block; margin-bottom: 4px; }
@@ -149,7 +147,6 @@
 .token-group > summary { padding: 6px 0; cursor: pointer; font-size: var(--text-sm); color: var(--ink-3); }
 .agent-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .agent-name > span { display: block; }
-.agent-label { font-size: var(--text-base); font-weight: 500; }
 .settings .add-row .add-row-details > .row:not(.add) { justify-content: space-between; gap: 16px; }
 .settings .row:not(.block) > div:first-child + .agent-level:not(:has(> .folder-path)) { flex: 0 1 26rem; flex-wrap: nowrap; }
 .settings .row > .agent-level:not(.block) > .segment { flex: 1 1 auto; width: auto; }
