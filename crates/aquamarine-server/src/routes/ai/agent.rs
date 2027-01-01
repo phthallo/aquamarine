@@ -152,7 +152,7 @@ fn keyed(context: &Map<String, Value>) -> bool {
 }
 
 /// The kind of run a context asks for. An unattended run is never light or
-/// capture.
+/// capture. One about a thing of a sheet is light, so it can only read.
 #[derive(Debug, PartialEq)]
 struct Mode {
     light: bool,
@@ -169,7 +169,7 @@ struct Mode {
 
 fn mode(context: &Map<String, Value>) -> Mode {
     let unattended = unattended(context);
-    let light = light(context) && !unattended;
+    let light = (light(context) || sheet::about(context).is_some()) && !unattended;
     let capture = capture(context) && !light && !unattended;
     Mode {
         light,
@@ -1459,9 +1459,14 @@ async fn rounds(
     let mut said = String::new();
     let mut stored: Option<String> = None;
     let mut definitions = calls.tools.definitions();
-    let steps = if light { LIGHT_TURNS } else { MAX_TURNS };
+    let thing = sheet::about(&run.context).is_some();
+    let steps = if light && !thing {
+        LIGHT_TURNS
+    } else {
+        MAX_TURNS
+    };
     // Only a reply that someone reads beside its waiting changes is checked.
-    let checked = !unattended && !capture;
+    let checked = !unattended && !capture && !thing;
     let mut looked = Looked::default();
     for step in 1..=steps {
         still_running(pool, run.id).await?;
@@ -1833,14 +1838,17 @@ async fn system(
         &extensions,
     ) + &tools.unsent_prompt()
         + history_rule(tools)
-        + &mode_prompt(
-            capture,
-            unattended,
-            saves,
-            tools.files(),
-            tools.drafts_workflows(),
-            tools.offers_lists(),
-        )
+        + &match tools.changes_thing() {
+            true => sheet::THING_PROMPT.into(),
+            false => mode_prompt(
+                capture,
+                unattended,
+                saves,
+                tools.files(),
+                tools.drafts_workflows(),
+                tools.offers_lists(),
+            ),
+        }
         + &link_rules
         + &blocks::workflows_listing(tools.workflows())
         + &projects_prompt(conn, run.account_id, capture).await?
@@ -1927,6 +1935,9 @@ async fn prepare(
     let mut tools = Toolbox::load(conn, author, run.account_id).await?;
     if light {
         tools.read_only();
+    }
+    if sheet::about(&run.context).is_some() {
+        tools.changing_thing();
     }
     if capture {
         // Only the capture box sends `written_at`, and only it acts on
@@ -2491,6 +2502,16 @@ impl Calls<'_> {
                     (&call.input, &run.prompt, self.tools.has_read_outside()),
                     (&run.context, ws.zone),
                     &mut self.seen.sheets_refused,
+                    self.shown,
+                )
+                .await?;
+                results.push(result(&call.id, told, error));
+            } else if call.name == sheet::CHANGE_THING && self.tools.changes_thing() {
+                let mut conn = pool.acquire().await?;
+                let (told, error) = sheet::change_thing(
+                    &mut conn,
+                    &run.context,
+                    (&call.input, &run.prompt, self.tools.has_read_outside()),
                     self.shown,
                 )
                 .await?;
@@ -3748,7 +3769,12 @@ async fn first_text(
     let changes = changes_text(conn, run).await?
         + &waiting_elsewhere(conn, run, tools).await?
         + &settled::listing(tools.unanswered())
-        + &sheet::listing(conn, (run.id, run.user_id, run.conversation_id)).await?
+        + &sheet::listing(
+            conn,
+            (run.id, run.user_id, run.conversation_id),
+            &run.context,
+        )
+        .await?
         + &done_before(conn, run).await?;
     let now = last_read(conn, run, tools, ws.zone).await? + &replies_to(conn, run).await? + &now;
     let text = if follows {
@@ -3827,9 +3853,14 @@ async fn opening(
     let changes = changes_text(conn, run).await?
         + &waiting_elsewhere(conn, run, tools).await?
         + &settled::listing(tools.unanswered())
-        + &sheet::listing(conn, (run.id, run.user_id, run.conversation_id)).await?;
+        + &sheet::listing(
+            conn,
+            (run.id, run.user_id, run.conversation_id),
+            &run.context,
+        )
+        .await?;
     let replies_to = replies_to(conn, run).await?;
-    let said = if replies_to.is_empty() {
+    let said = if replies_to.is_empty() && sheet::about(&run.context).is_none() {
         "The user answered:"
     } else {
         "The user has not answered this yet, and wrote:"
@@ -4525,7 +4556,7 @@ async fn answered(conn: &mut PgConnection, run: &Run) -> Result<Vec<Answered>, s
          FROM ai_runs r CROSS JOIN LATERAL (SELECT a.prompt FROM ai_runs a \
          WHERE a.conversation_id = r.conversation_id AND a.user_id = r.user_id \
          AND (a.created_at, a.id) > (r.created_at, r.id) AND a.created_at < $3 \
-         AND COALESCE(a.context->>'answers', r.id::text) = r.id::text \
+         AND COALESCE(a.context->>'answers', r.id::text) = r.id::text AND NOT a.context ? $6 \
          ORDER BY a.context ? 'answers' DESC, a.created_at, a.id LIMIT 1) n \
          WHERE r.conversation_id = $1 AND r.user_id = $2 AND r.status = 'done' \
          AND r.created_at < $3 AND jsonb_typeof(r.question) = 'object' \
@@ -4539,6 +4570,7 @@ async fn answered(conn: &mut PgConnection, run: &Run) -> Result<Vec<Answered>, s
     // One more, so that `cut_short` can tell that the text was cut.
     .bind(ANSWERED_LIMIT as i32 + 1)
     .bind(ANSWERED_RUNS)
+    .bind(sheet::THING)
     .fetch_all(&mut *conn)
     .await
 }

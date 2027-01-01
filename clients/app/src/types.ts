@@ -1349,6 +1349,8 @@ export interface AiRun {
   conversation_id: string;
   // The run that its message replies to (AiContext.answers).
   answers?: string;
+  // The thing of that run's sheet that it is about (AiContext.thing).
+  thing?: string;
   // The id its message was sent with (AiContext.sent_id).
   sent_id?: string;
   // On the first run of `aiConversation`: how many come before it.
@@ -1533,7 +1535,9 @@ export interface AnswerSheet extends SheetContent {
   project_id?: string;
   added?: string[][];
   rounds?: Record<string, number>;
-  last?: { id: string; was: Partial<SheetContent> };
+  last?: { id: string; was: Partial<SheetContent> & { asked?: Record<string, string | null> } };
+  // The last answer about each thing, with the run that gave it.
+  asked?: Record<string, { run: string; text: string }>;
   dismissed?: boolean;
 }
 // A press, as `POST /ai/runs/:id/sheet` takes it.
@@ -1968,6 +1972,8 @@ export interface AiContext {
   capture?: boolean;
   // The run of the conversation that the message replies to.
   answers?: string;
+  // The id of the one thing of that run's sheet that the message is about.
+  thing?: string;
   // The id this device made for a reply. One sent again with it is answered
   // with the run that the first one made.
   sent_id?: string;

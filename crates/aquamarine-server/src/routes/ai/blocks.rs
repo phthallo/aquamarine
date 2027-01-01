@@ -366,6 +366,7 @@ pub(super) fn is_display(name: &str) -> bool {
         || name == workflow_draft::DRAFT_WORKFLOW
         || name == drawing::DRAW
         || name == sheet::TOOL
+        || name == sheet::CHANGE_THING
         || name == settled::TOOL
 }
 

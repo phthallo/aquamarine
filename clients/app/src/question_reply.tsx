@@ -162,7 +162,7 @@ export function replyTo(store: Store, q: RemoteQuestion): Reply {
     return now && "text" in now.reply ? `Not sent: ${refusedWords(store, channels.question(id) ?? q.channel_question!, now)}` : null;
   };
   const box: TrayAnswer = {
-    get question() { return <>{title}<Show when={shared}><br />{shared}</Show></>; },
+    question: title, note: shared,
     label: `Reply: ${title} ${shared}`.trim(),
     placeholder: `Reply to ${q.workflow_name ?? "AI"}`,
     text: [words, type],

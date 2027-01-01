@@ -640,6 +640,8 @@ pub(super) struct Toolbox {
     drafts: bool,
     /// With `draw`, where the app shows the answer.
     draws: bool,
+    /// With `change_thing`, for a message about a thing of a sheet.
+    changes_thing: bool,
     /// The questions of other conversations that `mark_answered` may name.
     /// Without any the tool is not offered.
     unanswered: Vec<settled::Waiting>,
@@ -1102,6 +1104,7 @@ impl Toolbox {
             sign_ins: None,
             drafts: false,
             draws: false,
+            changes_thing: false,
             unanswered: Vec::new(),
             left_off: false,
             reads: None,
@@ -1535,6 +1538,9 @@ impl Toolbox {
                 out.push(sign_in_offer::definition(offers));
             }
         }
+        if self.changes_thing {
+            out.push(sheet::thing_definition());
+        }
         if self.bare && self.offers_lists() {
             out.extend(blocks::definitions(self.quotes).into_iter().take(1));
         }
@@ -1940,6 +1946,14 @@ impl Toolbox {
     /// Whether `draw` and `show_sheet` are offered.
     pub(super) fn draws(&self) -> bool {
         self.draws && !self.bare
+    }
+
+    pub(super) fn changing_thing(&mut self) {
+        self.changes_thing = true;
+    }
+
+    pub(super) fn changes_thing(&self) -> bool {
+        self.changes_thing
     }
 
     /// The connected services, by id and the name `draft_workflow` takes: the

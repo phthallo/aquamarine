@@ -353,7 +353,7 @@ export class CaptureChat {
   // What a run's context names as agreed to; null when the AI may not read the
   // message. `ask` false: without the person's answer it says no and doesn't
   // ask, and it throws when the server can't tell.
-  private async mayRun(ask: boolean): Promise<{ agreed_host?: string } | null> {
+  async mayRun(ask: boolean): Promise<{ agreed_host?: string } | null> {
     if (!(await notesSealed(this.store))) return {};
     let endpoint: AiEndpoint | null;
     try {
@@ -1720,6 +1720,8 @@ export class CaptureChat {
   private takeRuns(runs: AiRun[], list: EntryRun[], generation: number) {
     const { store } = this;
     for (const run of runs) {
+      // It shows under the thing of its sheet.
+      if (run.thing) continue;
       const held = [...this.live.values(), ...this.restored].find((m) => m.run?.id === run.id)?.run;
       if (held?.question && run.question?.dismissed) held.question.dismissed = true;
       const item = list.find((k) => k.run === run.id);

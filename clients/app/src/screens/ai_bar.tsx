@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, ErrorBoundary, For, Index, lazy, Match, on, onCleanup, onMount, Show, Suspense, Switch, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, ErrorBoundary, For, Index, lazy, Match, on, onCleanup, Show, Suspense, Switch, type JSX } from "solid-js";
 import { ChevronRight, GripVertical, SquareCheckBig } from "lucide-solid";
 import { draggable } from "../dnd";
 import { canvasFor } from "../canvas/hub";
@@ -74,10 +74,11 @@ function Plan(props: { store: Store; nav?: Pick<Nav, "go">; run: AiRun; past?: b
   );
 }
 
-// The sheet that this answer changed shows under the message it was made for,
-// or here while that is folded away. It is asked for again, as it was drawn before.
-function PlanChanged(props: { store: Store; nav: Pick<Nav, "go">; run: string; latest: boolean; hidden: AiRun[] | undefined }) {
-  onMount(() => { if (props.latest) void import("../answer_sheet").then((m) => m.refetch(props.store, props.run)).catch(() => {}); });
+// The sheet that this answer changed, or that its message was to, shows under the
+// message it was made for, or here while that is folded away. A changed one is
+// asked for again, as it was drawn before.
+function PlanChanged(props: { store: Store; nav: Pick<Nav, "go">; run: string; changed: boolean; hidden: AiRun[] | undefined }) {
+  createEffect(() => { if (props.changed) void import("../answer_sheet").then((m) => m.refetch(props.store, props.run)).catch(() => {}); });
   return <Show when={props.hidden?.find((run) => run.id === props.run)}>{(run) => <Plan store={props.store} nav={props.nav} run={run()} />}</Show>;
 }
 
@@ -598,11 +599,13 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
     }
     // Proposed changes are not an answer to label as not from the notes.
     if (list.some((b) => b.type === "proposals")) list = list.filter((b) => b.type !== "sources" || b.notes.length || b.web);
-    return list.filter((b) => b.type !== "journal" && !props.skip?.(b));
+    return list.filter((b) => b.type !== "journal" && b.type !== "sheet_at" && !props.skip?.(b));
   };
+  const changed = createMemo(() => props.run.blocks?.find((b) => b.type === "sheet_at")?.run);
+  const plan = createMemo(() => changed() ?? props.hidden?.find((r) => r.id === props.run.answers && r.blocks?.some((b) => b.type === "sheet"))?.id);
   const phone = useMedia(NARROW);
   const tight = () => props.latest && (!!props.narrow || phone()) && blocks().some((b) => b.type === "actions");
-  return (
+  return (<>
     <Index each={blocks()}>{(block) => (
       <Switch fallback={
         <Show when={typeof (block() as { text?: unknown }).text === "string" && (block() as { text: string }).text}>{(text) => <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} whole={!!props.whole} />}</Show>
@@ -615,7 +618,6 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
         )}</Match>
         <Match when={block().type === "drawing" && (block() as DrawingBlock)}>{(b) => <Drawn store={props.store} nav={props.nav} route={props.route} block={b()} />}</Match>
         <Match when={block().type === "sheet"}><Plan store={props.store} nav={props.nav} run={props.run} /></Match>
-        <Match when={block().type === "sheet_at" && (block() as Extract<AiBlock, { type: "sheet_at" }>).run}>{(of) => <PlanChanged store={props.store} nav={props.nav} run={of()} latest={props.latest} hidden={props.hidden} />}</Match>
         <Match when={block().type === "sources" && (block() as SourcesBlock)}>{(b) => <Sources store={props.store} nav={props.nav} block={b()} />}</Match>
         <Match when={block().type === "records" && (block() as RecordsBlock)}>{(b) => (
           <Show when={b().items.length || b().empty || blocks().length === 1}><Records store={props.store} nav={props.nav} block={b()} /></Show>
@@ -652,7 +654,8 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
         </Match>
       </Switch>
     )}</Index>
-  );
+    <Show when={plan()} keyed>{(run) => <PlanChanged store={props.store} nav={props.nav} run={run} changed={props.latest && !!changed()} hidden={props.hidden} />}</Show>
+  </>);
 }
 
 // `other`: turns a box elsewhere on the screen to the question. Without it the

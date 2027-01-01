@@ -10,6 +10,7 @@ use super::{Case, case};
 pub const CASES: &[Case] = &[
     case("sheets/picks-stay-when-the-plan-changes", picks_stay),
     case("sheets/only-the-member-fills-one", member_fills),
+    case("sheets/asks-about-one-thing", one_thing),
 ];
 
 const HOUR: i64 = 3_600_000;
@@ -324,4 +325,106 @@ fn member_fills(env: &Env) -> Outcome {
         Body::Json(&sent),
     )?;
     other.status(404)
+}
+
+fn one_thing(env: &Env) -> Outcome {
+    let ws = super::ai::enabled(env)?;
+    let plans = [plan(json!({})), says("Here.")];
+    let (run, _) = ask(&ws, "Help with the fair", json!({}), &plans)?;
+    let id = run["id"].as_str().unwrap_or_default();
+    let sheet = sheet_of(&run)?;
+    let items = &sheet["list"]["items"];
+    let (table, trays) = (&items[0]["id"], &items[1]["id"]);
+    let about = |thing: &Value| json!({ "answers": id, "thing": thing, "sent_id": Uuid::new_v4() });
+    let asks = |prompt: &str, thing: &Value, answers: &[Value]| {
+        ask_in(&ws, &run["conversation_id"], prompt, about(thing), answers)
+    };
+    let now = || sheet_of(&ws.get(&format!("/ai/runs/{id}"))?.body);
+
+    // It can't make a task, nor change the rest of the sheet.
+    let (told, sent) = asks(
+        "Is that enough? Add a task for it",
+        trays,
+        &[
+            calls("tasks_create", &json!({ "title": "Buy trays" })),
+            plan(json!({ "sheet": format!("s{}", &id.replace('-', "")[..8]), "title": "Mine" })),
+            says("40 plants fit on 4 trays."),
+        ],
+    )?;
+    let tools = sent[0]["tools"].to_string();
+    for tool in ["tasks_create", "show_sheet", "ask_user"] {
+        expect(
+            &format!("{tool} is offered"),
+            !tools.contains(&format!("\"{tool}\"")),
+        )?;
+    }
+    same("the changes", &told["actions"], json!([]))?;
+    same("the tasks", &ws.get("/tasks")?.body, json!([]))?;
+    let message = sent[0]["messages"].to_string();
+    let named = format!(
+        "{{\\\"id\\\":{},\\\"text\\\":\\\"4 trays\\\"}}",
+        trays.to_string().replace('"', "\\\"")
+    );
+    expect(
+        &format!("the message lacks {named}: {message}"),
+        message.contains(&named),
+    )?;
+    let answered = now()?;
+    same("the title", &answered["title"], json!("Plant fair"))?;
+    same(
+        "what stands under the trays",
+        &answered["asked"],
+        json!({ trays.as_str().unwrap_or_default(): { "run": told["id"], "text": "40 plants fit on 4 trays." } }),
+    )?;
+    same(
+        "what waits",
+        &waits(&ws, &run)?,
+        json!(["Which day?", "Who brings the table?"]),
+    )?;
+
+    // Its change is to that thing, and Undo takes the answer back with it.
+    let change = calls("change_thing", &json!({ "count": "6", "title": "Mine" }));
+    asks("Make it 6", trays, &[change, says("6 trays now.")])?;
+    let six = now()?;
+    same("the count", &six["list"]["items"][1]["count"], json!("6"))?;
+    same("the table", &six["list"]["items"][0], items[0].clone())?;
+    same("the title after it", &six["title"], json!("Plant fair"))?;
+    let back = press(&ws, &run, json!({ "undo": six["last"]["id"] }))?;
+    same(
+        "the trays after Undo",
+        &back["list"]["items"][1],
+        items[1].clone(),
+    )?;
+    same(
+        "the answers after Undo",
+        &back["asked"],
+        answered["asked"].clone(),
+    )?;
+
+    // Only the member's own words pick a name.
+    let sam = || calls("change_thing", &json!({ "who": "Sam" }));
+    asks("Who is best?", table, &[sam(), says("Sam has one.")])?;
+    same(
+        "who brings it",
+        &now()?["picks"][table.as_str().unwrap_or_default()],
+        Value::Null,
+    )?;
+    asks("Sam brings it", table, &[sam(), says("Sam brings it.")])?;
+    let picked = now()?["picks"][table.as_str().unwrap_or_default()]["value"].clone();
+    same(
+        "who brings it now",
+        &picked,
+        items[0]["names"][0]["id"].clone(),
+    )?;
+
+    // One that was taken out is refused, and nothing is sent to the model.
+    let out = calls("change_thing", &json!({ "remove": true }));
+    asks("Leave it out", trays, &[out, says("It is off the list.")])?;
+    same(
+        "the list",
+        &json!(now()?["list"]["items"].as_array().map(Vec::len)),
+        json!(1),
+    )?;
+    let late = json!({ "prompt": "And now?", "context": about(trays), "conversation_id": run["conversation_id"] });
+    ws.post("/ai/runs", late)?.status(422)
 }

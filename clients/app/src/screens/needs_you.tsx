@@ -1408,7 +1408,7 @@ function SheetAsk(props: { store: Store; nav: Nav; id: string }) {
     if (!spot) return showCard(key);
     spot.el.scrollIntoView?.({ block: "nearest" });
     flash(spot.el);
-    if (e.detail === 0) void import("./answer_sheet").then((m) => m.focusOpen(spot.el as HTMLElement));
+    void import("./answer_sheet").then((m) => m.comeTo(spot.el as HTMLElement, e.detail === 0));
   };
   const dismiss = () => needs.dismissLater(key, `Dismissed ${quoteTitle(item().title)}`, async () => { props.store.pressSheet(props.id, { id: crypto.randomUUID(), dismissed: true }); });
   // Its last part was filled here, so the next card takes its place.
