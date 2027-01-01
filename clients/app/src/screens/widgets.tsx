@@ -22,14 +22,27 @@ const RoutineWidget = lazy(() => paneWidgets().then((m) => ({ default: m.Routine
 const CountsWidget = lazy(() => paneWidgets().then((m) => ({ default: m.CountsWidget })));
 const ProjectsWidget = lazy(() => paneWidgets().then((m) => ({ default: m.ProjectsWidget })));
 const RecentWidget = lazy(() => paneWidgets().then((m) => ({ default: m.RecentWidget })));
-const TasksWidget = lazy(() => import("./task_list_widget").then((m) => ({ default: m.TasksWidget })));
-const SavedViewWidget = lazy(() => import("../views/generic/screen").then((m) => ({ default: m.SavedViewWidget })));
-const ActivityWidget = lazy(() => import("./activity_widgets").then((m) => ({ default: m.ActivityWidget })));
-const NeedsWidget = lazy(() => import("./activity_widgets").then((m) => ({ default: m.NeedsWidget })));
-const WorkingWidget = lazy(() => import("./working_now").then((m) => ({ default: m.WorkingWidget })));
-const AiChatWidget = lazy(() => import("./ai_chat_widget").then((m) => ({ default: m.AiChatWidget })));
-const NoteWidget = lazy(() => import("./screen_widget").then((m) => ({ default: m.NoteWidget })));
-const TaskWidget = lazy(() => import("./record_widgets").then((m) => ({ default: m.TaskWidget })));
+const taskList = () => import("./task_list_widget");
+const savedView = () => import("../views/generic/screen");
+const activityWidgets = () => import("./activity_widgets");
+const workingNow = () => import("./working_now");
+const aiChat = () => import("./ai_chat_widget");
+const screenWidget = () => import("./screen_widget");
+const recordWidgets = () => import("./record_widgets");
+const TasksWidget = lazy(() => taskList().then((m) => ({ default: m.TasksWidget })));
+const SavedViewWidget = lazy(() => savedView().then((m) => ({ default: m.SavedViewWidget })));
+const ActivityWidget = lazy(() => activityWidgets().then((m) => ({ default: m.ActivityWidget })));
+const NeedsWidget = lazy(() => activityWidgets().then((m) => ({ default: m.NeedsWidget })));
+const WorkingWidget = lazy(() => workingNow().then((m) => ({ default: m.WorkingWidget })));
+const AiChatWidget = lazy(() => aiChat().then((m) => ({ default: m.AiChatWidget })));
+const NoteWidget = lazy(() => screenWidget().then((m) => ({ default: m.NoteWidget })));
+const TaskWidget = lazy(() => recordWidgets().then((m) => ({ default: m.TaskWidget })));
+
+// The file of each widget that is not in pane_widgets.
+const OWN_FILE: Record<string, () => Promise<unknown>> = {
+  tasks: taskList, "saved-view": savedView, activity: activityWidgets, needs: activityWidgets,
+  working: workingNow, "ai-chat": aiChat, note: screenWidget, task: recordWidgets
+};
 
 // Fetches the widgets ahead of a pick, so that the new pane is not empty
 // while they load. A failure is left for the pane to report.
@@ -37,12 +50,15 @@ export function preloadWidgets() {
   paneWidgets().catch(() => {});
 }
 
-// Fetches the widgets at the start when panes are docked. A device opening
-// the account for the first time learns that only as the panes are drawn,
-// so it fetches them anyway.
+// Fetches the widgets that docked panes show at the start. A device opening
+// the account for the first time learns of its panes only as they are drawn,
+// so it fetches the common ones anyway.
 export function preloadSavedPanes(store: Store) {
-  const docked = () => leaves(normalizeLayout(store.preferences.layout)).some((n) => n.type === "leaf");
-  if (store.me ? docked() : store.signedIn) preloadWidgets();
+  if (!store.me) return void (store.signedIn && preloadWidgets());
+  for (const n of leaves(normalizeLayout(store.preferences.layout))) {
+    const kind = n.type === "leaf" && n.widgets[n.active]?.kind;
+    if (kind && widgetByKind(kind)) (OWN_FILE[kind] ?? paneWidgets)().catch(() => {});
+  }
 }
 
 // Asks which page, task or routine a widget shows. Resolves with the
@@ -82,7 +98,7 @@ export interface WidgetDef {
   needs?: "page" | "task" | "routine";
   // Offered only while the AI is on.
   ai?: true;
-  component: Component<WidgetProps>;
+  component: Component<WidgetProps> & { preload?: () => Promise<unknown> };
 }
 
 // Widgets for the panes around the main view. Each takes the store, the
