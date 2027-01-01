@@ -6,7 +6,7 @@ import type { Store } from "../store";
 import { useStore } from "../solid";
 import { fmtFullDate, fmtTime, localDay } from "../format";
 import { dayOf } from "../zone";
-import { fixOf, mayRetry, withoutOutputs } from "../run_result";
+import { fixOf, mayRetry, withoutOutputs, withoutPage } from "../run_result";
 import { attempt, notice } from "../notify";
 import { Button } from "~/ui/button";
 
@@ -20,7 +20,7 @@ interface Row { label: string; value: string; href?: string | undefined }
 export function RunFailure(props: { run: AiRun; store?: Store | undefined; retry?: (() => void) | undefined; chat?: boolean; workflow?: string | undefined }) {
   const session = props.store && useStore(props.store);
   const failure = () => props.run.failure;
-  const error = () => withoutOutputs(props.run.error ?? "");
+  const error = () => { const said = withoutOutputs(props.run.error ?? ""); return fixOf(props.run) ? withoutPage(said) : said; };
   const actions = () => props.run.actions.map((a) => session?.().ai.latest(a) ?? a);
   const retry = () => (mayRetry(props.run, actions(), props.chat) ? props.retry : undefined);
 
