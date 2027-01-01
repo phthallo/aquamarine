@@ -53,7 +53,7 @@ What the click does depends on the address:
 - **An extension that is off**: nothing opens. A status note shows "Turn on <name> under Settings, Extensions to open this."
 - **An extension that is not installed**: a status note shows "This links to the <extension> extension, which is not installed."
 
-If the record cannot be read, the pill shows as unavailable (the label "Unavailable" in the "Linked" field on tasks and events; in notes, the saved label stays) and a click still tries to open it. Reading can fail because the record was deleted, the extension is off, or the collection is encrypted and this device has no key.
+If the record cannot be read, the pill shows as unavailable (the label "Unavailable" in the "Links" field on tasks and events; in notes, the saved label stays) and a click still tries to open it. Reading can fail because the record was deleted, the extension is off, or the collection is encrypted and this device has no key.
 
 > Technical note: a reference is written with the prefix inside the label. In an encrypted workspace where the record's collection is encrypted and the note's collection is not, the label saved in the note is the kind of record ("Event", or the extension's name) instead of its name, so the name never reaches the server in the note's text. The pill still shows the current name.
 
@@ -124,7 +124,7 @@ After any of these the user is on the same screen, with a pill that shows either
 - **A task made from a note's words.** A task the device makes from a line in a note ([note suggestions](../ai/note-suggestions.md)) is titled with the line's words as typed, with no capital added, on Auto and when accepted from the margin; a title the AI copies from the line keeps the line's case, and one it rewords keeps the case of the line's first word, so the pill shows "merge the onboarding lazy chunk" as written. A task typed in quick add or the task editor keeps the title as typed there.
 - **Saved label out of date.** The label in the note is not rewritten when the record is renamed. Other apps, the workspace folder and the public page show the old label.
 - **At most 500 addresses** per note are kept by the server for mentions; any beyond that are shown as pills but not listed as mentions.
-- **A task or event cannot link itself.** The "Linked" field leaves out the record's own address.
+- **A task or event cannot link itself.** The "Links" field leaves out the record's own address.
 - **Duplicate references** in one note count once in "Linked from".
 - **Only the newest 500 records** of each extension collection are checked for the extension's own `links`.
 - **A prefix typed inside code or a link** does not open the picker.

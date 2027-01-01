@@ -3,6 +3,7 @@ import { afterEach, describe, it, expect, vi } from "vitest";
 import { fireEvent } from "@solidjs/testing-library";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
+import { itemNames } from "./form_menu";
 import { taskEditor, type TaskEditorOptions } from "../src/screens/task_editor";
 import { clearUndo, redoLast, undoLast } from "../src/notify";
 import { eventEditor } from "../src/screens/calendar";
@@ -32,6 +33,11 @@ const button = (root: Element, label: string) => [...root.querySelectorAll("butt
 const discard = async () => {
   await wait(0);
   button(document.body, "Discard").click();
+};
+// Picks "New note" in the Links box, which the Add row has just focused.
+const newNote = async (dialog: Element) => {
+  const option = await vi.waitFor(() => [...dialog.querySelectorAll<HTMLElement>("#task-record_refs-list [role=option]")].find((o) => o.textContent === "New note") ?? Promise.reject(new Error("no New note")));
+  option.click();
 };
 type Request = { method: string; path: string; body: Record<string, unknown> };
 const request = (server: { state: { requests: Request[] } }, method: string, path: string) =>
@@ -110,7 +116,7 @@ describe("task editor", () => {
     await wait(350);
     expect(q(dialog, "#task-priority").value).toBe("1");
     expect(q(dialog, ".save-as").textContent).toBe("Saved as “Plan”");
-    button(dialog, "Close").click();
+    button(dialog, "Cancel").click();
     await discard();
     expect(await closed).toBeNull();
   });
@@ -139,8 +145,8 @@ describe("task editor", () => {
     const before = pages();
     type(q(first.dialog, "#task-title"), "Read the lease");
     button(first.dialog, "Links").click();
-    button(first.dialog, "New").click();
-    button(first.dialog, "Close").click();
+    await newNote(first.dialog);
+    button(first.dialog, "Cancel").click();
     await discard();
     expect(await first.closed).toBeNull();
     expect(pages()).toBe(before);
@@ -150,7 +156,7 @@ describe("task editor", () => {
     const dialog = document.querySelector<HTMLElement>(".task-editor")!;
     type(q(dialog, "#task-title"), "Read the lease");
     button(dialog, "Links").click();
-    button(dialog, "New").click();
+    await newNote(dialog);
     submit(dialog);
     expect(await closed).toBe(true);
     const page = [...first.store.pages.values()].find((p) => p.title === "Read the lease")!;
@@ -769,10 +775,11 @@ describe("event editor", () => {
 
     for (const id of ["#event-title", "#event-start-date", "#event-start-time", "#event-end-time", "#event-location", "#event-description"]) expect(q(dialog, id).matches(":disabled")).toBe(true);
     // An empty field that belongs to the connected calendar cannot be added here.
-    expect([...dialog.querySelectorAll(".te-add button")].map((b) => b.textContent)).toEqual(["Reminder", "Meeting notes", "Links", "Tags"]);
+    expect([...dialog.querySelectorAll(".te-add button")].map((b) => b.textContent)).toEqual(["Reminder", "Tags", "Links", "Meeting notes"]);
     button(dialog, "Tags").click();
     expect(q(dialog, "#event-tags").matches(":disabled")).toBe(false);
-    expect(button(dialog, "Delete")).toBeUndefined();
+    expect(await itemNames(".event-editor")).not.toContain("Delete");
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 
     type(q(dialog, "#event-title"), "Renamed");
     type(q(dialog, "#event-tags"), "work,");

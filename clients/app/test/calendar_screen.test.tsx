@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ApiError } from "../src/api";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
+import { itemNames, pickInForm } from "./form_menu";
 import { CalendarView, calendarScreen, eventEditor, type CalendarSettings } from "../src/screens/calendar";
 import type { Nav, Screen } from "../src/screens/shell";
 import { keysFor, CORE } from "../src/collection_keys";
@@ -539,7 +540,7 @@ describe("event sheet delete", () => {
     await store.refresh();
     const closed = eventEditor(store, { event });
     await vi.waitFor(() => expect(document.querySelector(".event-editor form")).not.toBeNull());
-    [...document.querySelectorAll<HTMLButtonElement>(".event-editor button")].find((b) => b.textContent?.includes("Delete"))!.click();
+    await pickInForm(".event-editor", "Delete");
     expect(await closed).toBe(true);
     expect(document.querySelector(".confirm")).toBeNull();
     await store.flush();
@@ -607,7 +608,7 @@ describe("an event and Google Calendar", () => {
 
   it("asks before it deletes a Google event there too, and offers no Undo", async () => {
     const { store, closed, writes } = await open(lunch);
-    button(".event-editor", "Delete")!.click();
+    await pickInForm(".event-editor", "Delete");
     const question = await vi.waitFor(() => document.querySelector(".confirm") ?? Promise.reject(new Error("no question")));
     expect(question.textContent).toContain("Delete “Lunch” here and in Google Calendar?");
     expect(writes()).toEqual([]);
@@ -622,7 +623,7 @@ describe("an event and Google Calendar", () => {
   it("locks a Google event once the server says events are no longer sent", async () => {
     const { store } = await open(lunch, { events: [{ ...lunch, google_sync: undefined }] });
     await vi.waitFor(() => expect(document.querySelector("#event-title")!.matches(":disabled")).toBe(true));
-    expect(button(".event-editor", "Delete")).toBeUndefined();
+    expect(await itemNames(".event-editor")).not.toContain("Delete");
     store.stop();
   });
 
@@ -801,7 +802,7 @@ describe("event sheet convert", () => {
     const { id: _id, source: _source, ...fields } = event;
     if (left.includes("event")) expect(server.state.events).toMatchObject([fields]);
     if (left.includes("task")) expect([...store.tasks.values()].map((t) => t.title)).toContain("Standup");
-    [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Close")?.click();
+    [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Cancel")?.click();
     store.stop();
   });
 
@@ -860,7 +861,7 @@ describe("repeating events", () => {
 
   it("deletes one class by skipping its day, and Undo brings it back", async () => {
     const { server, store, closed } = await open(tenth);
-    button(".event-editor", "Delete").click();
+    await pickInForm(".event-editor", "Delete");
     await pick("This event");
     expect(await closed).toBe(true);
     await store.flush();
@@ -877,7 +878,7 @@ describe("repeating events", () => {
   const skipElsewhere = (server: ReturnType<typeof fakeServer>, days: string[]) =>
     Object.assign(server.state.events[0], { excluded_dates: days, updated_at: new Date(Date.parse(server.state.events[0].updated_at) + 1).toISOString() });
   const remove = async () => {
-    button(".event-editor", "Delete").click();
+    await pickInForm(".event-editor", "Delete");
     await pick("This event");
   };
   const change = async () => {
@@ -1081,7 +1082,7 @@ describe("repeating events", () => {
     await store.flush();
     await vi.waitFor(() => expect(skipped()).toEqual(left));
     expect(server.state.tasks.some((t: { title: string }) => t.title === "CS101")).toBe(!!refused);
-    [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Close")?.click();
+    [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Cancel")?.click();
     store.stop();
   });
 
@@ -1128,7 +1129,7 @@ describe("repeating events", () => {
     await store.flush();
     expect(server.state.events[0].excluded_dates).toEqual(["2026-11-05", "2026-11-12", "2026-11-17"]);
     expect(await days()).toEqual(["2026-11-10", "2026-11-19"]);
-    for (const b of document.querySelectorAll<HTMLButtonElement>(".task-editor button")) if (b.getAttribute("aria-label") === "Close") b.click();
+    for (const b of document.querySelectorAll<HTMLButtonElement>(".task-editor button")) if (b.getAttribute("aria-label") === "Cancel") b.click();
     store.stop();
   });
 
@@ -1144,7 +1145,7 @@ describe("repeating events", () => {
     document.querySelector<HTMLButtonElement>("#note button")!.click();
     await vi.waitFor(() => expect(document.getElementById("note")!.textContent).toContain("The original was already deleted."));
     expect(server.state.tasks.some((t: { title: string }) => t.title === "CS101")).toBe(true);
-    [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Close")?.click();
+    [...document.querySelectorAll<HTMLButtonElement>(".task-editor button")].find((b) => b.getAttribute("aria-label") === "Cancel")?.click();
     store.stop();
   });
 
@@ -1153,7 +1154,7 @@ describe("repeating events", () => {
     ["All events, but keep 1 changed one", [["/calendar_events/e2", { series_id: null, original_date: null }]], ["e2"]]
   ])("names the moved class when every class is deleted: %s", async (label, patches, left) => {
     const { server, store, closed } = await open(tenth);
-    button(".event-editor", "Delete").click();
+    await pickInForm(".event-editor", "Delete");
     await pick(label);
     expect(await closed).toBe(true);
     await store.flush();
@@ -1165,7 +1166,7 @@ describe("repeating events", () => {
 
   it("makes the moved class again with the classes on Undo", async () => {
     const { server, store, closed } = await open(tenth);
-    button(".event-editor", "Delete").click();
+    await pickInForm(".event-editor", "Delete");
     await pick("All events, including 1 changed one");
     await closed;
     await store.flush();

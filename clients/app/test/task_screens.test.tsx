@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, afterEach, beforeAll } from "vitest";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
+import { pickInForm } from "./form_menu";
 import { screenFor } from "../src/screens/routes";
 import { tagScreen } from "../src/screens/tag";
 import { projectEditor } from "../src/screens/projects";
@@ -54,9 +55,8 @@ describe("the unscheduled and project addresses", () => {
     await wait();
     el.querySelector('.view-tabs [role=tab][aria-selected="true"]')!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     await wait();
-    button(document.querySelector(".project-editor")!, "Delete").click();
-    await wait(30);
-    expect(el.querySelector('.view-tabs [role=tab][aria-selected="true"]')!.textContent).toBe("All");
+    await pickInForm(".project-editor", "Delete");
+    await vi.waitFor(() => expect(el.querySelector('.view-tabs [role=tab][aria-selected="true"]')!.textContent).toBe("All"));
     expect(cards(el)).toEqual(["Undated", "Write report"]);
   });
 
@@ -217,7 +217,7 @@ describe("project form", () => {
     const { store, server } = await storeWith({ projects: [{ id: "pr1", name: "Work", color: "blue", position: 0, archived_at: null }] });
     const closed = projectEditor(store, "pr1");
     await wait(0);
-    button(document.querySelector(".project-editor")!, "Archive").click();
+    await pickInForm(".project-editor", "Archive");
     expect(await closed).toBeNull();
     expect(document.getElementById("note")!.textContent).toContain("Archived Work");
     expect(store.projects.get("pr1")!.archived_at).not.toBeNull();
@@ -275,7 +275,7 @@ describe("project form", () => {
   it("asks before it drops an added or removed name", async () => {
     const { dialog, closed } = await withNames(["The Loft"]);
     dialog.querySelector<HTMLButtonElement>('[aria-label="Remove this name"]')!.click();
-    dialog.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click();
+    button(dialog, "Cancel").click();
     const discard = await vi.waitFor(() => button(document.querySelector(".confirm")!, "Discard"));
     discard.click();
     expect(await closed).toBeNull();

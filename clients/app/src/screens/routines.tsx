@@ -5,8 +5,10 @@ import type { Nav, Screen } from "./shell";
 import type { Routine, RoutineAttrs, RoutineStep, RoutineStepAttrs } from "../types";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
+import { DropdownMenuItem, DropdownMenuSeparator } from "~/ui/dropdown-menu";
+import { FormActions, FormMenu } from "~/ui/form-actions";
 import { Progress } from "~/ui/progress";
-import { Check, ChevronDown, ChevronUp, FileText, Minus, Plus, X } from "lucide-solid";
+import { Archive, Check, ChevronDown, ChevronUp, FileText, Minus, Plus, Trash2, X } from "lucide-solid";
 import { EmptyState } from "~/ui/empty-state";
 import { LoadState } from "./load_state";
 import { IconButton } from "~/ui/icon-button";
@@ -102,11 +104,12 @@ export function routinesScreen(store: Store, nav: Nav): Screen {
 // and the steps. Resolves once the dialog closes.
 export function routineEditor(store: Store, id: string | null = null): Promise<void> {
   return openDialog((close) => {
+    const there = () => !id || store.routines.has(id);
     const guard = unsavedGuard(close);
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="routine-editor max-w-2xl" sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
-          <Show when={!id || store.routines.has(id)} fallback={<EmptyState size="line" title="This routine was deleted." />}>
+        <DialogContent class="routine-editor max-w-2xl" sheet closeButton={!there()} sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
+          <Show when={there()} fallback={<EmptyState size="line" title="This routine was deleted." />}>
             <RoutineEditor store={store} routine={id ? store.routines.get(id) : undefined} onClose={close} />
           </Show>
         </DialogContent>
@@ -222,13 +225,15 @@ function RoutineEditor(props: { store: Store; routine?: Routine | undefined; onC
           <Button type="button" size="sm" variant="ghost" onClick={() => setSteps((list) => [...list, draftStep()])}>Add step</Button>
         </div>
 
-        <div class="form-actions">
+        <FormActions submit="Save" disabled={!name().trim()} start={
           <Show when={r}>
-            <Button type="button" variant="danger-quiet" onClick={remove}>Delete</Button>
-            <Button type="button" variant="outline" onClick={archive}>Archive</Button>
+            <FormMenu>
+              <DropdownMenuItem onSelect={archive}><Archive /> Archive</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem danger onSelect={remove}><Trash2 /> Delete</DropdownMenuItem>
+            </FormMenu>
           </Show>
-          <Button type="submit" class="end" disabled={!name().trim()}>Save</Button>
-        </div>
+        } />
       </form>
     </>
   );

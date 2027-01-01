@@ -49,7 +49,9 @@
   :root [data-fullscreen] { top: var(--note-h, 0px); height: calc(100dvh - var(--note-h, 0px)); max-height: calc(100dvh - var(--note-h, 0px)); }
 }
 
+/* Cancel and the main button at the right end, all else at the left (ui/form-actions.tsx). */
 .form-actions { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+.form-actions > .start { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: var(--text-sm); }
 .form-actions .end { margin-left: auto; }
 .form-actions .danger { color: var(--danger); }
 .muted { color: var(--ink-3); }

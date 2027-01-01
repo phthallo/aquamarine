@@ -3,10 +3,10 @@ import { Dynamic } from "solid-js/web";
 import { useStore } from "../solid";
 import { isLocal, type Store } from "../store";
 import type { Parsed, Task } from "../types";
-import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
-import { Button, buttonVariants } from "~/ui/button";
+import { Dialog, DialogContent, openDialog } from "~/ui/dialog";
+import { Button } from "~/ui/button";
 import { EmptyState } from "~/ui/empty-state";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { DropdownMenuItem, DropdownMenuSeparator } from "~/ui/dropdown-menu";
 import { ApiError } from "../api";
 import { addedTasks, attempt, deleteNote, errorText, finishTask, notice, skipTask, undoNote } from "../notify";
 import { isClosed, isWontDo } from "../task_status";
@@ -15,12 +15,13 @@ import { ConvertItems } from "./convert_menu";
 import { fmtDate, fmtMinutes, isoDate } from "../format";
 import { formatRule, parseRule } from "../recurrence";
 import { repeatLabel, taskRepeatToRule } from "../repeat";
+import { grow, RecordForm } from "./record_form";
 import { RepeatField } from "./repeat_field";
 import { unsavedGuard } from "./confirm";
-import { EditorRow, Field, TagsField, CategoryField, LocationField, PageLinkField, BlockedByField, SnoozeField, linkedPage, splitTags, ReminderField } from "./shared_fields";
+import { EditorRow, Field, TagsField, CategoryField, LocationField, NEW_PAGE, BlockedByField, SnoozeField, linkedPage, splitTags, ReminderField } from "./shared_fields";
 import { biasSource, biasedMinutes, durationBias, estimateMinutes, isSnoozed } from "../views/task_meta";
 import { Chip } from "~/ui/chip";
-import { AlarmClock, Bell, CalendarDays, Hourglass, CalendarX2, Clock, Ellipsis, Flag, Folder, History, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, Shapes, Tag, Timer, Trash2, UserRound, X } from "lucide-solid";
+import { AlarmClock, Bell, CalendarDays, Hourglass, CalendarX2, Clock, Flag, Folder, History, Link2, ListChecks, MapPin, MessageSquare, Pause, Play, Plus, Repeat, Shapes, Tag, Timer, Trash2, UserRound, X } from "lucide-solid";
 import { CheckButton } from "~/ui/check-button";
 import { IconButton } from "~/ui/icon-button";
 import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
@@ -42,7 +43,6 @@ import { wasmLoaded, wasmReady } from "../wasm";
 import { handwritingOn } from "../ink/setting";
 import { Facts } from "~/ui/facts";
 import { SourceLine, WithReply } from "~/ui/source-line";
-import "../styles/later/task_editor.css";
 
 // Handwriting over a task's notes, only once the setting is on.
 const InkSurface = lazy(() => import("../ink/surface"));
@@ -108,14 +108,15 @@ export async function taskEditor(store: Store, { id = null, patch = {}, parseTit
   if (id && !store.tasks.has(id = store.serverId(id))) ({ id, missing = missing } = await listedAs(store, id));
   if (signal?.aborted) return null;
   return openDialog<true | null>((close) => {
+    const there = () => !id || store.tasks.has(store.serverId(id));
     signal?.addEventListener("abort", () => close(null), { once: true });
     // Subtasks save as they are made, so only the sheet's own fields count.
     let unsaved = () => false;
     const guard = unsavedGuard(() => close(null), () => unsaved());
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="task-editor sheet overflow-visible" sheetAction="Save" onOpenAutoFocus={(e: Event) => focusOnOpen(e, id ? null : "#task-title")}>
-          <Show when={!id || store.tasks.has(store.serverId(id))} fallback={<EmptyState size="line" title={missing} />}>
+        <DialogContent class="task-editor sheet overflow-visible" sheet closeButton={!there()} sheetAction="Save" onOpenAutoFocus={(e: Event) => focusOnOpen(e, id ? null : "#task-title")}>
+          <Show when={there()} fallback={<EmptyState size="line" title={missing} />}>
             <TaskEditor store={store} id={id} patch={patch} parseTitle={parseTitle} onCreated={onCreated} signal={signal} onClose={close} unsaved={(check) => { unsaved = check; }} />
           </Show>
         </DialogContent>
@@ -428,6 +429,18 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     if (parts && await save()) openRecord(props.store, hashNav, parts[0], parts[1]);
   }
 
+  // The task's own note and its other links share one row. The first note picked
+  // is the task's own.
+  const noteLink = () => (pageId() && pageId() !== NEW_PAGE ? coreRef("note", pageId()) : pageId());
+  const linked = () => [...new Set([noteLink(), ...refs()])].filter(Boolean);
+  function link(next: string[]) {
+    const note = noteLink();
+    const keeps = !!note && next.includes(note);
+    const own = keeps ? note : next.find((ref) => !refs().includes(ref) && (ref === NEW_PAGE || ref.startsWith(NOTE_REF)));
+    if (own !== note) typed("page_id", setPageId)(own === NEW_PAGE ? own : own?.slice(NOTE_REF.length) ?? "");
+    setRefs(next.filter((ref) => ref !== own || (keeps && refs().includes(ref))));
+  }
+
   async function save() {
     const ok = await persist();
     if (ok) props.onClose(true);
@@ -641,15 +654,12 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
 
 
   return (
-    <form
-      class="te"
-      novalidate
-      onSubmit={(e) => { e.preventDefault(); save(); }}
-      onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } }}
-    >
-      <DialogTitle class="sr-only">{id ? (existing?.title ? `Task: ${existing.title}` : "Task") : "New task"}</DialogTitle>
-      <div class="te-body">
-        <div class="te-main">
+    <RecordForm
+      title={id ? (existing?.title ? `Task: ${existing.title}` : "Task") : "New task"}
+      status={status()}
+      quiet={!!existing && !!replyOf(store(), existing)}
+      onSave={save}
+      text={<>
           <Show when={id ? store().draftError(id) : null}>{(reason) => (
             <div class="draft-notice" role="alert">
               <span>Not saved: {reason()}. Save to try again.</span>
@@ -754,8 +764,8 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               </Show>
             </div>
           </Show>
-        </div>
-        <div class="te-props">
+      </>}
+      rows={<>
           <EditorRow icon={<Clock />}>
             <Show when={!times.several()} fallback={<TaskTimeRows store={props.store} times={times} />}>
             <Field id="task-scheduled-date" label="Scheduled" class="shown">
@@ -789,7 +799,19 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
                 </select>
               </Field>
             </Show>
-            <Show when={shows("recurrence")}>
+          </EditorRow>
+          <EditorRow icon={<CalendarDays />}>
+            <Field id="task-date" label="Due" class="shown">
+              <DateButton id="task-date" label="Due date" empty="No date" value={dueOn()} onPick={typed("due_on", setDueOn)} onClear={() => typed("due_on", setDueOn)("")} />
+            </Field>
+            <Show when={dueOn() && studyRef()}>{(ref) => (
+              <p class="te-bias muted">Due date from Study{" "}
+                <Button variant="link" size="sm" onClick={() => void openRef(ref())}>Change it in Study</Button>
+              </p>
+            )}</Show>
+          </EditorRow>
+          <Show when={shows("recurrence")}>
+            <EditorRow icon={<Repeat />}>
               <Field id="task-recurrence" label="Repeat">
                 <select id="task-recurrence" value={repeatChoice()} onInput={(e) => pickRepeat(e.currentTarget.value)}>
                   <For each={REPEATS}>{([value, name]) => <option value={value}>{name}</option>}</For>
@@ -803,18 +825,16 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <Show when={recurrence()}>
                 <label class="check"><input type="checkbox" checked={fromCompletion()} onChange={(e) => setFromCompletion(e.currentTarget.checked)} />Count from completion</label>
               </Show>
-            </Show>
-          </EditorRow>
-          <EditorRow icon={<CalendarDays />}>
-            <Field id="task-date" label="Due" class="shown">
-              <DateButton id="task-date" label="Due date" empty="No date" value={dueOn()} onPick={typed("due_on", setDueOn)} onClear={() => typed("due_on", setDueOn)("")} />
-            </Field>
-            <Show when={dueOn() && studyRef()}>{(ref) => (
-              <p class="te-bias muted">Due date from Study{" "}
-                <Button variant="link" size="sm" onClick={() => void openRef(ref())}>Change it in Study</Button>
-              </p>
-            )}</Show>
-          </EditorRow>
+            </EditorRow>
+          </Show>
+          <Show when={shows("reminder")}>
+            <EditorRow icon={<Bell />}>
+              <ReminderField store={props.store} prefix="task" value={reminder()} onInput={typed("reminder", setReminder)} at={reminderBase()} />
+              <Show when={reminder() && !scheduled() && !dueOn()}>
+                <p class="hint">Set a scheduled time or a due date for the reminder.</p>
+              </Show>
+            </EditorRow>
+          </Show>
           <EditorRow icon={<Flag />}>
             <Field id="task-priority" label="Priority" class="priority">
               <select id="task-priority" value={priority()} data-level={priority()} onInput={edit("priority", setPriority)}>
@@ -831,14 +851,6 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <Show when={id}>{(id) => <ClaimLine store={props.store} task={id()} />}</Show>
             </EditorRow>
           </Show>
-          <Show when={shows("reminder")}>
-            <EditorRow icon={<Bell />}>
-              <ReminderField store={props.store} prefix="task" value={reminder()} onInput={typed("reminder", setReminder)} at={reminderBase()} />
-              <Show when={reminder() && !scheduled() && !dueOn()}>
-                <p class="hint">Set a scheduled time or a due date for the reminder.</p>
-              </Show>
-            </EditorRow>
-          </Show>
           <EditorRow icon={<Folder />}>
             <Field id="task-project_id" label="Project">
               <select id="task-project_id" value={projectId()} onInput={edit("project_id", setProjectId)}>
@@ -846,10 +858,17 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
                 <For each={store().projectList}>{(p) => <option value={p.id} selected={p.id === projectId()}>{p.name}</option>}</For>
               </select>
             </Field>
-            <Show when={shows("category")}>
-              <CategoryField store={props.store} prefix="task" placeholder="Category" value={category()} onInput={typed("category", setCategory)} />
-            </Show>
           </EditorRow>
+          <Show when={shows("category")}>
+            <EditorRow icon={<Shapes />}>
+              <CategoryField store={props.store} prefix="task" placeholder="Category" value={category()} onInput={typed("category", setCategory)} />
+            </EditorRow>
+          </Show>
+          <Show when={shows("location")}>
+            <EditorRow icon={<MapPin />}>
+              <LocationField store={props.store} prefix="task" placeholder="Location" value={location()} onInput={typed("location", setLocation)} />
+            </EditorRow>
+          </Show>
           <Show when={shows("tags")}>
             <EditorRow icon={<Tag />}>
               <TagsField store={props.store} prefix="task" placeholder="Tags" value={tags()} onInput={typed("tags", setTags)} />
@@ -857,17 +876,10 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
           </Show>
           <Show when={shows("links")}>
             <EditorRow icon={<Link2 />}>
-              <Field id="task-page_id" label="Linked note">
-                <PageLinkField store={props.store} id="task-page_id" value={pageId()} newTitle={title} onChange={typed("page_id", setPageId)} onOpen={openPage} />
+              <Field id="task-record_refs" label="Links">
+                <RecordLinksField store={props.store} id="task-record_refs" self={id ? coreRef("task", id) : undefined} value={linked()} onChange={link} onOpen={(ref) => (ref === noteLink() ? openPage() : openRef(ref))}
+                  newNote={pageId() && pageId() !== NEW_PAGE ? undefined : title} />
               </Field>
-              <Field id="task-record_refs" label="Linked">
-                <RecordLinksField store={props.store} id="task-record_refs" self={id ? coreRef("task", id) : undefined} value={refs()} onChange={setRefs} onOpen={openRef} />
-              </Field>
-            </EditorRow>
-          </Show>
-          <Show when={shows("location")}>
-            <EditorRow icon={<MapPin />}>
-              <LocationField store={props.store} prefix="task" placeholder="Location" value={location()} onInput={typed("location", setLocation)} />
             </EditorRow>
           </Show>
           <Show when={shows("blocked")}>
@@ -893,14 +905,8 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
             <LinkedFrom store={props.store} self={coreRef("task", id!)} onOpen={openRef} />
           </Show>
           <Show when={existing?.created_by}>{(by) => <MadeBy store={props.store} by={by()} workflow={existing!.created_by_kind === "workflow"} />}</Show>
-        </div>
-      </div>
-      <div class="te-actions">
-        <Show when={existing}>
-          <Show when={!closed && !isLocal(id)}><Button size="icon" variant="ghost" aria-label="Focus" title="Focus" onClick={focus}><Timer /></Button></Show>
-          <DropdownMenu>
-            <DropdownMenuTrigger as="button" type="button" class={buttonVariants({ variant: "ghost", size: "icon" })} aria-label="More actions" title="More actions"><Ellipsis /></DropdownMenuTrigger>
-            <DropdownMenuContent class="[&_svg]:size-4">
+      </>}
+      menu={existing && (() => <>
               <Show when={!closed}><DropdownMenuItem onSelect={pause}>{paused ? <><Play /> Resume</> : <><Pause /> Pause</>}</DropdownMenuItem></Show>
               <Show when={!closed && existing!.scheduled_at && !existing!.other_times?.length}><DropdownMenuItem onSelect={unschedule}><CalendarX2 /> Unschedule</DropdownMenuItem></Show>
               <Show when={!closed}><DropdownMenuItem onSelect={wontDo}><X /> Won't do</DropdownMenuItem></Show>
@@ -910,13 +916,9 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               <Show when={!isLocal(id)}><DropdownMenuItem onSelect={history}><History /> History</DropdownMenuItem></Show>
               <DropdownMenuSeparator />
               <DropdownMenuItem danger onSelect={remove}><Trash2 /> Delete</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </Show>
-        <span class="muted end" aria-live="polite">{status()}</span>
-        <Button type="submit" variant={existing && replyOf(store(), existing) ? "outline" : "default"}>Save</Button>
-      </div>
-    </form>
+      </>)}
+      action={<Show when={existing && !closed && !isLocal(id)}><Button size="icon" variant="ghost" aria-label="Focus" title="Focus" onClick={focus}><Timer /></Button></Show>}
+    />
   );
 }
 
@@ -939,26 +941,22 @@ function MadeBy(props: { store: Store; by: string; workflow: boolean }) {
   );
 }
 
+const NOTE_REF = coreRef("note", "");
+
 type Extra = "subtasks" | "tags" | "recurrence" | "reminder" | "links" | "location" | "category" | "snooze" | "blocked";
 
-// The Add row, in the order people reach for them; `focus` is the control
+// The Add row, in the order of the rows; `focus` is the control
 // that takes focus once the field shows.
 const EXTRAS: { key: Extra; label: string; icon: typeof Plus; focus: string }[] = [
-  { key: "subtasks", label: "Subtasks", icon: ListChecks, focus: "task-subtask" },
-  { key: "tags", label: "Tags", icon: Tag, focus: "task-tags" },
   { key: "recurrence", label: "Repeat", icon: Repeat, focus: "task-recurrence" },
   { key: "reminder", label: "Reminder", icon: Bell, focus: "task-reminder" },
-  { key: "links", label: "Links", icon: Link2, focus: "task-page_id" },
-  { key: "location", label: "Location", icon: MapPin, focus: "task-location" },
   { key: "category", label: "Category", icon: Shapes, focus: "task-category" },
+  { key: "location", label: "Location", icon: MapPin, focus: "task-location" },
+  { key: "tags", label: "Tags", icon: Tag, focus: "task-tags" },
+  { key: "links", label: "Links", icon: Link2, focus: "task-record_refs" },
   { key: "blocked", label: "Blocked by", icon: Hourglass, focus: "task-blocked_by" },
-  { key: "snooze", label: "Snooze", icon: AlarmClock, focus: "task-snooze" }
+  { key: "snooze", label: "Snooze", icon: AlarmClock, focus: "task-snooze" },
+  { key: "subtasks", label: "Subtasks", icon: ListChecks, focus: "task-subtask" }
 ];
 
 const PRIORITY_NAMES = ["No priority", "Low", "Medium", "High"];
-
-// Fits a textarea to its text so the sheet scrolls instead of the box.
-export function grow(el: HTMLTextAreaElement) {
-  el.style.height = "auto";
-  el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
-}
