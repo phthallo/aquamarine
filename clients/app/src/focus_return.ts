@@ -113,9 +113,28 @@ const reachable = (el: Element) => !el.closest("[aria-hidden=true], [inert]");
 
 let last: Spot | null = null;
 
+// Where Ctrl+J was pressed, for an Escape in the field it went to. It holds
+// until the focus or a press goes anywhere but a place to ask.
+const ASKS = "[data-ai-ui], .today-tray";
+let asked: (() => void) | null = null;
+export const askedFrom = () => asked;
+export function holdAsked() {
+  const el = document.activeElement;
+  if (el?.closest(ASKS)) return;
+  asked = null;
+  if (!(el instanceof HTMLElement) || el === document.body) return;
+  const spot = spotOf(el), select = keepSelection();
+  asked = () => {
+    asked = null;
+    if (el.isConnected) el.focus({ preventScroll: true });
+    if (document.activeElement === el) select(el);
+    else returnTo(spot);
+  };
+}
+
 // After a change of screen focus goes to the new screen, not to a row there.
 export function forgetFocus() {
-  last = null;
+  last = asked = null;
 }
 
 // A field marked autofocus, such as a new note's title, takes focus before the heading.
@@ -155,11 +174,13 @@ export function watchFocus() {
   const focused = (e: FocusEvent) => {
     const el = e.target;
     if (!(el instanceof Element)) return;
+    if (!el.closest(ASKS)) asked = null;
     away = !!el.closest(OVERLAY);
     if (!away) last = spotOf(el);
   };
   const press = (e: PointerEvent) => {
     if (!(e.target instanceof Element)) return void (last = null);
+    if (!e.target.closest(ASKS)) asked = null;
     // No focusin follows a press on the control that already has focus.
     const again = last && !last.heading && last.el === document.activeElement && last.el.contains(e.target);
     if (!again && !e.target.closest(OVERLAY)) last = null;

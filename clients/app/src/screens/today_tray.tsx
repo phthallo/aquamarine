@@ -41,6 +41,7 @@ import type { Landed } from "./landed";
 import { hostFor } from "../extensions/hosts";
 import type { ExtensionReading } from "../extensions/host";
 import { anchoredAsk, askMode, setAskMode, sheetAnswer } from "../ask_mode";
+import { askedFrom } from "../focus_return";
 import { screenContext } from "../screen_context";
 import { sealedNotes, TextSent } from "./text_sent";
 import { foundNotes } from "../found_notes";
@@ -51,6 +52,7 @@ import { boxEmptied, replyInTray, restoreReplies, sendAnswer, sendReply, stopRep
 import { joinDraft, newTrayDraft, trayFor, type TrayDraft } from "../tray_draft";
 import { Facts } from "~/ui/facts";
 
+const CARD_OPEN = ".ai-card:not([hidden], [data-folded])";
 const FileTools = lazy(() => import("./file_tools"));
 // Imported when an answer shows: the home page draws this tray, and must not
 // load the AI bar with it.
@@ -339,6 +341,14 @@ export function DayTray(props: {
     hideAnswer();
     setAskMode(false);
     if (thread && !anchoredAsk()) props.store.ai.branch();
+  };
+  // Escape with no answer to close goes back to where Ctrl+J was pressed.
+  const escapeAsk = () => {
+    const back = answerShown() || document.querySelector(CARD_OPEN) ? null : askedFrom();
+    if (asking() || answerShown()) leaveAsk();
+    if (!back) return;
+    props.onClose?.();
+    back();
   };
   createEffect(() => props.store.ai.cardIn(me, anchoredAsk() ? null : cardShown()));
   onCleanup(() => props.store.ai.cardIn(me, false));
@@ -790,7 +800,7 @@ export function DayTray(props: {
               )}</Show>
             </div>
           )}</Show>}
-          onEscape={props.bare ? () => tray.closest(".today-timeline")?.querySelector<HTMLElement>(".needs-open [data-need]")?.focus() : landed() ? () => closeLanded() : answering()?.cancel ?? (asking() || answerShown() ? leaveAsk : undefined)}
+          onEscape={props.bare ? () => tray.closest(".today-timeline")?.querySelector<HTMLElement>(".needs-open [data-need]")?.focus() : landed() ? () => closeLanded() : answering()?.cancel ?? (asking() || answerShown() || (askedFrom() && !document.querySelector(CARD_OPEN)) ? escapeAsk : undefined)}
           pieces={pieces()} onAdd={answering() ? undefined : addPieces} onRemove={removePiece}
           links={links()} onLink={answering() ? undefined : addLink} savedOn={(url) => import("../saved").then((m) => m.savedBefore(props.store, url))}
           context={(answering()?.error?.() || (!props.bare && answering()?.note)) && <p>{!props.bare && answering()?.note}<Show when={answering()?.error?.()}>{(error) => <span class="tray-unsent" role="alert">{error()}</span>}</Show></p>}

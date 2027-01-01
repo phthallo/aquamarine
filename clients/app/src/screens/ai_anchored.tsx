@@ -14,6 +14,7 @@ import { hasContent, mergeContext, routeHasText, sameRoute } from "../ai_session
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
 import { keepFocus } from "../keep_focus";
+import { askedFrom } from "../focus_return";
 import { describe } from "./ai_bar";
 import { AnswerHead, Sealed, ThreadBody } from "./ai_answer";
 import { sealedNotes, TextSent } from "./text_sent";
@@ -53,15 +54,18 @@ const uncovered = (els: Iterable<Element>, pane: Element | null = fullPane()) =>
 // One line to type in. Enter sends once, clearing the field straight away;
 // a send that fails puts the text back if nothing new was typed. While the
 // thread is busy a send is queued. Escape is the caller's; when it leaves
-// focus nowhere, focus goes back to where it was before the field, such as
-// the control Ctrl+J was pressed on. `line`: whether the field says that
+// focus nowhere, focus goes back to where Ctrl+J was pressed, else to where it
+// was before the field. `line`: whether the field says that
 // highlighted text goes too (text_sent.tsx); `send` gets it as it was then.
 function AskField(props: { placeholder: string; busy: boolean; text: Signal<string>; describedby: string; line: boolean; send: (text: string, said: boolean) => Promise<boolean>; onEscape?: () => void; ref?: (el: HTMLTextAreaElement) => void; label?: string; tools?: JSX.Element; end?: JSX.Element; class?: string }) {
   let opener: HTMLElement | null = null;
   const escape = () => {
     props.onEscape?.();
     const at = document.activeElement;
-    if ((!at || at === document.body) && opener?.isConnected) opener.focus();
+    if (at && at !== document.body) return;
+    const back = askedFrom();
+    if (back) back();
+    else if (opener?.isConnected) opener.focus();
   };
   const field = (el: HTMLTextAreaElement) => {
     el.addEventListener("focus", (e) => {
@@ -688,7 +692,10 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     // A changed title is saved as its field is left, not as the field goes.
     const at = document.activeElement;
     if (at instanceof HTMLElement && cards.get(t.id)?.contains(at)) at.blur();
+    const empty = !t.runs.length && !t.busy && !t.queued.length;
     if (leave(t.id)) return;
+    const back = askedFrom();
+    if (empty && back) return back();
     // Where a page has a write box, that is its ask field. In a full screen
     // pane without one, the next Escape is the pane's, not the pill's.
     const [box] = uncovered(document.querySelectorAll(".today-tray[data-today]:not([hidden]) .composer textarea")) as HTMLElement[];

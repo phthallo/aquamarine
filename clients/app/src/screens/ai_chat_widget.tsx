@@ -9,6 +9,7 @@ import { chatFocus, setChatFocus } from "../ask_mode";
 import { motionOff } from "../eink";
 import { followBottom } from "../follow_bottom";
 import { keepFocus } from "../keep_focus";
+import { askedFrom } from "../focus_return";
 import { screenContext } from "../screen_context";
 import { useStore } from "../solid";
 import { ContextChips, useContextParts } from "./ai_bar";
@@ -139,7 +140,7 @@ function Chat(props: WidgetProps & { id: string }) {
         </Show>
       </div>
       <TextSent id={sentId} shown={!!line()} />
-      <Composer class="ai-ask" label="Ask AI" placeholder={placeholder()} busy={thread().busy} text={draftOf(props.id)} describedby={sentId} onStart={() => { said = !!line(); }} onSend={(text) => send(text, true)} ref={(el) => { input = el; }}
+      <Composer class="ai-ask" label="Ask AI" placeholder={placeholder()} busy={thread().busy} text={draftOf(props.id)} describedby={sentId} onStart={() => { said = !!line(); }} onSend={(text) => send(text, true)} onEscape={thread().runs.length ? undefined : askedFrom() ?? undefined} ref={(el) => { input = el; }}
         end={<Show when={thread().busy}><Button variant="ghost" size="sm" class="ai-stop" onClick={() => { props.store.ai.cancel(props.id); input.focus(); }}>Stop</Button></Show>} />
       <div class="ai-context">
         <ContextChips store={props.store} context={sentContext()} off={parts.off()} toggle={parts.toggle} />
