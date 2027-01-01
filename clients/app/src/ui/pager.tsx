@@ -50,18 +50,19 @@ const SCROLL_OVERLAP = 48
 
 // Pages through a scrolling pane by its height, for a display that redraws
 // slowly. Shown only while the pane's content is taller than the pane.
-export function scrollPages(scrollTop: number, scrollHeight: number, clientHeight: number) {
-  const step = Math.max(1, clientHeight - SCROLL_OVERLAP)
+// `covered`: how much of the pane's end a bar that stays in place hides.
+export function scrollPages(scrollTop: number, scrollHeight: number, clientHeight: number, covered = 0) {
+  const step = Math.max(1, clientHeight - covered - SCROLL_OVERLAP)
   const pages = scrollHeight <= clientHeight + 1 ? 1 : 1 + Math.ceil((scrollHeight - clientHeight) / step)
   const page = scrollTop + clientHeight >= scrollHeight - 1 ? pages - 1 : Math.min(pages - 1, Math.round(scrollTop / step))
   return { page, pages, step }
 }
 
-export function ScrollPageBar(props: { scroller: HTMLElement }) {
+export function ScrollPageBar(props: { scroller: HTMLElement; covered?: (() => number) | undefined }) {
   const [state, setState] = createSignal({ page: 0, pages: 1, step: 1 })
   const measure = () => {
     const s = props.scroller
-    setState(scrollPages(s.scrollTop, s.scrollHeight, s.clientHeight))
+    setState(scrollPages(s.scrollTop, s.scrollHeight, s.clientHeight, props.covered?.()))
   }
   onMount(() => {
     const s = props.scroller

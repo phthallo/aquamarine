@@ -1,8 +1,5 @@
 import { kept } from "../kept";
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, For, Show, untrack, type JSX } from "solid-js";
-import { lazy } from "../lazy";
-import { Portal } from "solid-js/web";
-import { einkOn, onDisplayChange } from "../eink";
 import { Button } from "~/ui/button";
 import { mountScreen, useNow, useStore } from "../solid";
 import { searchKey } from "../keys";
@@ -28,6 +25,7 @@ import { BOX_VIEWS, VIEWS, SHOWS_DONE, isViewId, applyMove, recentlyDone, TaskVi
 import { EMPTY_FILTER, normalizeFilter, filterActive, filterClock, filterCount, filterTasks, onlyProject, ownedTasks, tagNames, taskOwner, typedText, keepTypedText, inProject, withUnread, type TaskFilter, type TaskOwner } from "../views/task_filters";
 import { FilterBar } from "../views/filter_bar";
 import { isClosed } from "../task_status";
+import { PanePages } from "~/ui/pane_pages";
 import { Segmented } from "~/ui/segmented";
 import { Archive, CalendarClock, Download, FolderPlus, LayoutGrid, List, ListFilter, MessageSquare, Plus, Repeat, RotateCcw, SlidersHorizontal, UserRound, Users } from "lucide-solid";
 import { DropdownMenuCheckboxItem, DropdownMenuGroup, DropdownMenuGroupLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "~/ui/dropdown-menu";
@@ -424,32 +422,13 @@ export function TaskViewsMenuItems(props: {
   );
 }
 
-const ScrollPageBar = lazy(() => import("./note_gallery").then((m) => ({ default: m.ScrollPageBar })));
-
-// On an e-ink display the Lists screen turns a page at a time. The bar sits
-// below the scrolling pane, not in it, so it stays in place.
-function ListPageBar() {
-  let marker!: HTMLSpanElement;
-  const [eink, setEink] = createSignal(einkOn());
-  onCleanup(onDisplayChange(() => setEink(einkOn())));
-  const [pane, setPane] = createSignal<HTMLElement | null>(null);
-  // The screen is drawn before the shell puts it in the pane.
-  onMount(() => { const frame = requestAnimationFrame(() => setPane(marker.closest<HTMLElement>(".main"))); onCleanup(() => cancelAnimationFrame(frame)); });
-  return (
-    <>
-      <span ref={marker} hidden />
-      <Show when={eink() && pane()?.parentElement}>{(body) => <Portal mount={body()}><ScrollPageBar scroller={pane()!} /></Portal>}</Show>
-    </>
-  );
-}
-
 // For the shell and the panes still built from the old screen contract.
 export function viewsScreen(store: Store, nav: Nav, initial?: string, options: TaskViewsOptions = {}) {
   let api: TaskViewsApi = { filter: normalizeFilter(options.filter), view: "list", show: () => false, search: () => undefined };
   const screen = mountScreen(() => (
     <>
       <TaskViews store={store} nav={nav} initial={initial} ref={(a) => { api = a; }} {...options} />
-      <Show when={!options.compact}><ListPageBar /></Show>
+      <Show when={!options.compact}><PanePages /></Show>
     </>
   ), options.compact ? "compact-views" : "page wide lists-page");
   return { ...screen, show: (route: string) => api.show(route), shortcut: (e: KeyboardEvent) => searchKey(e, () => api.search()), get filter() { return api.filter; }, get view() { return api.view; } };

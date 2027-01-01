@@ -38,6 +38,7 @@ import { BackButton } from "../ui/back-button";
 import { IconButton } from "../ui/icon-button";
 import { OverflowMenu, type Action } from "../ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
+import { PanePages } from "../ui/pane_pages";
 import { Progress } from "../ui/progress";
 import { Stepper } from "../ui/stepper";
 import { Tabs } from "../ui/tabs";
@@ -284,6 +285,10 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
               <TodayTray store={props.store} nav={props.nav} date={d} hidden={full() && !asking()} bare={full()}><LaterLine store={props.store} later={later} /></TodayTray>
             </Show>
           )}</Show>
+          {/* In one column the note stays over the end of the pane. */}
+          <Show when={!full() && props.at == null}>
+            <PanePages scroller={wide() ? columns()?.querySelector<HTMLElement>(".tl-main") : null} covered={() => (wide() ? 0 : columns()?.querySelector<HTMLElement>(":scope > .today-tray")?.offsetHeight ?? 0)} />
+          </Show>
         </div>
       </Show>
     </>
