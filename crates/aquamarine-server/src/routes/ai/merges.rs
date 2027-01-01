@@ -525,12 +525,12 @@ pub(super) const DROPS: &str = ". Drops: ";
 fn in_words(lost: &Map<String, Value>, zone: Tz, clock: &str) -> Vec<String> {
     let day = |value: &Value| {
         let day = value.as_str().and_then(time::parse_date);
-        day.map(|day| day.format("%a %-d %b").to_string())
+        day.map(|day| day.format("%a %-d %b %Y").to_string())
     };
     let moment = |value: &Value| {
         let at = time::parse_time(value.as_str()?, zone)?;
         let at = zone.from_utc_datetime(&at);
-        Some(at.format(&format!("%a %-d %b {clock}")).to_string())
+        Some(at.format(&format!("%a %-d %b %Y {clock}")).to_string())
     };
     let name = |value: &Value| value.as_str().map(quoted);
     // The first two and a count.
@@ -646,7 +646,8 @@ struct Described {
 impl Described {
     /// Whether it is closed, and its date, repeat, project and assignee,
     /// each where it differs from `other`'s, in brackets after a space, or
-    /// nothing.
+    /// nothing. The app writes the days in the member's format (`mergeDays` in
+    /// clients/app/src/ai_session.ts).
     fn beside(&self, other: &Self, zone: Tz, clock: &str) -> String {
         let mut parts = Vec::new();
         if self.status != other.status {
@@ -659,10 +660,11 @@ impl Described {
         if (self.scheduled_at, self.due_on) != (other.scheduled_at, other.due_on) {
             if let Some(at) = self.scheduled_at {
                 let at = zone.from_utc_datetime(&at);
-                parts.push(format!("at {}", at.format(&format!("%a %-d %b {clock}"))));
+                let at = at.format(&format!("%a %-d %b %Y {clock}")).to_string();
+                parts.push(format!("at {at}"));
             }
             if let Some(day) = self.due_on {
-                parts.push(format!("due {}", day.format("%a %-d %b")));
+                parts.push(format!("due {}", day.format("%a %-d %b %Y")));
             }
             if self.scheduled_at.is_none() && self.due_on.is_none() {
                 parts.push("no date".into());

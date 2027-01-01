@@ -272,6 +272,7 @@ function changeLines(store: Store, task: Task, action: AiAction): JSX.Element {
   if (action.tool === "tasks_pause") return <span class="ai-field">Pause</span>;
   if (action.tool === "tasks_resume") return <span class="ai-field">Resume</span>;
   if (action.tool === "tasks_unschedule") return <span class="ai-field">Unschedule</span>;
+  if (action.tool === "tasks_merge") return <span class="ai-field">{summaryText(action)}</span>;
   return (
     <For each={taskChanges(store, task, action)} fallback={<span class="ai-field">No visible change</span>}>{(c) => (
       <span class="ai-field">
