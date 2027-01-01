@@ -16,14 +16,14 @@ The user opens Routines and clicks "New routine". A dialog titled "New routine" 
 stateDiagram-v2
     [*] --> List
     List --> Editor: "New routine", or click a routine row
-    Editor --> List: Escape, click outside, close button
+    Editor --> List: Escape, click outside, "Cancel"
     Editor --> Dirty: first change
     Dirty --> List: Escape, click outside, then "Discard" (changes lost)
     Dirty --> Saved: "Save"
     Saved --> List: queued, dialog closes
     Saved --> List: refused later (routine reverts, error note)
     Editor --> Archived: "Archive"
-    Editor --> Deleted: "Delete" then confirm
+    Editor --> Deleted: "Delete", with Undo
     List --> Restored: "Restore" on an archived row
 ```
 
@@ -38,7 +38,7 @@ The list is in the routines' saved order. Each row shows the icon (a default whe
 
 ### Ending at once
 
-Escape, the close button or a click outside the dialog closes the editor with nothing changed and nothing sent, as long as no field was touched. "Save" is disabled while the name is blank.
+Escape, "Cancel" or a click outside the dialog closes the editor with nothing changed and nothing sent, as long as no field was touched. "Save" is disabled while the name is blank.
 
 ### Becoming extended
 
@@ -59,8 +59,8 @@ Removing a step in the editor only takes effect on "Save".
 ### Finishing
 
 - **Save.** Sends the routine with all its steps in one write. A new routine appears in the list at once, and an edited one changes at once. The dialog closes as soon as the write is queued. If the server refuses it later, the routine goes back to the server's version and an error note shows the message; the typed values are gone ([records and sync](../foundations/records-and-sync.md#finishing)). Steps are kept in the order shown. The editor has no "finish by" field and sends none.
-- **Archive** (only when editing). The routine leaves the active list and appears under "Archived". The dialog closes only when the write is accepted locally; on a failure it stays open and an error note shows.
-- **Delete** (only when editing). Asks "Delete <name>?" with the text "Its run history is deleted too." and the buttons "Delete" and "Cancel". On confirm the routine, its steps and its runs are removed and the dialog closes. Cancel returns to the editor.
+- **Archive** (only when editing, in the "More actions" menu). The routine leaves the active list and appears under "Archived". The dialog closes only when the write is accepted locally; on a failure it stays open and an error note shows.
+- **Delete** (only when editing, last in the "More actions" menu). The dialog closes and a note reads "Deleted <name>. Its run history goes with it." with Undo. The routine, its steps and its runs are removed when the Undo window ends.
 - **Restore.** The routine returns to the active list at once.
 
 If the routine is already gone when the editor opens, the dialog reads "This routine was deleted."; an editor already open keeps its fields and a save is refused.

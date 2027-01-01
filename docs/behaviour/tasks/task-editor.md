@@ -2,7 +2,7 @@
 
 ## Summary
 
-The task editor is a dialog over the current screen that creates one task or edits an existing one. It has a title field at the top and, below it, the task's other fields: scheduled time, length, repeat, due date, priority, project, category, page, tags, location, linked records, notes and subtasks. For an existing task it also has buttons to finish, focus, pause, unschedule and delete the task. Saving closes it.
+The task editor is a dialog over the current screen that creates one task or edits an existing one. It has the same layout as the [event's](../calendar/calendar-events.md): the title, the notes and the subtasks on the left and the task's other fields in rows on the right. Where the form itself is narrower than 640 px, the rows are under the text. For an existing task it also has buttons to finish, focus, pause, unschedule and delete the task. Saving closes it.
 
 The title field also reads dates, lengths, tags and similar from what is typed and fills the other fields for the user ([title parsing](title-parsing.md)). This document covers the dialog itself: how it opens, what it saves and what happens when it is dismissed. The buttons' effects are in [complete, pause and reopen](complete-pause-and-reopen.md); the subtask list is in [subtasks](subtasks.md); the repeat field is in [recurrence](recurrence.md).
 
@@ -15,9 +15,9 @@ The user clicks a task. The dialog opens. They change the due date to next Frida
 ```mermaid
 stateDiagram-v2
     [*] --> Open: click a task, "New task", an add control, or a palette entry
-    Open --> Closed: Escape, click outside, or close (nothing touched)
+    Open --> Closed: Escape, click outside, or "Cancel" (nothing touched)
     Open --> Dirty: first change to any field
-    Dirty --> Closed: Escape or click outside, then "Discard" (typed text lost)
+    Dirty --> Closed: Escape, click outside or "Cancel", then "Discard" (typed text lost)
     Dirty --> Saving: Enter in a single-line field, Ctrl+Enter or Cmd+Enter, or "Save"
     Open --> Saving: same
     Saving --> Dirty: title blank (title focused, nothing sent)
@@ -40,7 +40,7 @@ The dialog shows the task's saved values. For a new task the fields are empty ex
 
 ### Ending at once
 
-Escape, a click on the dimmed area outside the dialog, or the dialog's close button closes it with nothing saved and nothing sent when no field was touched. A new task is not created. Once any field has been edited, including typing in the subtask field or ticking a subtask, closing asks "Discard changes?" with "Discard" and a cancel button.
+Escape, a click on the dimmed area outside the dialog, or "Cancel" closes it with nothing saved and nothing sent when no field was touched. A new task is not created. Once any field has been edited, including typing in the subtask field or ticking a subtask, closing asks "Discard changes?" with "Discard" and a cancel button.
 
 Pressing "Save" with a blank title, or only spaces, does nothing except put the cursor back in the title field. No message shows.
 
@@ -68,11 +68,11 @@ These fields show only once they hold a value or are picked from the "Add" row u
 | Field | Control | Notes |
 |---|---|---|
 | Subtasks | List and "Subtask" field | Not offered for a subtask. [Subtasks](subtasks.md). |
-| Tags | Text with suggestions | Placeholder "Tags"; comma separated. |
-| Repeat | Drop-down | "Does not repeat", "Every day", "Every weekday", "Every week", "Every month", "Every year", "Custom…" (which shows the repeat form); with a rule, a "Count from completion" check box ([recurrence](recurrence.md)). |
-| Links | Note picker, label "Linked note", then a record picker, label "Linked" | One "Links" item in the Add row shows both. The note picker links a note, and its "New" choice makes a note with the task's title. The record picker links other records; "Linked from" lists records that link here. |
-| Location | Text with suggestions | Placeholder "Location". |
+| Repeat | Drop-down on a row of its own | "Does not repeat", "Every day", "Every weekday", "Every week", "Every month", "Every year", "Custom…" (which shows the repeat form); with a rule, a "Count from completion" check box ([recurrence](recurrence.md)). |
 | Category | Text with suggestions | Placeholder "Category". |
+| Location | Text with suggestions | Placeholder "Location". |
+| Tags | Text with suggestions | Placeholder "Tags"; comma separated. |
+| Links | One picker with chips, placeholder "Link a record" | Searches notes, tasks, events, projects, routines and extension records. The first note picked is the task's own note; later ones are linked records. "New note", while the task has no note of its own, makes one with the task's title. Under the rows, "Linked from" lists records that link here. |
 | Blocked by | Task picker, label "Blocked by" | Searches open tasks, leaving out this task, its subtasks and tasks already picked; up to 8 choices. Each picked task is a chip that opens it; a done one reads "<title> (done)" and a deleted one "Deleted task". At most 20. See [Blocked by](#blocked-by). |
 | Snooze | A date as text ("Not snoozed" while unset), label "Snoozed until", with a "Clear" button once set | The day the task comes back. See [Snooze](#snooze). |
 
@@ -81,7 +81,7 @@ Once shown, a field stays for the life of the dialog even if it is cleared.
 - A field changed by hand is remembered as set by hand. Later parsing never overwrites it.
 - Deleting a fragment from the title (for example "tomorrow") puts the field it filled back to what it held before the parse, unless that field was set by hand.
 - Enter in a single-line field saves the task, except in the subtask field, where it adds the subtask. Enter in "Notes" starts a new line. Ctrl+Enter or Cmd+Enter saves from anywhere, including "Notes".
-- Choosing "New" in the page picker only remembers that a page is wanted. The page is made when the task is saved ([references and mentions](../notes/references-and-mentions.md)).
+- Choosing "New note" in Links only remembers that a note is wanted, and its chip reads "New: <title>". The note is made when the task is saved ([references and mentions](../notes/references-and-mentions.md)).
 - Opening the linked page or a linked record from the dialog saves the task first, then opens it.
 - The dialog does not follow changes made elsewhere. It keeps the values it opened with.
 
@@ -89,7 +89,7 @@ Once shown, a field stays for the life of the dialog even if it is cleared.
 
 **Save** (Enter, Ctrl+Enter, Cmd+Enter or the "Save" button) first finishes any parse still due, then:
 
-1. Links or creates the page chosen with "New".
+1. Links the note, or creates the one chosen with "New note".
 2. For a new task, creates it with the starting fields and everything typed; for an existing task, updates it with only the fields that changed. If nothing changed, no write is made.
 3. Creates any subtasks typed for a new task.
 4. Closes the dialog.
@@ -98,7 +98,7 @@ While this runs the footer reads "Saving". The task is changed on this device at
 
 The server fills in what the user did not: a task with a scheduled time is "planned", one without is unscheduled (status `inbox`), and a done task stays done ([unscheduled tasks](inbox.md)). The tag field is saved as a list of names.
 
-The controls for an existing task act at once and close the dialog. "Done" or "Reopen" is the round check box before the title, as on task rows; it saves the other fields first when any changed. The others do not save the other fields. "Focus" is an icon button beside "Save". The rest are in the "More actions" menu:
+The controls for an existing task act at once and close the dialog. "Done" or "Reopen" is the round check box before the title, as on task rows; it saves the other fields first when any changed. The others do not save the other fields. At the bottom, the "More actions" menu ("…") and the icon button "Focus" are at the left end, and "Cancel" and "Save" at the right end; on a phone "Cancel" and "Save" are at the top. The rest are in the menu:
 
 | Control | Shown when | Effect |
 |---|---|---|
@@ -108,7 +108,7 @@ The controls for an existing task act at once and close the dialog. "Done" or "R
 | "Pause" or "Resume" | Task is open | [Complete, pause and reopen](complete-pause-and-reopen.md) |
 | "Unschedule" | Task is open and has one scheduled time | Clears the scheduled time and makes the task unscheduled; the due date stays |
 | "History" | The server has the task | Opens the task's History in [Activity](../shell/activity.md) |
-| "Delete" | Always | Asks "Delete “<title>”?" with "Its subtasks are deleted too.", then deletes ([complete, pause and reopen](complete-pause-and-reopen.md)) |
+| "Delete" | Always | Deletes with Undo ([complete, pause and reopen](complete-pause-and-reopen.md)) |
 
 ## Modifiers
 
@@ -120,7 +120,7 @@ The controls for an existing task act at once and close the dialog. "Done" or "R
 | Ctrl+Enter or Cmd+Enter | Saves from any field. | Same. |
 | Task not yet on the server (created offline) | Same, but "Focus" is hidden. | Same. |
 | Offline | Saves locally; the parse is skipped if the server cannot be reached. | Same. |
-| Narrow window | The dialog fits the width. | No effect. |
+| Narrow form | The rows are under the text. | Follows the width of the form, not of the window. |
 | Encrypted workspace | Same; tasks are not encrypted. | No effect. |
 | Member (not owner) | Same as owner. | No effect. |
 
@@ -154,9 +154,9 @@ After any of these the user is back on the screen they were on, with the task as
 
 **History and undo.** Saving a new task shows a status note, "Added task <title>", with "Undo", which deletes the task and its subtasks; Redo makes them again. A task with a subtask added since stays, with all of them ([subtasks](subtasks.md)). The change is on the undo list ([actions and input](../foundations/actions-and-input.md)). A saved change to an existing task has no undo: it is reverted by editing again. A deleted task can be brought back from [Activity](../shell/activity.md) for 30 days.
 
-**Containers.** The Project field moves the task into a project. The Note field links a note.
+**Containers.** The Project field moves the task into a project. The Links field links a note.
 
-**What the task came from** is under the title of the sheet, with its arrow ([task views](task-views.md)). It can't be edited. When a drafted reply to that message waits, it is there too, with "Send" ([a reply on its task](../today/needs-you.md#reply-on-task)), and "Save" has no fill in a wide window. The sheet closes once the reply was sent, unless it has changes that aren't saved. Undo of a deleted task and of a merge put it back; the next one of a repeating task has none, since it isn't about that message again.
+**What the task came from** is under the title of the sheet, with its arrow ([task views](task-views.md)). It can't be edited. When a drafted reply to that message waits, it is there too, with "Send" ([a reply on its task](../today/needs-you.md#reply-on-task)), and "Save" has no fill. The sheet closes once the reply was sent, unless it has changes that aren't saved. Undo of a deleted task and of a merge put it back; the next one of a repeating task has none, since it isn't about that message again.
 
 **Archived and locked state.** Archived projects are not offered in the Project field. A task already in one keeps it until changed.
 

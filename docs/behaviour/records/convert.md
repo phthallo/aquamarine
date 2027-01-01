@@ -7,7 +7,7 @@ A task, an event or a note can be turned into one of the other two kinds, or cop
 It lives in three menus:
 
 - the task sheet's ⋯ "More actions" menu;
-- the event sheet's ⋯ "More actions" button, next to Delete;
+- the event sheet's ⋯ "More actions" menu, above Delete;
 - the note's "Note options" ⋯ menu.
 
 Each menu has a "Convert to" and a "Copy as" submenu. Each submenu lists the two other kinds, out of Task, Event and Note. Fields the new kind cannot hold are dropped, and the note says which. Converting is a create followed by a delete (an archive for a note); there is no server request that converts.

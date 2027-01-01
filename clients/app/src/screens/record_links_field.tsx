@@ -2,7 +2,9 @@
 // records of extensions such as People or Recipes. Chips open the record,
 // and a box searches all of them.
 import { For, Show, createEffect, createSignal, on, onCleanup } from "solid-js";
+import { Plus } from "lucide-solid";
 import type { Store } from "../store";
+import { NEW_PAGE } from "./shared_fields";
 import { recordSuggestions } from "../extensions/enhance";
 import { EXTENSION_ICONS } from "../extensions/icons";
 import type { Backlink, Pill } from "../links";
@@ -11,8 +13,9 @@ import { ChipCombobox, type ChipOption, type ChipView } from "~/ui/chip-combobox
 
 const REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
 
-// `self` is the record's own ref, which it cannot link.
-export function RecordLinksField(props: { store: Store; id: string; self?: string | undefined; value: string[]; onChange: (refs: string[]) => void; onOpen: (ref: string) => void }) {
+// `self` is the record's own ref, which it cannot link. `newNote` is the title
+// of the note that NEW_PAGE stands for, where the record can get one.
+export function RecordLinksField(props: { store: Store; id: string; self?: string | undefined; newNote?: (() => string) | undefined; value: string[]; onChange: (refs: string[]) => void; onOpen: (ref: string) => void }) {
   // A ref maps to null once it is known to be unavailable.
   const [chips, setChips] = createSignal(new Map<string, ChipView | null>());
   const iconNamed = (name: string | null | undefined) => (name && Object.hasOwn(EXTENSION_ICONS, name) ? EXTENSION_ICONS[name] : null);
@@ -21,19 +24,26 @@ export function RecordLinksField(props: { store: Store; id: string; self?: strin
 
   createEffect(() => {
     for (const ref of props.value) {
-      if (chips().has(ref)) continue;
+      if (ref === NEW_PAGE || chips().has(ref)) continue;
       load(ref).then((pill) => setChips((old) => new Map(old).set(ref, pill && fromPill(pill))));
     }
   });
 
   const search = (query: string) =>
     recordSuggestions(props.store, query, props.self ? [...props.value, props.self] : props.value)
-      .then((found) => found.map((s): ChipOption => ({ value: s.value, label: s.label, icon: iconNamed(s.icon) })));
+      .then((found) => {
+        const options = found.map((s): ChipOption => ({ value: s.value, label: s.label, icon: iconNamed(s.icon) }));
+        const fresh: ChipOption[] = props.newNote && !props.value.includes(NEW_PAGE) ? [{ value: NEW_PAGE, label: "New note", icon: Plus }] : [];
+        // After what was searched for, so Enter takes a match first.
+        return query.trim() ? [...options, ...fresh] : [...fresh, ...options];
+      });
   function picked(option: ChipOption) {
+    if (option.value === NEW_PAGE) return;
     setChips((old) => new Map(old).set(option.value, { label: option.label, icon: option.icon }));
     load(option.value).then((pill) => { if (pill) setChips((old) => new Map(old).set(option.value, fromPill(pill))); });
   }
   const chip = (ref: string): ChipView => {
+    if (ref === NEW_PAGE) return { label: `New: ${props.newNote?.().trim() || "Untitled"}`, icon: Plus };
     const known = chips().get(ref);
     if (known) return known;
     return chips().has(ref) ? { label: "Unavailable", class: "chip unavailable" } : { label: "Loading" };

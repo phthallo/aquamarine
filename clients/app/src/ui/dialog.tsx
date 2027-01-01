@@ -42,6 +42,13 @@ const DialogOverlay = <T extends ValidComponent = "div">(
   )
 }
 
+// Asks to close the dialog, as Escape does, so an editor asks about what is unsaved.
+const DialogCancel = (props: { label?: string | undefined; variant: "outline" | "ghost"; size?: "default" | "sm" | undefined }) => (
+  <DialogPrimitive.CloseButton as={Button} class="cancel" variant={props.variant} size={props.size} aria-label={props.label ?? "Cancel"}>{props.label ?? "Cancel"}</DialogPrimitive.CloseButton>
+)
+
+const FOCUSABLE = ":is(input, textarea, select, button):not(:disabled), a[href], [contenteditable=true], [tabindex='0']"
+
 type DialogContentProps<T extends ValidComponent = "div"> =
   DialogPrimitive.DialogContentProps<T> & {
     class?: string | undefined
@@ -105,6 +112,13 @@ const DialogContent = <T extends ValidComponent = "div">(
   const opened = (e: Event) => {
     before = document.activeElement instanceof HTMLElement ? document.activeElement : null
     local.onOpenAutoFocus?.(e)
+    if (e.defaultPrevented || !sheet()) return
+    // The header is first in the order of focus, as on screen, but the dialog
+    // opens on its content.
+    e.preventDefault()
+    const dialog = e.currentTarget as HTMLElement
+    const first = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE)].find((el) => !el.closest(".sheet-head") && el.checkVisibility?.() !== false)
+    ;(first ?? dialog).focus({ preventScroll: true })
   }
   const closed = (e: Event) => {
     local.onCloseAutoFocus?.(e)
@@ -132,19 +146,15 @@ const DialogContent = <T extends ValidComponent = "div">(
         onCloseAutoFocus={closed}
         {...rest}
       >
-        {props.children}
-        {/* After the children so the first field still takes focus on open;
-            CSS draws it first. */}
         <Show when={sheet()}>
           <div class="sheet-head">
-            <DialogPrimitive.CloseButton as={Button} variant="ghost">
-              {local.sheetAction ? "Cancel" : "Close"}
-            </DialogPrimitive.CloseButton>
+            <DialogCancel variant="ghost" label={local.sheetAction ? "Cancel" : "Close"} />
             <Show when={local.sheetAction}>
               <Button class="sheet-action" variant={outline() ? "outline" : "default"} onClick={submit} disabled={blocked()} ref={watchSubmit}>{local.sheetAction}</Button>
             </Show>
           </div>
         </Show>
+        {props.children}
         <Show when={!sheet() && (props.closeButton ?? !launcher())}>
         <DialogPrimitive.CloseButton as={IconButton} label="Close" aria-label="Close" size="sm" class="absolute right-4 top-4 pointer-coarse:right-2 pointer-coarse:top-2">
           <X size={16} />
@@ -204,6 +214,7 @@ function openDialog<T = void>(view: (close: (value: T) => void) => JSX.Element):
 
 export {
   Dialog,
+  DialogCancel,
   DialogContent,
   DialogTitle,
   DialogDescription,
