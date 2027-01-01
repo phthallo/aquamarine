@@ -1,6 +1,7 @@
 //! The note write helpers against the client's. `note_write/client.json`
 //! was written from `note_write/cases.json` by `make_client_fixtures.mjs`
 //! running the client's own functions; regenerate it when either changes.
+#![cfg(feature = "dates")]
 
 use aquamarine_core::note_write::{derived_fields, journal, render_template, with_section};
 use serde_json::{Value, json};

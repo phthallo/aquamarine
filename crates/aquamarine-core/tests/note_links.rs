@@ -1,5 +1,6 @@
 //! Markdown links to notes' files: reading them, writing them from
 //! wikilinks, and publishing them as wikilinks are published.
+#![cfg(feature = "dates")]
 
 use aquamarine_core::markdown::publish::{self, Target};
 use aquamarine_core::markdown::{

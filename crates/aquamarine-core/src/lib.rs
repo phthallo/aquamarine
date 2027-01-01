@@ -25,6 +25,7 @@ pub mod ink;
 pub mod json_schema;
 pub mod keys;
 pub mod labels;
+#[cfg(feature = "dates")]
 pub mod markdown;
 #[cfg(feature = "dates")]
 pub mod meetings;
@@ -37,6 +38,7 @@ pub mod moments;
 pub mod note_agents;
 #[cfg(feature = "dates")]
 pub mod note_search;
+#[cfg(feature = "dates")]
 pub mod note_write;
 #[cfg(feature = "dates")]
 pub mod own_collections;
