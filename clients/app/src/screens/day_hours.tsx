@@ -122,7 +122,7 @@ export function DayHours(props: { store: Store; nav: Nav; date: string; rows: Da
       </Show>
       <div class="day-hours" style={{ "min-height": `${boxHeight()}px` }} ref={(el) => { observer.observe(el); el.addEventListener("wheel", onWheel, { passive: false }); }}>
         <div class="tl" data-clock={store().timeFormat}>
-          <For each={marks()}>{({ hour, height }) => <div class="tl-row day-mark" style={{ height: `${height}px` }}aria-hidden="true"><time>{at(instant(props.date, hour, 0, tz()).getTime())}</time><i /></div>}</For>
+          <For each={marks()}>{({ hour, height }) => <div class="tl-row day-mark" style={{ height: `${height}px` }} aria-hidden="true"><time>{at(instant(props.date, hour, 0, tz()).getTime())}</time><i /></div>}</For>
           <Show when={!empty()} fallback={<Show when={!allDay()}><p class="sr-only">{props.none}</p></Show>}>
             <div class="day-rows">
               <ol>
