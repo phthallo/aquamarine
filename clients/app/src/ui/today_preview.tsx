@@ -119,6 +119,7 @@ export class PreviewStore extends EventTarget {
   personId() { return null; }
   today: Today | null = null;
   tasks = new Map<string, Task>();
+  subtasks = new Map<string, Task[]>();
   pages = new Map<string, Page>();
   focusSessions = new Map<string, never>();
   // No answer card opens here, so none is kept for a reload.

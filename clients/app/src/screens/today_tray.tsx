@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createRenderEffect, createResource, createSignal, createUniqueId, For, Index, type JSX, lazy, on, onCleanup, onMount, Show, Suspense, type Signal } from "solid-js";
-import { ArrowRight, Check, ChevronDown, MessageSquare, Plus, X } from "lucide-solid";
+import { ArrowRight, Check, ChevronDown, CircleCheck, MessageSquare, Plus, X } from "lucide-solid";
 import { withKeys } from "../shortcuts";
 import { addLine, draftOf, hasDraft } from "../ai_drafts";
 import { answeredText, busyLine, doneText, groupActions, isSentNotification, sentText, statusNow } from "../ai_session";
@@ -11,6 +11,7 @@ import type { AiAction, AiBlock, AiRun, CalendarEvent, Page, Task, Workflow } fr
 import { Superseded } from "../api";
 import { changeTaskNotes, isAnswered, UNREAD, waitsForServer, type CaptureMessage, type SentAddress } from "../capture";
 import type { Filed } from "../filing";
+import type { NoteLine } from "../line_task";
 import { replaceLink, splitFiles, type NoteEdit, type Upload } from "../attachments";
 import { kindOf, newPiece, overLimit } from "../capture_kinds";
 import { notesSealed } from "../suggest_setting";
@@ -27,7 +28,8 @@ import { createHoverPopover, Popover, PopoverContent, PopoverTrigger } from "../
 import { ReadingChips } from "../ui/reading-chips";
 import { NARROW, useMedia } from "../ui/responsive";
 import { journalAuthor, journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
-import { shownWords } from "../journal_links";
+import { LINK_LINE, linkWords, shownWords } from "../journal_links";
+import { ownMenu } from "../menu_target";
 import { openExternal } from "../platform";
 import { lineNow } from "../box_marks";
 import { hideCovered, keepEnd, keepHeight, wholeLines } from "../lib/keep_end";
@@ -135,6 +137,27 @@ export function DayTray(props: {
     }
     return out;
   });
+  // Entries that a subtask was made from, or that a proposed task is for.
+  const claimed = createMemo(() => {
+    const id = page()?.id;
+    const from = [...[...store().subtasks.values()].flat(), ...store().ai.proposals.flatMap((a) => (a.tool === "tasks_create" ? a.arguments as Partial<Task> : []))];
+    return new Set(from.flatMap((t) => (id && t.page_id && props.store.serverId(t.page_id) === id ? t.source_anchor : [])));
+  });
+  // The Undo of each task made here from an entry, until the tray goes.
+  const [undos, setUndos] = createSignal<ReadonlyMap<string, () => Promise<boolean>>>(new Map());
+  const making = new Set<string>();
+  const makeTask = (anchor: string, line: () => Omit<NoteLine, "pageId" | "anchor">) => attempt(async () => {
+    const pageId = page()?.id;
+    if (!pageId || making.has(anchor)) return;
+    making.add(anchor);
+    try {
+      const undo = await (await import("../line_task")).makeLineTask(props.store, () => ({ pageId, anchor, ...line() }));
+      if (undo) setUndos(new Map(undos()).set(anchor, undo));
+    } finally {
+      making.delete(anchor);
+    }
+  });
+  const asTask = (anchor: string): LineTask => ({ make: (line) => makeTask(anchor, line), undo: undos().get(anchor), claimed: claimed().has(anchor), openLabel, openNote: () => void openNote() });
   const restoredAt = (anchor: string) => chat().restored.find((m) => m.anchor === anchor && props.store.serverId(m.pageId!) === props.store.serverId(page()?.id ?? ""));
   // In the order they were written, one kept from an earlier day first. The
   // note's own order can differ, since an entry can be put in late. Stamps are
@@ -289,6 +312,7 @@ export function DayTray(props: {
     return { text: latest.length && !actions.length ? sentText(latest.length) : "" };
   };
   const heading = () => props.offset === 0 ? "Today's note" : props.offset === -1 ? "Yesterday's note" : props.offset === 1 ? "Tomorrow's note" : `${fmtDate(localDay(props.date))} note`;
+  const openLabel = () => `Open ${heading().replace(/^[TY]/, (c) => c.toLowerCase())}`;
   const placeholder = () => props.offset === 0 ? "Add to today's note"
     : props.offset < 0 ? `Add to ${props.offset === -1 ? "yesterday's" : "this day's"} note`
     : `Add to ${props.offset === 1 ? "tomorrow's" : "this day's"} note`;
@@ -753,7 +777,7 @@ export function DayTray(props: {
       <h2 class="tray-head">
         {heading()}
         <span class="tray-head-actions">
-          <IconButton label={`Open ${heading().replace(/^[TY]/, (c) => c.toLowerCase())}`} size="sm" onClick={() => void openNote()}><ArrowRight size={16} aria-hidden="true" /></IconButton>
+          <IconButton label={openLabel()} size="sm" onClick={() => void openNote()}><ArrowRight size={16} aria-hidden="true" /></IconButton>
           <Show when={props.docked}><IconButton label="Close" size="sm" onClick={() => props.onClose?.()}><X size={16} /></IconButton></Show>
         </span>
       </h2>
@@ -761,7 +785,7 @@ export function DayTray(props: {
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e) => (
           <Show when={e().message && replyOf(e().message)}
-            fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} pageId={props.offset < 0 ? page()?.id : undefined} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} />}>
+            fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} pageId={props.offset < 0 ? page()?.id : undefined} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} asTask={asTask(e().anchor)} day={props.date} focusBox={() => input?.focus()} />}>
             {(run) => {
               // Index can give this row a message with no reply before Show
               // removes it, so what is drawn until then is the last reply.
@@ -771,7 +795,7 @@ export function DayTray(props: {
               }, { message: e().message!, run: run() });
               const f = fold(() => had().message, () => had().run);
               return (
-                <Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} pageId={props.offset < 0 ? page()?.id : undefined} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} focusBox={() => input?.focus()} fold={f}>
+                <Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} pageId={props.offset < 0 ? page()?.id : undefined} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} asTask={asTask(e().anchor)} day={props.date} focusBox={() => input?.focus()} fold={f}>
                   <Show when={f.open() && !f.done()}>
                     <div class="tray-reply">
                       {replyFor(() => had().message, () => had().run, lineSays)}
@@ -981,9 +1005,18 @@ export interface Fold {
   reply: () => (() => void) | undefined;
 }
 
+// Making a task of an entry. `claimed`: one is made or proposed already.
+interface LineTask {
+  make: (line: () => Omit<NoteLine, "pageId" | "anchor">) => Promise<boolean>;
+  undo: (() => Promise<boolean>) | undefined;
+  claimed: boolean;
+  openLabel: () => string;
+  openNote: () => void;
+}
+
 // One journal entry, its words in full. One line says what became of it, opens
 // its reply, and has one Undo for all that it names.
-function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; anchor: string; written?: string | undefined; line: number | undefined; tick: Tick | null; pageId: string | undefined; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; focusBox: () => void; fold?: Fold; children?: JSX.Element }) {
+function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; anchor: string; written?: string | undefined; line: number | undefined; tick: Tick | null; pageId: string | undefined; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; asTask: LineTask; day: string; focusBox: () => void; fold?: Fold; children?: JSX.Element }) {
   const store = useStore(props.store);
   const tip = createHoverPopover();
   let check!: HTMLButtonElement;
@@ -1026,8 +1059,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
     const mine = new Set(props.fold?.made());
     return props.tasks?.filter((t) => !mine.has(t.id)) ?? [];
   };
-  // A task made without the entry's stamp, such as Make it a task, counts
-  // only on the message.
+  // A task made without the entry's stamp counts only on the message.
   const made = () => Math.max(m()?.tasks ?? 0, others().length);
   const madeLabel = () => (made() === 1 ? "Task added" : `${made()} tasks added`);
   // A message kept from an earlier day goes to that day's note.
@@ -1054,14 +1086,30 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
     return splitFiles(props.text, (name, embed) => !!(attachments.uploading(name) || attachments.find(name)) || missing(name, embed));
   });
   // A task's words are not end-to-end encrypted, so where notes are, an entry
-  // with files can't become one (CaptureChat.toTask).
-  const [sealed] = createResource(() => m()?.plain && !!m()?.links && `workspace ${store().accountId}`, () => notesSealed(props.store));
-  const canBeTask = () => !!m()?.plain && !!parts().words && !m()!.chip && !m()!.tasks && !m()!.failed && (!m()!.links || (m()!.prompt !== "" && sealed.state === "ready" && !sealed()));
+  // with files or a web page's link can't become one.
+  const linked = () => parts().files.length > 0 || LINK_LINE.test(props.text.split("\n", 1)[0]!);
+  // The AI may still make one of it.
+  const waits = () => { const now = m(); return !!now && (now.run ? now.run.status === "running" : !now.plain && !now.error && now.prompt !== ""); };
+  const free = () => props.line != null && !!parts().words && !props.asTask.claimed && !made() && !covered().length && !waits()
+    && !props.text.includes("](aquamarine:aquamarine/task-") && !props.fold?.made().some((id) => id && store().knownTask(id));
+  const [sealed] = createResource(() => free() && linked() && `workspace ${store().accountId}`, () => notesSealed(props.store));
+  const canBeTask = () => free() && (!linked() || (sealed.state === "ready" && !sealed()));
+  let entry!: HTMLDivElement;
+  // The pressed button goes, so the focus goes to the one that takes it back.
+  const thenFocus = async (run: Promise<unknown>, button: string) => {
+    const had = entry.contains(document.activeElement);
+    await run;
+    // The log scrolls in its own box, and the entry has a line more now.
+    requestAnimationFrame(() => entry.scrollIntoView?.({ block: "nearest" }));
+    if (had) entry.querySelector<HTMLElement>(button)?.focus();
+  };
+  const makeTask = () => void thenFocus(props.asTask.make(() => ({ text: props.text, files: parts().files.length, day: props.written ?? props.day, message: m() })), "[data-task-undo]");
   const quiet = (label: string, run: () => unknown) => <Button variant="link" tone="quiet" size="sm" class="h-auto p-0" onClick={() => void run()}>{label}</Button>;
   // `opens`: the button that opens the reply, which says it all, in place of plain words.
   const before = () => <>
     <Show when={made()}>
       <Show when={others().length === 1 && made() === 1} fallback={<span>{madeLabel()}</span>}>{quiet(madeLabel(), () => props.nav.task(others()[0].id))}</Show>
+      <Show when={props.asTask.undo && others().length}><Button variant="link" size="sm" class="h-auto p-0" data-task-undo onClick={() => void thenFocus(props.asTask.undo!(), ".tray-make")}>Undo</Button></Show>
     </Show>
     <Show when={covered().length}><CoveredLine store={props.store} nav={props.nav} tasks={covered()} /></Show>
   </>;
@@ -1078,13 +1126,16 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   </>;
   const files = () => <Show when={parts().files.length}><EntryFiles store={props.store} nav={props.nav} names={parts().files} /></Show>;
   return (
-    <div class="tray-entry" classList={{ failed: !!m()?.failed, waiting: m()?.workflow?.state === "ask", earlier: !!dated() }}>
+    <div class="tray-entry" data-ref-label={linkWords(parts().words)} ref={(el) => {
+      entry = el;
+      ownMenu(el, () => (canBeTask() ? [{ label: "Make it a task", glyph: CircleCheck, run: makeTask }, { label: props.asTask.openLabel(), glyph: ArrowRight, run: props.asTask.openNote }] : []));
+    }} classList={{ failed: !!m()?.failed, waiting: m()?.workflow?.state === "ask", earlier: !!dated() }}>
       <time>{dated() ? `${fmtDate(localDay(dated()!))}, ` : ""}{fmtTimeOfDay(props.anchor, store().timeFormat)}</time>
       <Show when={parts().words} fallback={files()}>{(words) => <p class="tray-said"><Said words={words()} line={props.line == null ? undefined : props.line + parts().files.length} tick={props.tick} open={props.pageId && props.line != null ? openLine : undefined} /></p>}</Show>
       <span class="tray-meta">
         <Show when={!props.fold}>{line()}</Show>
         <Show when={canBeTask()}>
-          <Button variant="link" size="sm" class="h-auto p-0" onClick={() => props.store.captureChat.toTask(m()!.id)}>Make it a task</Button>
+          <IconButton label="Make it a task" class="tray-make" onClick={makeTask}><CircleCheck size={16} aria-hidden="true" /></IconButton>
         </Show>
         <Show when={m()?.failed}>{(failed) => <>
           <span class={waitsForServer(m()!) ? undefined : "error"}>{notIn()}: {failed()}</span>

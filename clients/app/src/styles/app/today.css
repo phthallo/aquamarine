@@ -432,8 +432,15 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tray-entry > .tray-meta { grid-column: 2 / -1; flex-wrap: wrap; column-gap: 12px; row-gap: 0; min-height: 0; font-size: var(--text-xs); }
 }
 /* A status that is only the check stays at the end of the words' line. */
-.tray-entry:not(:has(> .tray-meta > :not(.tray-check))) > .tray-said { grid-column: 2; }
-.tray-entry:not(:has(> .tray-meta > :not(.tray-check))) > .tray-meta { grid-column: 3; }
+.tray-entry:not(:has(> .tray-meta > :not(.tray-check, .tray-make))) > .tray-said { grid-column: 2; }
+.tray-entry:not(:has(> .tray-meta > :not(.tray-check, .tray-make))) > .tray-meta { grid-column: 3; }
+/* Shown on the entry under the pointer or with the focus. A finger holds the
+   entry instead. */
+.tray-entry .tray-make { width: 32px; height: 32px; margin: -6px 0; border-radius: 50%; color: var(--ink-3); opacity: 0; }
+.tray-entry:is(:hover, :focus-within) .tray-make { opacity: 1; }
+@media (hover: hover) { .tray-entry:has(.tray-make):is(:hover, :focus-within) { border-radius: 4px; background: var(--state-hover); box-shadow: 0 0 0 4px var(--state-hover); } }
+.tray-entry .tray-make:is(:hover, :focus-visible) { background: var(--state-hover); color: var(--ink); }
+@media (hover: none) { .tray-entry .tray-make:not(:focus-visible) { position: absolute; opacity: 0; pointer-events: none; } }
 .tray-check { display: grid; place-items: center; width: 32px; height: 32px; margin: -6px -6px -6px 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); cursor: pointer; }
 .tray-check:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--state-hover); color: var(--ink); }
 :is(.tray-saved, .tray-tip) { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
@@ -475,7 +482,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
      area (application.css), but takes back the grid gaps around it, so it
      sits as close to the words and the reply as other lines do. */
   @container tray-entry (max-width: 520px) {
-    .tray-entry > .tray-meta:has(> *) { margin-block: calc(var(--space) * -1); }
+    .tray-entry > .tray-meta:has(> :not(.tray-make)) { margin-block: calc(var(--space) * -1); }
     .tray-entry:has(> .tray-asked) > .tray-meta { margin-bottom: 0; }
   }
 }
