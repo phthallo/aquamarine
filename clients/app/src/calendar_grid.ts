@@ -152,11 +152,11 @@ export function visibleHours(hours: number[], blocks: Timed<unknown>[], tz?: str
 }
 
 // The rows drawn for `hours`: one per hour, or longer intervals when an hour
-// is too short for its label. The last interval stops at the last hour.
+// is shorter than `least`. The last interval stops at the last hour.
 const MIN_ROW = 24;
 const ROW_SPANS = [1, 2, 3, 4, 6];
-export function hourRows(hours: number[], hourHeight: number): { hour: number; height: number }[] {
-  const span = ROW_SPANS.find((s) => s * hourHeight >= MIN_ROW) ?? 6;
+export function hourRows(hours: number[], hourHeight: number, least = MIN_ROW): { hour: number; height: number }[] {
+  const span = ROW_SPANS.find((s) => s * hourHeight >= least) ?? 6;
   const out: { hour: number; height: number }[] = [];
   for (let i = 0; i < hours.length; i += span) out.push({ hour: hours[i], height: Math.min(span, hours.length - i) * hourHeight });
   return out;

@@ -71,7 +71,7 @@ export function minutesOf(t: Task, fallback: number) {
 const startOf = (t: Task) => Date.parse(t.scheduled_at || "");
 
 // Due soonest first, then higher priority, then the one waiting longest.
-function byUrgency(a: Task, b: Task) {
+export function byUrgency(a: Task, b: Task) {
   const due = (t: Task) => t.due_on || "9999";
   const made = (t: Task) => t.created_at || "9999";
   return due(a).localeCompare(due(b)) || (b.priority || 0) - (a.priority || 0) || made(a).localeCompare(made(b));
@@ -234,17 +234,19 @@ export function buildTimeline(input: TimelineInput): Timeline {
   return { rows, left: rest.filter((t) => !gaps.some((g) => g.tasks.includes(t))) };
 }
 
-export type PastRow =
+export type DayRow =
   | { kind: "done"; at: number; task: Task }
   | { kind: "missed"; at: number; task: Task }
+  | { kind: "planned"; at: number; task: Task }
   | { kind: "event"; at: number; event: CalendarEvent };
 
-// A day that is over: what was done, the events, and the scheduled tasks
-// left undone, in time order.
-export function pastDay(input: { events: CalendarEvent[]; scheduled: Task[]; doneThatDay: Task[] }): PastRow[] {
-  const rows: PastRow[] = [
+// A day other than today, in time order: what was done, the events, and the
+// scheduled tasks left undone, which on a later day are still planned.
+export function dayRows(input: { events: CalendarEvent[]; scheduled: Task[]; doneThatDay: Task[]; past: boolean }): DayRow[] {
+  const undone = input.past ? "missed" as const : "planned" as const;
+  const rows: DayRow[] = [
     ...input.doneThatDay.map((t) => ({ kind: "done" as const, at: Date.parse(t.completed_at || t.scheduled_at || ""), task: t })),
-    ...input.scheduled.filter((t) => !isWontDo(t)).map((t) => ({ kind: t.status === "done" ? "done" as const : "missed" as const, at: startOf(t), task: t })),
+    ...input.scheduled.filter((t) => !isWontDo(t)).map((t) => ({ kind: t.status === "done" ? "done" as const : undone, at: startOf(t), task: t })),
     ...input.events.filter((e) => !e.all_day && e.starts_at).map((e) => ({ kind: "event" as const, at: Date.parse(e.starts_at!), event: e }))
   ];
   return rows.sort((a, b) => a.at - b.at);

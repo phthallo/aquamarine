@@ -180,8 +180,7 @@ function useColumns(el: () => HTMLElement | undefined) {
 const TWO_CARDS = 500;
 
 // Today's timeline beside the day's note, with arrows to other days. A
-// past day shows what happened; a later day shows what is planned and the
-// free time left. `at` fixes the clock, for the app preview.
+// past day shows what happened; a later day shows what is planned.
 // `at` and `best` draw a fixed day, as the home page does.
 export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: string, isToday: boolean) => Action[]; at?: number; best?: BestHours | undefined }) {
   const store = useStore(props.store);
@@ -253,7 +252,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
           <Tabs id="today-tab" label="Today" panel={(id) => (id === "needs" ? "today-needs" : "today-panel")} value={tab()} onChange={(id) => (id === "needs" ? openList() : setTodayTab(id))}
             items={[{ id: "timeline", label: "Timeline", icon: Sun }, { id: "needs", label: "Needs you", icon: Bell, count: countLabel(count()), dot: needs() }]} />
         </Show>
-        <div class="today-timeline" ref={setColumns} data-past={offset() < 0 ? "" : undefined} data-needs={full() ? "" : undefined}>
+        <div class="today-timeline" ref={setColumns} data-other={isToday() ? undefined : ""} data-needs={full() ? "" : undefined}>
           <section class="tl-main" id="today-panel" hidden={full()} {...(wide() ? { "aria-label": "Timeline" } : { role: "tabpanel", "aria-labelledby": "today-tab-timeline" })}>
             <Switch>
               <Match when={isToday()}>
@@ -795,7 +794,7 @@ function earlierLabel(rows: Row[], progress: { done: number; total: number }) {
 
 // The row's length, with "Blocked by X" after it while an open task blocks
 // it, and "AI is on it" while a run works on it.
-function lengthAndBlockers(store: Store, task: Task, minutes: number) {
+export function lengthAndBlockers(store: Store, task: Task, minutes: number) {
   return [fmtMinutes(minutes), blockedMeta(task, (id) => store.tasks.get(id)), workingMeta(task.id)].filter(Boolean).join(", ");
 }
 
@@ -898,7 +897,7 @@ export function AllDayRows(props: { store: Store; nav: Nav; date: string; events
 const [mapLink, setMapLink] = createSignal<typeof import("../ui/map-link").MapLink>();
 
 // Where an event is, under its title. A web address is no place to go to.
-function Place(props: { event: CalendarEvent }) {
+export function Place(props: { event: CalendarEvent }) {
   const place = () => { const text = props.event.location?.trim(); return text && !/^(\w+:\/\/|www\.)\S+$/i.test(text) ? text : ""; };
   createEffect(() => { if (place() && !mapLink()) import("../ui/map-link").then((m) => setMapLink(() => m.MapLink), () => {}); });
   const text = () => <span class="block truncate">{place()}</span>;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildTimeline, endOfWeek, focusMinutes, nextQuestion, pastDay, questions, startIn, tookTasks, tooLateForLater, type TimelineInput } from "../src/today_timeline";
+import { buildTimeline, dayRows, endOfWeek, focusMinutes, nextQuestion,questions, startIn, tookTasks, tooLateForLater, type TimelineInput } from "../src/today_timeline";
 import { blockMinutes } from "../src/store";
 import type { CalendarEvent, Task } from "../src/types";
 
@@ -187,7 +187,8 @@ describe("today question", () => {
 
 describe("past day", () => {
   it("lists done tasks, events and undone scheduled tasks in time order", () => {
-    const rows = pastDay({
+    const rows = dayRows({
+      past: true,
       events: [event("standup", 9, 10)],
       scheduled: [task("bank", { scheduled_at: iso(15) }), task("venue", { scheduled_at: iso(14), status: "done" })],
       doneThatDay: [task("gym", { completed_at: iso(8) })]

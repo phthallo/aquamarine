@@ -609,8 +609,8 @@ describe("today timeline", () => {
     expect(screen.el.querySelector(".tl-event small")?.textContent).toBe("1 h");
 
     button(screen.el, "Next day").click();
-    await vi.waitFor(() => expect(freeRow(screen.el, "8 h free")).toBeDefined());
-    freeRow(screen.el, "8 h free").click();
+    await vi.waitFor(() => expect(freeRow(screen.el, "Without a time 1")).toBeDefined());
+    freeRow(screen.el, "Without a time 1").click();
     expect(inFree(screen.el)).toEqual(["Pots and pans"]);
     expect(timeline()).not.toContain("Water plants");
     screen.dispose!();
