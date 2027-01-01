@@ -51,7 +51,7 @@ import type { InkGroup, Scope, Target } from "../ink/cache";
 import type { Rect } from "../ink/box";
 import { OverflowMenu } from "~/ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "~/ui/popover";
-import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_field";
+import { LinkedFrom, RecordLinksField, saveThenOpen } from "./record_links_field";
 import { coreRef } from "../link_search";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { MapLink } from "~/ui/map-link";
@@ -1531,10 +1531,7 @@ function EventEditor(props: { store: Store; options: EventEditorOptions; onClose
   }
 
   // Saves first so edits made in the sheet are not lost on the way out.
-  async function openRef(ref: string) {
-    const parts = refParts(ref);
-    if (parts && await save()) openRecord(props.store, hashNav, parts[0], parts[1]);
-  }
+  const openRef = (ref: string) => saveThenOpen(props.store, ref, save);
 
   async function save() {
     if (readOnly) return false;
