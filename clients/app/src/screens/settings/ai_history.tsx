@@ -8,6 +8,7 @@ import { AiRunView } from "../ai_bar";
 import { LoadState, MoreMenu, PAGE_SIZE, useLoad, usePaging } from "./row";
 import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { Facts } from "~/ui/facts";
+import { undoOne } from "~/ui/proposal-row";
 import { SearchField } from "~/ui/search-field";
 import { addDays } from "../../calendar";
 
@@ -75,7 +76,8 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
   // arrive with the next sync.
   async function undo(action: AiAction) {
     const done = await attempt(async () => {
-      const now = await api().undoAiAction(action.id);
+      await undoOne(props.store, action.id);
+      const now = props.store.ai.latest(action);
       noticePartly([now]);
       setRuns(runs().map((r) => ({ ...r, actions: r.actions.map((a) => (a.id === now.id ? now : a)) })));
       // The open row's counts move with it.
