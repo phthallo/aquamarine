@@ -366,6 +366,23 @@ describe("the answer card", () => {
     store.stop();
   });
 
+  it("sends a reply in its conversation when Escape is pressed right after Enter", async () => {
+    const { store, runs } = await open("today", {}, [], { actions: [] });
+    ctrlJ();
+    await wait();
+    type(box(), "when do the flights leave");
+    await vi.waitFor(() => expect(card()).not.toBeNull());
+    await vi.waitFor(() => expect(store.ai.thread.busy).toBe(false));
+    const conversation = store.ai.runs[0].conversation_id;
+    type(box(), "and when do they land");
+    fireEvent.keyDown(box(), { key: "Escape" });
+    await vi.waitFor(() => expect(runs()).toHaveLength(2));
+    expect(runs()[1].body.conversation_id).toBe(conversation);
+    await wait();
+    expect(card()).toBeNull();
+    store.stop();
+  });
+
   it("lists a change Today doesn't show with its buttons, not as a link to its own rows", async () => {
     const note = { id: "a1", tool: "notes_create", summary: "Add note “Lisbon trip”", arguments: { title: "Lisbon trip" } };
     const { store } = await open("today", {}, [], { actions: [note] });
