@@ -369,7 +369,7 @@ describe("right-clicking in an extension view", () => {
       { label: "Delete book", icon: "trash", danger: true }
     ]);
     toFrame({ t: "pick", index: 2 });
-    expect(sent.filter((m) => m.t === "act")).toEqual([{ t: "act", n: 1, action: "delete", data: { value: "b1" }, confirm: null }]);
+    expect(sent.filter((m) => m.t === "act")).toEqual([{ t: "act", n: 1, told: expect.any(Number), action: "delete", data: { value: "b1" }, confirm: null }]);
     toFrame({ t: "pick", index: 0 });
     expect(sent.filter((m) => m.t === "go").map((m) => m.path)).toEqual(["b1"]);
     root.remove();
@@ -390,7 +390,7 @@ describe("right-clicking in an extension view", () => {
       { label: "Delete book", icon: "trash", danger: true }
     ]);
     toFrame({ t: "pick", index: 0 });
-    expect(sent.filter((m) => m.t === "act")).toEqual([{ t: "act", n: 1, action: "read", data: { value: "b1" }, confirm: null }]);
+    expect(sent.filter((m) => m.t === "act")).toEqual([{ t: "act", n: 1, told: expect.any(Number), action: "read", data: { value: "b1" }, confirm: null }]);
     root.remove();
   });
 });
