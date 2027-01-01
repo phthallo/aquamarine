@@ -1,8 +1,8 @@
 /* ui/composer_pieces.tsx: the row is placed over the padding it needs at the
    top of the box. */
 .composer-box[data-pieces] { --row-inset: var(--composer-inset); --row-gap: 6px; --row: max(56px, 3em); position: relative; padding-top: calc(var(--row-inset) + var(--row) + var(--row-gap)); }
-.composer-pieces { position: absolute; inset: var(--row-inset) var(--row-inset) auto; display: flex; gap: 6px; height: var(--row); margin: 0; padding: 0; border-radius: 6px; list-style: none; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; user-select: none; }
-.composer-piece { --frame: 56px; flex: none; display: flex; align-items: center; max-width: 100%; border-radius: 6px; background: var(--bg); overflow: hidden; }
+.composer-pieces { position: absolute; inset: var(--row-inset) var(--row-inset) auto; display: flex; gap: 6px; height: var(--row); margin: 0; padding: 0; border-radius: var(--radius-sm); list-style: none; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; user-select: none; }
+.composer-piece { --frame: 56px; flex: none; display: flex; align-items: center; max-width: 100%; border-radius: var(--radius-sm); background: var(--bg); overflow: hidden; }
 .composer-piece > .icon-btn { flex: none; color: var(--ink-3); }
 .composer-piece > .icon-btn:focus-visible { outline-offset: -2px; }
 .composer-piece > .icon-btn:first-child { margin-inline: 4px; color: var(--ink); }

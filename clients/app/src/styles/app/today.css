@@ -1,5 +1,5 @@
 /* Today */
-.event { display: flex; gap: 10px; padding: 4px 8px; margin: 0 -8px; min-height: 32px; align-items: center; font-size: var(--text-base); }
+.event { display: flex; gap: 12px; padding: 4px 8px; margin: 0 -8px; min-height: 32px; align-items: center; font-size: var(--text-base); }
 button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none; border-radius: var(--radius); color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { button.event:not(.block):hover { background: var(--state-hover); } }
 .event .time { width: calc(58px * var(--text-scale)); color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; flex-shrink: 0; }
@@ -8,7 +8,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    missed; a done row's dot is filled grey. */
 /* Every day's header is the same height, whichever links and actions it
    has, so stepping through the days moves nothing under the pointer. */
-.page > header.tl-head { flex-wrap: nowrap; justify-content: flex-start; align-items: center; gap: 10px; min-height: var(--btn-h-sm); }
+.page > header.tl-head { flex-wrap: nowrap; justify-content: flex-start; align-items: center; gap: 12px; min-height: var(--btn-h-sm); }
 .tl-head > :is(h1, .sub) { align-self: baseline; }
 .page > .tl-head > h1 { line-height: var(--btn-h-sm); }
 .tl-head > .sub { white-space: nowrap; }
@@ -204,7 +204,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   }
 }
 }
-.tl-progress { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: var(--text-sm); }
+.tl-progress { display: flex; align-items: center; gap: 12px; color: var(--ink-2); font-size: var(--text-sm); }
 .tl-progress .meter { flex: 0 0 120px; }
 /* Today's count is in the Earlier line; compact tiles hide that line and show the bar. */
 .tl-progress-today { display: none; }
@@ -380,7 +380,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-question { display: grid; gap: 6px; margin: 0; font-size: var(--text-sm); }
 .tray-question p { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
 .tray-question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.tray-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.tray-undo { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 0; color: var(--ink-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
 /* An entry shows its words in full. Under the timeline, every entry of the
    day shows in a scroll box that opens on the newest. */
 .tray-entry { display: grid; grid-template-columns: calc(var(--text-xs) * 4.6 + 4px) minmax(0, 1fr) auto; align-items: baseline; column-gap: 8px; row-gap: 2px; padding: 3px 0; font-size: var(--text-base); }
@@ -391,7 +391,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-entry.earlier > time:first-child { grid-column: 1 / -1; }
 .tray-entry > .tray-said { grid-column: 2; }
 .tray-picture { display: inline-block; vertical-align: top; }
-.tray-picture > img { display: block; max-width: 100%; max-height: 72px; border-radius: 6px; }
+.tray-picture > img { display: block; max-width: 100%; max-height: 72px; border-radius: var(--radius-sm); }
 @container not (min-width: 760px) {
   /* The entries and an opened reply scroll in their own box, so the Now card
      stays in view. The inline padding holds the check, which sticks out of
@@ -421,7 +421,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-box:has(> :enabled) { cursor: pointer; }
 @media (pointer: coarse) { .tray-box { padding-block: calc((44px - 1.5em) / 2); } }
 .today-timeline[data-low] .tray-said { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.tray-meta { display: flex; align-items: center; gap: 10px; min-height: 21px; color: var(--ink-3); font-size: var(--text-sm); }
+.tray-meta { display: flex; align-items: center; gap: 12px; min-height: 21px; color: var(--ink-3); font-size: var(--text-sm); }
 /* A failed entry keeps its words on their own line, with the reason and actions below. */
 .tray-entry.failed .tray-meta { grid-column: 2 / -1; flex-wrap: wrap; column-gap: 12px; row-gap: 0; }
 /* Narrow, the words keep the whole line: the status and actions go under
@@ -439,11 +439,12 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
    entry instead. */
 .tray-entry .tray-make { margin: -4px 0; color: var(--ink-3); opacity: 0; }
 .tray-entry:is(:hover, :focus-within) .tray-make { opacity: 1; }
-@media (hover: hover) { .tray-entry:has(.tray-make):is(:hover, :focus-within) { border-radius: 4px; background: var(--state-hover); box-shadow: 0 0 0 4px var(--state-hover); } }
+@media (hover: hover) { .tray-entry:has(.tray-make):is(:hover, :focus-within) { border-radius: var(--radius-sm); background: var(--state-hover); box-shadow: 0 0 0 4px var(--state-hover); } }
 @media (hover: none) { .tray-entry .tray-make:not(:focus-visible) { position: absolute; opacity: 0; pointer-events: none; } }
 .tray-check { display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -6px -4px 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); cursor: pointer; }
-.tray-check:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--state-hover); color: var(--ink); }
-:is(.tray-saved, .tray-tip) { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.tray-check:is(:focus-visible, [aria-expanded="true"]) { background: var(--state-hover); color: var(--ink); }
+@media (hover: hover) { .tray-check:hover { background: var(--state-hover); color: var(--ink); } }
+:is(.tray-saved, .tray-tip) { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
 .tray-tip { color: var(--ink-2); font-size: var(--text-sm); }
 @media (pointer: coarse) { .tray-check { width: 44px; height: 44px; margin: -12px -12px -12px 0; } }
 .tray-meta .error, .tray-reply .error { color: var(--danger); }

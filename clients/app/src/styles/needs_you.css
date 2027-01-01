@@ -102,7 +102,7 @@
 .needs-card :is(.needs-actions, .uc-foot, .uc-decide, .reply-foot, .tray-question-actions) > [data-variant="ghost"] { margin-inline-start: calc(-1px - var(--btn-pad-sm)); }
 .needs-card :is(.needs-actions, .uc-foot, .uc-decide, .reply-foot, .tray-question-actions) > :has(+ [data-variant="ghost"]) { margin-inline-end: calc(1px + var(--btn-pad-sm)); }
 .needs-actions > button { max-width: 100%; height: auto; min-height: var(--btn-h-sm); padding-block: 4px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
-.needs-change:not(.uc-result) { display: flex; align-items: flex-start; gap: 10px; font-size: var(--text-base); }
+.needs-change:not(.uc-result) { display: flex; align-items: flex-start; gap: 8px; font-size: var(--text-base); }
 .needs-change-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 /* A booking visitor's message: outside text, quiet, two lines until More. */
 .needs-message { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 2px; color: var(--ink-2); }
@@ -153,7 +153,7 @@
 @media (hover: hover) and (pointer: fine) { .stuck-title:hover { text-decoration: underline; } }
 @media (pointer: coarse) { .stuck-title, .needs-status-line button, .needs-card :is(.uc-trailing, .needs-review) button, .needs-open-note { min-height: 44px; } }
 /* A drafted follow-up: the words to send, kept as written. */
-.follow-up-text { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); }
+.follow-up-text { margin: 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); }
 /* Two cards beside Today's timeline: the status only with no card, and long words end after two lines, except those that a button sends. */
 .needs[data-compact] { position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; gap: 8px; }
 .needs[data-compact] .needs-card:not(.needs-small) { --block-pad: 12px; padding-block: var(--block-pad); }
@@ -194,6 +194,6 @@
 }
 /* The card of what the app asks by itself (screens/moment_card.tsx). The ticks
    are channel_cards.css's. */
-.needs-ticks .card-row { gap: 10px; padding-block: 6px; border: 0; cursor: pointer; }
+.needs-ticks .card-row { gap: 8px; padding-block: 6px; border: 0; cursor: pointer; }
 .needs-ticks .card-text { gap: 0; color: var(--ink); }
 .needs-ticks small { font-size: var(--text-sm); color: var(--ink-2); }

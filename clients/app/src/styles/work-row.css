@@ -5,7 +5,7 @@
      "12 changes, 12 min". 130px, 150px and 78px at 13px text. */
   --uc-work-narrow: calc(10 * var(--text-sm));
   --uc-work-columns: 18px minmax(0, 1fr) calc(11.5 * var(--text-sm)) calc(6 * var(--text-sm));
-  --uc-work-column-gap: 10px;
+  --uc-work-column-gap: 8px;
   /* A row's text lines up with what is around the list, and its hover fill
      reaches past it. */
   --uc-work-inset: 8px;

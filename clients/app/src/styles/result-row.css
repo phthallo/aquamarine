@@ -8,8 +8,8 @@
   line-height: calc(20px * var(--text-scale));
 }
 .uc-results { position: relative; }
-.uc-result-list { container: uc-rows / inline-size; margin: 0; padding: 2px 0; border-radius: 10px; background: var(--uc-result-bg); list-style: none; }
-.uc-result { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 10px; padding: 8px var(--uc-result-pad); }
+.uc-result-list { container: uc-rows / inline-size; margin: 0; padding: 2px 0; border-radius: var(--radius-key); background: var(--uc-result-bg); list-style: none; }
+.uc-result { position: relative; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 8px; padding: 8px var(--uc-result-pad); }
 .uc-result > svg { flex: none; margin-top: calc(10px * var(--text-scale) - 8px); }
 .uc-result-body { flex: 1; min-width: 0; }
 .uc-result-name { display: block; max-width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; }
@@ -25,12 +25,12 @@ button.uc-result-name { cursor: pointer; }
 .uc-result > .ai-decide { flex: none; }
 /* Its buttons, on the first line, don't make that line higher. */
 .uc-result > .ai-decide:has(> .accept) { margin-block: 2px; }
-.uc-result > .ai-args { margin: 6px 0 2px 26px; flex: 1 0 calc(100% - 26px); min-width: 0; }
+.uc-result > .ai-args { margin: 8px 0 4px 24px; flex: 1 0 calc(100% - 24px); min-width: 0; }
 .uc-result > .ai-view-row { flex: 1 0 100%; min-width: 0; margin-top: 8px; }
 .uc-result .ai-more { height: auto; padding: 0; }
 @container uc-rows (max-width: 430px) {
-  .uc-result > .ai-decide:has(> .accept) { flex-basis: 100%; margin: 8px 0 2px 26px; }
-  .uc-result > .ai-decide[data-passed] { margin-inline-start: calc(25px - var(--btn-pad-sm)); }
+  .uc-result > .ai-decide:has(> .accept) { flex-basis: 100%; margin: 8px 0 2px 24px; }
+  .uc-result > .ai-decide[data-passed] { margin-inline-start: calc(23px - var(--btn-pad-sm)); }
 }
 /* Answers to choose from: a line parts them, as they are one decision. */
 .uc-choices { padding: 0; overflow: hidden; }
@@ -47,7 +47,7 @@ button.uc-result-name { cursor: pointer; }
 .uc-results[data-open] .uc-result-toggle > svg { transform: rotate(180deg); }
 /* No line of buttons: the chevron is at the end of the first row. */
 .uc-results[data-open][data-bare] > .uc-result-foot { position: absolute; inset: 4px 0 auto auto; min-height: 0; margin: 0; }
-.uc-results[data-open][data-bare] > :first-child:not(.uc-result-list), .uc-results[data-open][data-bare] > .uc-result-list > :first-child { padding-inline-end: calc(var(--uc-result-key) + 10px); }
+.uc-results[data-open][data-bare] > :first-child:not(.uc-result-list), .uc-results[data-open][data-bare] > .uc-result-list > :first-child { padding-inline-end: calc(var(--uc-result-key) + 8px); }
 /* Closed, it is one line, whose icon is under the words' edge. */
 .uc-results:not([data-open]) > .uc-result-foot { margin-top: 0; }
 .uc-results:not([data-open]) .uc-result-toggle { display: flex; gap: 8px; width: calc(100% + 6px); height: auto; min-height: 32px; margin-inline: -6px 0; padding-inline: 6px 12px; }
