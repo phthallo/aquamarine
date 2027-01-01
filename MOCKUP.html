@@ -1,0 +1,89 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Room in Today's column</title><style>
+:root{color-scheme:light;--bg:#f7f7f5;--surface:#eeeeeb;--surface-2:#e2e2de;--line:#d9d9d5;--line-strong:#75787e;--ink:#1c1d20;--ink-2:#4a4d53;--ink-3:#5d6067;--case:#c7c7c3;--key-pressed:#e2e2de;--accent:#c4520f;--accent-ink:#fff;--page:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#1c1e21;--surface:#24262a;--surface-2:#2e3035;--line:#34373c;--line-strong:#8b8f97;--ink:#ececea;--ink-2:#c1c3c8;--ink-3:#a6a9b0;--case:#0e0e10;--key-pressed:#3a3d42;--page:#141517}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#1c1e21;--surface:#24262a;--surface-2:#2e3035;--line:#34373c;--line-strong:#8b8f97;--ink:#ececea;--ink-2:#c1c3c8;--ink-3:#a6a9b0;--case:#0e0e10;--key-pressed:#3a3d42;--page:#141517}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/20px system-ui,sans-serif}
+main{padding:32px clamp(16px,3vw,48px) 64px}
+h1{font-size:22px;line-height:28px;margin:0 0 4px}h2{font-size:16px;line-height:24px;margin:48px 0 4px}
+p{margin:0 0 12px;color:var(--ink-2)}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;border-radius:8px}
+button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.pick{display:flex;gap:8px;align-items:center;margin:20px 0 12px;flex-wrap:wrap}
+.seg{display:inline-flex;background:var(--surface);border-radius:10px;padding:2px}
+.seg button{padding:6px 12px}.seg [aria-pressed=true]{background:var(--key-pressed);box-shadow:inset 0 0 0 1px var(--line-strong)}
+.b{height:32px;padding:0 12px;box-shadow:inset 0 0 0 1px var(--line-strong)}.b.f{background:var(--accent);color:var(--accent-ink);box-shadow:none}.b.g{box-shadow:none;color:var(--ink-2)}
+.b:hover:not(.f){background:var(--surface-2)}
+/* the app */
+.pane{height:700px;display:flex;flex-direction:column;margin-top:32px}
+.pane>header{display:flex;align-items:baseline;gap:12px;margin-bottom:16px}.pane>header b{font-size:22px}.pane>header span{color:var(--ink-3)}
+.cols{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,38%,440px);gap:0 32px}
+.tl{display:grid;align-content:start;gap:14px;grid-template-columns:48px 1fr auto}.tl i{font-style:normal;color:var(--ink-3)}.tl .now{grid-column:1/-1;display:grid;grid-template-columns:subgrid;background:var(--surface);border-radius:14px;padding:12px 0;margin:0 -12px;padding-inline:12px}.tl .now b{font-size:16px;font-weight:600}
+.col{display:flex;flex-direction:column;min-height:0;min-width:0}
+.hd{display:flex;align-items:center;gap:8px;width:100%;height:28px;text-align:left;font-weight:600}.hd i{font-style:normal;font-weight:400;color:var(--ink-3)}.hd svg{margin-left:auto;color:var(--ink-2)}
+.fold{display:grid;grid-template-rows:1fr;transition:grid-template-rows .2s cubic-bezier(.2,.8,.2,1);min-height:0}.fold>div{overflow:hidden;min-height:0}.fold[data-shut]{grid-template-rows:0fr}
+.needs{padding-bottom:12px;flex:none;transition:padding .2s}.ct{display:flex;width:100%;align-items:center;text-align:left;font-weight:600}.ct svg{margin-left:auto;color:var(--ink-2);opacity:0;transition:opacity .2s}.shut .ct svg{opacity:1}
+.card{background:var(--surface);border-radius:14px;padding:12px 16px;margin-top:8px}.card b{font-weight:600}.card p{margin:4px 0 10px;font-size:13px;line-height:19px}
+.acts{display:flex;gap:4px}
+.line{display:flex;width:100%;height:28px;align-items:center;gap:8px;text-align:left;color:var(--ink-2);padding:0 8px;margin-inline:-8px;width:calc(100% + 16px)}.line:hover{background:var(--surface)}.line span{color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.line em{font-style:normal;white-space:nowrap}
+.nh{flex:none;margin-top:8px}
+.note{flex:1 1 0;min-height:0;background:var(--surface);border-radius:14px;padding:4px 16px 12px;margin-top:8px;display:flex;flex-direction:column}
+.note.box{flex:none;padding-top:12px}.note.box .ct{margin-bottom:12px}.note.box .ct svg{opacity:1}
+.log{flex:1;min-height:0;overflow:auto;margin:4px -16px 8px;padding:0 16px;scrollbar-width:thin}
+.e{display:grid;grid-template-columns:44px 1fr;padding:4px 0}.e>i{font-style:normal;color:var(--ink-3);font-size:12px}
+.sheet{margin:16px 0 8px}.sheet h3{font-size:14px;margin:0 0 4px;display:flex}.sheet h3 button{margin-left:auto}
+.sheet h4{font-size:12px;color:var(--ink-3);font-weight:600;margin:14px 0 2px}
+.opt{display:flex;width:100%;height:36px;align-items:center;gap:10px;text-align:left}.opt:hover{text-decoration:underline}.opt::before{content:"";width:14px;height:14px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--line-strong);flex:none}.opt[aria-checked=true]{font-weight:600}.opt[aria-checked=true] span{font-weight:400}.opt[aria-checked=true]::before{box-shadow:inset 0 0 0 4px var(--accent)}.opt span{margin-left:auto;color:var(--ink-3);font-size:12px}
+.who{display:flex;align-items:center;min-height:36px;gap:4px}.who>span:first-child{flex:1}.who button{height:28px;min-width:28px;padding:0 6px;color:var(--ink-3)}.who button:last-child{margin-right:-6px}.who button:hover{color:var(--ink)}.who [aria-pressed=true]{color:var(--ink);font-weight:600;text-decoration:underline;text-decoration-color:var(--accent);text-decoration-thickness:2px;text-underline-offset:5px}
+.sheet .acts{margin-top:12px}
+.done{display:flex;gap:10px;margin:8px 0 8px 44px}.done svg{margin-top:2px}.done b{display:block;font-weight:600}.done button{margin-left:auto;color:var(--ink-2)}
+.wb{height:40px;border-top:1px solid var(--line);margin:0 -16px -12px;padding:0 16px;display:flex;align-items:center;gap:12px;color:var(--ink-3);flex:none;height:48px}.wb svg:last-child{margin-left:auto}
+.row{display:flex;gap:10px;min-height:44px;align-items:center}.row input{accent-color:var(--accent);width:16px;height:16px;margin:0}.row small{display:block;font-size:12px;line-height:16px;color:var(--ink-3)}
+.strip{display:grid;grid-template-columns:repeat(3,minmax(300px,440px));gap:32px;overflow:auto;padding-bottom:8px}.strip figure{margin:0}.strip figcaption{font-weight:600;margin-bottom:8px}
+.strip .col{height:668px}
+@media(max-width:760px){.cols{grid-template-columns:1fr}.tl{display:none}.strip{grid-template-columns:repeat(3,300px)}}
+@media(prefers-reduced-motion:reduce){*{transition-duration:0s!important}}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol><symbol id="down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol><symbol id="up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol><symbol id="check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 12l2.5 2.5 4.5-5"/></symbol></defs></svg>
+<main>
+<h1>Room in Today's column</h1>
+<p>Pick a day in "Film night" below. The cards in Needs you fold to their titles, and open again after "Add 3 tasks". People and plans are made up.</p>
+<div class="pick"><button class="b" id="again">Start again</button></div>
+<div class="pane"><header><b>Today</b><span>Fri 1 Jan</span></header><div class="cols">
+<div class="tl"><div class="now"><i>14:10</i><b>Water the seedlings</b><i>20 min</i></div><i>15:00</i><span>Call with Mira</span><i>30 min</i><i>16:00</i><span>Sort the seed packets</span><i>45 min</i><i>18:00</i><span>Dinner at Theo's</span><i>2 h</i></div>
+<div class="col" id="live"></div></div></div>
+
+<h2>While you use something</h2><div class="strip" id="sc"></div>
+</main>
+<script>
+const I=n=>`<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#${n}"/></svg>`;
+const days=[['Thu 7 Jan','Free from 18:00'],['Fri 8 Jan','Free from 19:00'],['Sat 9 Jan','Free all day']],jobs=['Snacks','Drinks','Blankets'],names=['You','Mira','Theo'];
+const card=(t,q,a,shut)=>`<div class="card${shut?' shut':''}"><button class="ct" data-open aria-expanded="${!shut}" ${shut?'':'inert'}>${t}${I('down')}</button><div class="fold" ${shut?'data-shut inert':''}><div><p>${q}</p><div class="acts"><button class="b">${a}</button><button class="b g">Dismiss</button></div></div></div></div>`;
+const priya=shut=>card('Reply to Priya','"Could you send me the list of stalls before Monday?"','Open',shut);
+const cards=shut=>card('Plant fair','Which day suits? Who brings the table?','Answer',shut)+priya(shut);
+const sheet=s=>`<div class="sheet"><h3>Film night<button data-end aria-label="Fold Film night">${I('up')}</button></h3><div role="radiogroup" aria-label="Day">${days.map((d,i)=>`<button class="opt" role="radio" aria-checked="${s.day===i}" data-day="${i}">${d[0]}<span>${d[1]}</span></button>`).join('')}</div><h4>Who brings what</h4>${jobs.map((j,k)=>`<div class="who"><span>${j}</span>${names.map((n,i)=>`<button aria-pressed="${s.who[k]===i}" data-who="${k},${i}">${n}</button>`).join('')}</div>`).join('')}<div class="acts"><button class="b f" data-add>Add 3 tasks</button><button class="b g" data-end>Dismiss</button></div></div>`;
+const wb=`<div class="wb">${I('plus')}Add to today's note${I('send')}</div>`;
+const col=s=>{return `<section class="needs"><div class="hd">Needs you <i>2</i>${I('right')}</div>${cards(s.fold)}</section>
+<div class="hd nh">Today's note${I('right')}</div><section class="note"><div class="log" tabindex="0" role="region" aria-label="Today's note"><div class="e"><i>09:12</i><span>Repotted the tomatoes, two left over</span></div><div class="e"><i>14:02</i><span>plan a film night with mira and theo next week</span></div>${s.end?`<div class="done">${I('check')}<span>Film night, ${days[s.day??1][0]}<b>${s.end==='add'?'3 tasks added':'Folded'}</b></span><button data-undo>${s.end==='add'?'Undo':'Open'}</button></div>`:sheet(s)}</div>${wb}</section>`};
+const fresh=()=>({day:null,who:[null,null,null],fold:false,end:null});
+let s=fresh();const live=document.getElementById('live');
+function draw(){
+ const top=live.querySelector('.log')?.scrollTop||0,was=live.querySelector('.fold')?.hasAttribute('data-shut'),at=document.activeElement,key=at&&live.contains(at)?['data-day','data-who'].map(k=>at.getAttribute(k)&&`[${k}="${at.getAttribute(k)}"]`).find(Boolean):null;
+ live.innerHTML=col(s);const set=v=>{for(const f of live.querySelectorAll('.card')){f.classList.toggle('shut',v);f.querySelector('.fold').toggleAttribute('data-shut',v)}live.offsetHeight};
+ if(was!==undefined&&was!==s.fold){set(was);set(s.fold)}
+ live.querySelector('.log').scrollTop=top;if(key)live.querySelector(key)?.focus({preventScroll:true});
+}
+live.onclick=e=>{const b=e.target.closest('button');const inSheet=e.target.closest('.sheet');if(!b&&!inSheet)return;
+ if(b?.dataset.day)s.day=+b.dataset.day;if(b?.dataset.who){const[k,i]=b.dataset.who.split(',').map(Number);s.who[k]=i}
+ if(b?.hasAttribute('data-open'))s.fold=false;else if(b?.hasAttribute('data-add')){s.end='add';s.fold=false}else if(b?.hasAttribute('data-end')){s.end='fold';s.fold=false}else if(b?.hasAttribute('data-undo')){s.end=null;s.fold=true}else if(inSheet)s.fold=true;draw()};
+document.getElementById('again').onclick=()=>{s=fresh();draw()};
+draw();
+const mid={day:1,who:[1,0,null],fold:true,end:null};
+const fig=(t,h)=>`<figure inert><figcaption>${t}</figcaption><div class="col">${h}</div></figure>`;
+const rows=[['Move "Order the soil" to Tuesday','Was Monday'],['Add "Print the price list"','Due Thu 7'],['Add "Borrow two tables"','Due Fri 8'],['Delete "Ask about parking"','Was due today'],['Add "Pack the cash box"','Due Sat 9']];
+const long=`<section class="needs"><div class="hd">Needs you <i>2</i>${I('right')}</div><div class="card"><b>Plant fair</b>${rows.map(r=>`<label class="row"><input type="checkbox" checked><span>${r[0]}<small>${r[1]}</small></span></label>`).join('')}<div class="acts" style="margin-top:8px"><button class="b f">Apply 5</button><button class="b g">Dismiss</button></div></div>${priya(true)}</section><div class="hd nh">Today's note${I('right')}</div><section class="note box"><button class="ct">2 entries${I('down')}</button>${wb}</section>`;
+document.getElementById('sc').innerHTML=fig('Something in today\'s note',col(mid))+fig('A long card in Needs you',long);
+</script></body></html>
