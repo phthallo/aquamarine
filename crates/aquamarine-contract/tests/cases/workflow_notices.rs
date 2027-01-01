@@ -126,8 +126,8 @@ fn expect_interruptions(ws: &Workspace, expected: i64) -> Outcome {
 }
 
 /// Two runs leave one unread review with the total of both. It follows each
-/// decision, is read after the last one, and goes with its workflow. Only
-/// the runs interrupt.
+/// decision, is read after the last one, never tells a change that failed as
+/// dealt with, and goes with its workflow. Only the runs interrupt.
 fn review(env: &Env) -> Outcome {
     let ws = with_model(env)?;
     let garden = asking(&ws, "Garden")?;
@@ -152,6 +152,18 @@ fn review(env: &Env) -> Outcome {
     decide(&ws, &garden, &second[1..], "accept")?;
     expect_unread(&ws, "all decided", &[])?;
     expect_interruptions(&ws, 2)?;
+    // One whose record is gone fails when it is accepted.
+    let third = proposes(&ws, &garden, &["Rake"])?;
+    env.exec(
+        sqlx::query("UPDATE ai_actions SET tool = 'tasks_complete', arguments = $2 WHERE id = $1")
+            .bind(third[0])
+            .bind(json!({ "id": Uuid::new_v4() })),
+    )?;
+    decide(&ws, &garden, &third, "accept")?;
+    let title = &listed(&ws, REVIEW)?[0][0];
+    if title != &json!("Garden has 1 change that failed") {
+        return Err(format!("the notification of a failed change says {title}"));
+    }
     ws.delete(&format!("/workflows/{garden}"))?.ok()?;
     match listed(&ws, REVIEW)?.len() {
         0 => Ok(()),
