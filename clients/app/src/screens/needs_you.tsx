@@ -53,6 +53,7 @@ import { acceptedText, canPutOff, ClockLine, createClock, NeedsBar, ProjectLine,
 import { FollowUpCard, StuckCard } from "./stuck_tasks";
 import { MOVED_MS } from "../views/task_day";
 import { Button } from "~/ui/button";
+import { bulkWithUndo } from "~/ui/proposal-item";
 import { ChangeSet, createTicks, type Ticks } from "~/ui/change-set";
 import { EmptyState } from "~/ui/empty-state";
 import { BackButton } from "~/ui/back-button";
@@ -85,7 +86,7 @@ const GAP = 8, PAD = 4, NOTE_HEAD = 60, LEAST = 240;
 // set, is the dismiss itself, sent as the line goes. `link`: a place named
 // after the text, such as Settings, Agents. `undoes`: whether it can still be put back. `out`: the sent message on its
 // service.
-interface Line { of: string; text: string; link?: { label: string; go: () => void }; out?: { label: string; url: string }; undo?: () => Promise<unknown>; undoes?: (() => boolean) | undefined; send?: () => Promise<unknown>; kinds?: PolicyKind[]; off?: OffOffer | null }
+interface Line { of: string; text: string; link?: { label: string; go: () => void }; out?: { label: string; url: string }; undo?: () => Promise<unknown>; undoes?: (() => boolean) | undefined; gone?: () => boolean; send?: () => Promise<unknown>; kinds?: PolicyKind[]; off?: OffOffer | null }
 
 // What the cards share. A card is asked for by its key.
 interface Needs {
@@ -187,7 +188,9 @@ function Waiting(props: NeedsProps) {
   const { generation } = props.store;
   const compact = () => !!props.compact;
   const listed = createMemo(() => !compact() && !props.hidden);
-  const [last, setLast] = createSignal<Line | null>(null);
+  const [line, setLast] = createSignal<Line | null>(null);
+  // Without one whose changes were undone with Ctrl+Z or in another place.
+  const last = () => (line()?.gone?.() ? null : line());
   const today = () => (store(), todayOf(props.store));
   const inTalk = createMemo(() => new Set(talkCards()(store())));
   const ranked = createMemo(() => (store(), rankedCards(props.store).filter((c) => !inTalk().has(c.key))));
@@ -351,14 +354,13 @@ function Waiting(props: NeedsProps) {
   const bulk = async (key: string, actions: AiAction[], verb: BulkVerb) => {
     // The first press tells how it went.
     if (props.store.ai.bulks.get(key)?.running) return false;
-    await props.store.ai.bulk(key, actions, verb);
-    if (props.store.stale(generation)) return false;
+    const undone = await bulkWithUndo(props.store, key, actions, verb);
+    if (undone === false || props.store.stale(generation)) return false;
     const failed = props.store.ai.bulks.get(key)?.failed ?? [];
     if (failed.length) notice({ kind: "failed", text: failed[0].error });
     return failed.length === 0;
   };
   const accept = async (key: string, actions: AiAction[]) => {
-    const said = decided(cardKey.changes(actions));
     await bulk(key, actions, "apply");
     // Also when others of the set were refused.
     const made = actions.map((a) => props.store.ai.latest(a)).filter((a) => a.status === "applied");
@@ -367,7 +369,9 @@ function Waiting(props: NeedsProps) {
     const asked = askedLine(made[0]);
     const title = setTitle(props.store, made);
     const text = asked ? `${made[0].tool === "facts_end" ? "Not any more:" : "Removed"} ${asked}` : title === kindSummary(made, false, ", ") ? kindSummary(made, true, ", ") : acceptedText(title);
-    said(text, undoable.length ? () => bulk(`${key}:undo`, undoable, "undo") : undefined);
+    const left = () => undoable.filter((a) => props.store.ai.latest(a).status === "applied");
+    settle();
+    say({ of: cardKey.changes(actions), text, ...(undoable.length && { undo: () => bulk(`${key}:undo`, left(), "undo"), gone: () => (store(), !left().length) }) });
   };
   // A dismiss that waits, sent when its line goes. A switch of workspace
   // clears the notices shown before it ends.

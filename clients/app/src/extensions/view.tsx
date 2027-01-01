@@ -15,7 +15,7 @@ import { extensionSettingsRoute, frameRecordMenus } from "./menu";
 import { openExtensionUrl } from "./open_url";
 import { confirm } from "../screens/confirm";
 import { inAi } from "../keys";
-import { attempt, notice, partly, undoNote } from "../notify";
+import { attempt, notice, undoNote } from "../notify";
 import { HISTORY_REF, PAGE_ID, fillHostParts, prepareHtml, suggestions } from "./enhance";
 import { connectFrame, type Frame, type FrameAct } from "./frame_host";
 import { useTileSize } from "../ui/responsive";
@@ -44,6 +44,8 @@ import type { FrameInkLink } from "./frame_ink";
 import { IconButton } from "~/ui/icon-button";
 import { Eraser, PenTool, Undo2 } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { bulkWithUndo } from "~/ui/proposal-item";
+import { decideWithUndo } from "~/ui/proposal-row";
 import type { IndexEntry } from "./manifest";
 import "../styles/missing_extension.css";
 
@@ -531,8 +533,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       // What failed last time goes when the next decision starts.
       if (!ai.bulks.get(key)?.running) ai.bulks.delete(key);
       const here = ai.fromHere();
-      if (actions.length === 1) await ai.decide(actions[0], verb);
-      else await ai.bulk(key, actions, verb);
+      if (actions.length === 1) await decideWithUndo(props.store, actions[0], verb);
+      else await bulkWithUndo(props.store, key, actions, verb);
       if (!here()) return;
       const done = actions.map((a) => ai.latest(a)).filter((a) => a.status === (verb === "reject" ? "rejected" : "applied"));
       // One accepted change has Undo on its row, and one refused has said why.
@@ -543,7 +545,9 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       const back = verb === "reject" ? (keeps ? done : []) : verb === "apply" && many ? done.filter((a) => a.undoable) : [];
       if (back.length) {
         const whole = verb === "apply" ? kindSummary(back, true) : back.length === 1 ? `Dismissed “${rows.get(back[0].id)!.named}”` : `Dismissed ${back.length} suggestions`;
-        undoNote(partly || whole, () => takeBack(back, verb === "apply" ? "undo" : "reopen"));
+        const text = partly || whole;
+        if (verb === "apply") notice({ text, action: { label: "Undo", run: () => void bulkWithUndo(props.store, key, back.map((a) => ai.latest(a)).filter((a) => a.status === "applied"), "undo") } });
+        else undoNote(text, () => putBack(back));
       } else if (partly) notice({ kind: "failed", text: partly });
       await sendRows();
     } finally {
@@ -555,18 +559,14 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // records, as Needs you (needs_you.tsx) also checks before it offers Undo.
   const canReopen = (actions: AiAction[]) => !keysFor(props.store).encryptedCollections().length && !actions.some((a) => a.read_updated_at);
 
-  // Undo of a notice: the changes nobody has decided differently since.
+  // Undo of a dismiss: the changes nobody has decided differently since.
   // It throws when one fails, so that the notice says why.
-  async function takeBack(decided: AiAction[], verb: "undo" | "reopen") {
+  async function putBack(dismissed: AiAction[]) {
     const { ai } = props.store;
-    const from = verb === "undo" ? "applied" : "rejected";
-    const actions = decided.map((a) => ai.latest(a)).filter((a) => a.status === from);
-    const key = `${bulkKey()}:back`;
+    const actions = dismissed.map((a) => ai.latest(a)).filter((a) => a.status === "rejected");
     ai.bulks.delete(bulkKey());
-    const [failed] = await ai.bulk(key, actions, verb);
+    const [failed] = await ai.bulk(`${bulkKey()}:back`, actions, "reopen");
     if (failed) throw new Error(failed.error);
-    const some = partly(actions.map((a) => ai.latest(a)));
-    return some.kept ? some : undefined;
   }
 
   // The parts of the page that the app draws whole (app_parts.ts).
