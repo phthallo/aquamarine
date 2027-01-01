@@ -73,7 +73,9 @@ use crate::routes::channels::own;
 use crate::routes::identity::{PROJECT_SHOWN, kept_id, standing};
 use crate::routes::tasks::Ws;
 use crate::routes::web_read::marked_untrusted;
-use crate::routes::{about, goal_keeper, journal_runs, needs, workflow_keys, workflows};
+use crate::routes::{
+    about, extension_encryptions, goal_keeper, journal_runs, needs, workflow_keys, workflows,
+};
 use crate::{ApiError, encryption, jobs, time};
 
 pub(super) const MAX_TURNS: usize = aquamarine_core::agent::MAX_STEPS;
@@ -334,7 +336,9 @@ pub(crate) fn is_light(context: &Value) -> bool {
 /// its transcript ([`member_memory::forget`]), and the destination
 /// titles and record labels the app sent, and the titles it showed or was
 /// told of records that are encrypted by now. One that quoted an earlier
-/// conversation can lose its reply too ([`conversations::forget_quotes`]). It
+/// conversation can lose its reply too ([`conversations::forget_quotes`]), and
+/// so can one that was going when a collection became encrypted
+/// ([`extension_encryptions::forget_run`]). It
 /// loses the calls that waited
 /// for an answer about open tasks ([`near_tasks::KEY`]). One that a device drove
 /// loses the ids and the text of the records it read ([`relied::KEY`]). A run that stopped or failed
@@ -346,6 +350,7 @@ pub(crate) async fn forget_sealed_text(
 ) -> Result<(), sqlx::Error> {
     crate::routes::workflows::forget_device_notes(conn, run).await?;
     blocks::forget_sealed_titles(conn, run).await?;
+    extension_encryptions::forget_run(conn, run).await?;
     about::forget_sealed(conn, run).await?;
     conversations::forget_quotes(conn, "id", run).await?;
     left_off::forget_transcript(conn, run).await?;

@@ -37,7 +37,7 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
 use crate::params::{self, Params};
 use crate::public_form::form;
-use crate::{ApiError, AppState, at_rest, meaning, preferences, time};
+use crate::{ApiError, AppState, at_rest, meaning, preferences, reminders, time};
 
 pub struct ExtensionEncryptionsController;
 
@@ -111,6 +111,7 @@ const PAGES: Core = Core {
         "notes_check_watches",
         "notes_reading_digest",
         "notes_add_results",
+        "meetings_tasks",
     ],
 };
 
@@ -651,6 +652,9 @@ async fn update_once(
         if install.core() && collection == PAGES.table {
             ai::line_changes::forget(&mut tx, account).await?;
             super::facts::forget(&mut tx, account).await?;
+        }
+        if install.core() && collection == EVENTS.table {
+            reminders::forget_event_titles(&mut tx, account, &mut changes).await?;
         }
         super::facts::forget_collection(&mut tx, account, extension_id, collection).await?;
         ai::corrections::forget_collection(&mut tx, account, (extension_id, collection)).await?;
@@ -1305,11 +1309,12 @@ async fn redact_ai_history(
 ) -> Result<(), ApiError> {
     blocks::forget_collection(tx, account, &install.extension_id, collection).await?;
     // A run still going clears its own when it ends (`agent::forget_sealed_text`);
-    // clearing it here would take the prompt from a run not yet started.
+    // clearing it here would take the prompt from a run not yet started, or
+    // from the retry that a failed one waits for.
     if install.core() && collection == PAGES.table {
         sqlx::query(
-            "UPDATE ai_runs SET prompt = '', context = context - 'selection' \
-             WHERE account_id = $1 AND status <> 'running'",
+            "UPDATE ai_runs SET prompt = CASE WHEN context ? 'retrying' THEN prompt ELSE '' END, \
+             context = context - 'selection' WHERE account_id = $1 AND status <> 'running'",
         )
         .bind(account)
         .execute(&mut *tx)
@@ -1330,28 +1335,12 @@ async fn redact_ai_history(
         .execute(&mut *tx)
         .await?;
     }
-    let names: Vec<String> = match core(collection).filter(|_| install.core()) {
-        Some(core) => ai::SEALED_TEXT_TOOLS
-            .iter()
-            .filter(|(_, table)| *table == core.table)
-            .map(|(name, _)| name)
-            .chain(core.tools)
-            .map(|name| (*name).to_string())
-            .collect(),
-        None if install.core() => Vec::new(),
-        None => match install.declaration.get("tools") {
-            Some(Value::Array(tools)) => tools
-                .iter()
-                .filter(|t| t.get("collection").and_then(Value::as_str) == Some(collection))
-                .map(|t| extensions::tool_name(&install.extension_id, t))
-                .collect(),
-            _ => Vec::new(),
-        },
-    };
+    let names = tools_of(install, collection);
     // Without its folder, a waiting `notes_move` would move the note to the
-    // top level. In an extension's tool these can be fields with text.
+    // top level, and without its consent a `notes_unpublish` would be refused.
+    // In an extension's tool these can be fields with text.
     let kept: &[&str] = if install.core() {
-        &["id", "parent_id", "position"]
+        &["id", "page_id", "parent_id", "position", "confirm_takedown"]
     } else {
         &["id"]
     };
@@ -1374,40 +1363,8 @@ async fn redact_ai_history(
         .execute(&mut *tx)
         .await?;
     }
-    // Every provider's transcript names a tool as a JSON string. A removed
-    // answer without `search_first` isn't labelled "Not from your notes".
-    let named = |name: &str| format!("%{}%", like_escape(&Value::from(name).to_string()));
-    let patterns: Vec<String> = names.iter().map(|name| named(name)).collect();
-    // `about` reads every collection, so it counts only with a record of
-    // this one. Beside an `ask_user` its answer is in the question.
-    let told = about::kept_in_transcripts(&install.extension_id, collection);
-    sqlx::query(&format!(
-        "UPDATE ai_runs SET {REMOVED} WHERE account_id = $1 AND (transcript::text LIKE ANY($4) \
-         OR transcript::text LIKE $5 AND (transcript::text LIKE $6 OR question::text LIKE $6))"
-    ))
-    .bind(account)
-    .bind(removed(&install.name))
-    .bind(time::now())
-    .bind(&patterns)
-    .bind(named(about::TOOL))
-    .bind(&told)
-    .execute(&mut *tx)
-    .await?;
+    remove_answers(tx, ("account_id", account), install, collection).await?;
     if install.own() {
-        sqlx::query(&format!(
-            "UPDATE ai_runs SET {REMOVED} WHERE account_id = $1 AND (id IN (SELECT a.ai_run_id \
-             FROM ai_actions a WHERE a.account_id = $1 AND {}) \
-             OR transcript::text LIKE $5 AND transcript::text LIKE '%collections\\_c%')",
-            ai::own_collections::of_collection("$4")
-        ))
-        .bind(account)
-        .bind(removed(&install.name))
-        .bind(time::now())
-        .bind(&install.extension_id)
-        // A call that was refused, or changed nothing, is in no change.
-        .bind(format!("%{}%", install.extension_id.replace('-', "_")))
-        .execute(&mut *tx)
-        .await?;
         // The fields that they made or change stay readable, as the
         // collection's declaration is.
         sqlx::query(&format!(
@@ -1432,17 +1389,7 @@ async fn redact_ai_history(
         .execute(&mut *tx)
         .await?;
     }
-    // The rest were told of a record at the start and may not have used it.
-    if let Some(told) = told {
-        sqlx::query(&format!(
-            "UPDATE ai_runs SET {UNTOLD} WHERE account_id = $1 \
-             AND (transcript::text LIKE $2 OR question::text LIKE $2)"
-        ))
-        .bind(account)
-        .bind(told)
-        .execute(&mut *tx)
-        .await?;
-    }
+    untell(tx, ("account_id", account), install, collection).await?;
     // A run still going then saves no further step either (`agent::save_steps`).
     // Changes are locked before such a run (`agent::hold_running`).
     sqlx::query(
@@ -1462,6 +1409,179 @@ async fn redact_ai_history(
         .execute(&mut *tx)
         .await?;
     }
+    Ok(())
+}
+
+/// The names of the tools that read or write `collection`.
+fn tools_of(install: &Install, collection: &str) -> Vec<String> {
+    match core(collection).filter(|_| install.core()) {
+        Some(core) => ai::SEALED_TEXT_TOOLS
+            .iter()
+            .filter(|(_, table)| *table == core.table)
+            .map(|(name, _)| name)
+            .chain(core.tools)
+            .map(|name| (*name).to_string())
+            .collect(),
+        None if install.core() => Vec::new(),
+        None => match install.declaration.get("tools") {
+            Some(Value::Array(tools)) => tools
+                .iter()
+                .filter(|t| t.get("collection").and_then(Value::as_str) == Some(collection))
+                .map(|t| extensions::tool_name(&install.extension_id, t))
+                .collect(),
+            _ => Vec::new(),
+        },
+    }
+}
+
+/// Removes the answers of the runs whose `column` is `id` and that read or
+/// changed `collection` with a tool.
+async fn remove_answers(
+    conn: &mut PgConnection,
+    (column, id): (&'static str, Uuid),
+    install: &Install,
+    collection: &str,
+) -> Result<(), sqlx::Error> {
+    // Every provider's transcript names a tool as a JSON string. A removed
+    // answer without `search_first` isn't labelled "Not from your notes".
+    let named = |name: &str| format!("%{}%", like_escape(&Value::from(name).to_string()));
+    let patterns: Vec<String> = tools_of(install, collection)
+        .iter()
+        .map(|name| named(name))
+        .collect();
+    // These read every collection, so they count only with a record of this
+    // one. Beside an `ask_user` their answer is in the question.
+    let mut shared: Vec<(&str, String)> = Vec::new();
+    if let Some(told) = about::kept_in_transcripts(&install.extension_id, collection) {
+        shared.push((about::TOOL, told));
+    }
+    match collection {
+        "pages" if install.core() => {
+            shared.push((ai::RECORDS_HISTORY, r#"%"kind_":_"page_"%"#.into()));
+        }
+        "calendar_events" if install.core() => {
+            shared.push((ai::RECORDS_HISTORY, r#"%"kind_":_"event_"%"#.into()));
+            shared.push(("search", r#"%"events_":[{%"#.into()));
+        }
+        _ => {}
+    }
+    let (tools, records): (Vec<String>, Vec<String>) = shared
+        .into_iter()
+        .map(|(tool, record)| (named(tool), record))
+        .unzip();
+    sqlx::query(&format!(
+        "UPDATE ai_runs SET {REMOVED} WHERE {column} = $1 AND (transcript::text LIKE ANY($4) \
+         OR EXISTS (SELECT 1 FROM unnest($5::text[], $6::text[]) AS s (tool, record) \
+         WHERE transcript::text LIKE s.tool \
+         AND (transcript::text LIKE s.record OR question::text LIKE s.record)))"
+    ))
+    .bind(id)
+    .bind(removed(&install.name))
+    .bind(time::now())
+    .bind(&patterns)
+    .bind(&tools)
+    .bind(&records)
+    .execute(&mut *conn)
+    .await?;
+    if install.own() {
+        sqlx::query(&format!(
+            "UPDATE ai_runs r SET {REMOVED} WHERE r.{column} = $1 AND (EXISTS (SELECT 1 \
+             FROM ai_actions a WHERE a.ai_run_id = r.id AND a.account_id = r.account_id AND {}) \
+             OR transcript::text LIKE $5 AND transcript::text LIKE '%collections\\_c%')",
+            ai::own_collections::of_collection("$4")
+        ))
+        .bind(id)
+        .bind(removed(&install.name))
+        .bind(time::now())
+        .bind(&install.extension_id)
+        // A call that was refused, or changed nothing, is in no change.
+        .bind(format!("%{}%", install.extension_id.replace('-', "_")))
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Clears what the runs whose `column` is `id` were told of `collection` at
+/// the start. They may not have used it, so the reply stays.
+async fn untell(
+    conn: &mut PgConnection,
+    (column, id): (&'static str, Uuid),
+    install: &Install,
+    collection: &str,
+) -> Result<(), sqlx::Error> {
+    let Some(told) = about::kept_in_transcripts(&install.extension_id, collection) else {
+        return Ok(());
+    };
+    sqlx::query(&format!(
+        "UPDATE ai_runs SET {UNTOLD} WHERE {column} = $1 \
+         AND (transcript::text LIKE $2 OR question::text LIKE $2)"
+    ))
+    .bind(id)
+    .bind(told)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Does to `run`, which has ended, what [`redact_ai_history`] does to the
+/// others, for each collection that was encrypted while it went on. It wrote
+/// its transcript and reply after that.
+pub(crate) async fn forget_run(conn: &mut PgConnection, run: Uuid) -> Result<(), sqlx::Error> {
+    let found: Option<(Uuid, Value, bool)> = sqlx::query_as(
+        "SELECT account_id, context -> $2, transcript = '[]'::jsonb \
+         AND COALESCE(reply, '') NOT LIKE $3 \
+         AND COALESCE(reply, context ->> 'held_reply', '') <> '' \
+         FROM ai_runs WHERE id = $1 AND status <> 'running' AND context ? $2",
+    )
+    .bind(run)
+    .bind(blocks::SEALED_MEANWHILE)
+    .bind(format!("{REMOVED_REPLY}%"))
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((account, sealed, unknown)) = found else {
+        return Ok(());
+    };
+    let sealed: Vec<(String, String)> = serde_json::from_value(sealed).unwrap_or_default();
+    let mut installs = Vec::new();
+    for (extension, collection) in sealed {
+        if let Some(install) = extensions::stored(conn, account, &extension).await? {
+            installs.push((install, collection));
+        }
+    }
+    for (install, collection) in &installs {
+        remove_answers(conn, ("id", run), install, collection).await?;
+    }
+    // Without a transcript nothing says what the reply was written from.
+    if unknown && let Some((install, _)) = installs.first() {
+        sqlx::query(&format!("UPDATE ai_runs SET {REMOVED} WHERE id = $1"))
+            .bind(run)
+            .bind(removed(&install.name))
+            .bind(time::now())
+            .execute(&mut *conn)
+            .await?;
+    }
+    for (install, collection) in &installs {
+        untell(conn, ("id", run), install, collection).await?;
+        if install.core() && collection == PAGES.table {
+            // An unattended run's prompt is its workflow's instructions, which
+            // its retry starts from.
+            sqlx::query(&format!(
+                "UPDATE ai_runs SET {UNTOLD}, context = context - 'selection', \
+                 prompt = CASE WHEN context -> 'unattended' = 'true' THEN prompt ELSE '' END \
+                 WHERE id = $1"
+            ))
+            .bind(run)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
+    // A retry starts from this context.
+    sqlx::query("UPDATE ai_runs SET context = context - $2::text WHERE id = $1")
+        .bind(run)
+        .bind(blocks::SEALED_MEANWHILE)
+        .execute(&mut *conn)
+        .await?;
     Ok(())
 }
 

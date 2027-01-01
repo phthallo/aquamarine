@@ -238,13 +238,22 @@ pub(crate) async fn find(
     account_id: Uuid,
     extension_id: &str,
 ) -> Result<Option<Install>, ApiError> {
-    Ok(sqlx::query_as(&format!(
+    Ok(stored(conn, account_id, extension_id).await?)
+}
+
+/// [`find`], for a caller that answers no request.
+pub(crate) async fn stored(
+    conn: &mut PgConnection,
+    account_id: Uuid,
+    extension_id: &str,
+) -> Result<Option<Install>, sqlx::Error> {
+    sqlx::query_as(&format!(
         "SELECT {COLUMNS} FROM extension_installs WHERE account_id = $1 AND extension_id = $2"
     ))
     .bind(account_id)
     .bind(extension_id)
     .fetch_optional(&mut *conn)
-    .await?)
+    .await
 }
 
 /// [`find`], with the row locked by `lock`.
