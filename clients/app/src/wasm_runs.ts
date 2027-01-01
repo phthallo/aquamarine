@@ -11,15 +11,18 @@ let loading: Promise<Runs> | null = null;
 // middle of an emoji: the half left of it becomes "\ufffd".
 export const runsJson = (value: unknown) => JSON.stringify(value, (_, v) => (typeof v === "string" ? v.replace(/\p{Surrogate}/gu, "\ufffd") : v));
 
-// `note_pass` in a worker, or on the page where there are none.
-export async function notePass(tool: string, opened: string): Promise<string> {
-  if (typeof Worker === "undefined") return (await wasmRuns()).note_pass(tool, opened);
+// The rules that read every note.
+type Call = "note_pass" | "filing_places" | "filing_settled";
+
+// One of them in a worker, or on the page where there are none.
+export async function runsCall<C extends Call>(call: C, ...args: Parameters<Runs[C]>): Promise<string> {
+  if (typeof Worker === "undefined") return ((await wasmRuns())[call] as (...args: unknown[]) => string)(...args);
   const worker = startWorker(workerUrl);
   try {
     return await new Promise<string>((done, failed) => {
       worker.onerror = () => failed(new Error("The pass could not run."));
       worker.onmessage = ({ data }: MessageEvent<{ found?: string; error?: string }>) => (data.found == null ? failed(new Error(data.error)) : done(data.found));
-      worker.postMessage({ wasm: new URL(wasmUrl, document.baseURI).href, tool, opened });
+      worker.postMessage({ wasm: new URL(wasmUrl, document.baseURI).href, call, args });
     });
   } finally {
     worker.terminate();

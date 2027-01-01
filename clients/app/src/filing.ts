@@ -1,9 +1,10 @@
 // Filing a capture entry besides the daily note: a new note in a folder, a
 // block at the end of a note, a task's project or a recipe. The device does
 // every write, so in an encrypted workspace they are sealed as any other.
-import { isLocal, type Store } from "./store";
-import { isNote } from "./page_kind";
+import type { Store } from "./store";
+import { setProperties } from "./markdown";
 import type { AiBlock, Page } from "./types";
+import { noteTitle } from "./format";
 import { withoutJournalEntry } from "./journal";
 import { calibrate } from "./suggest_policy";
 import { suggestionCounts } from "./suggest_setting";
@@ -14,12 +15,8 @@ export type FilingBlock = Extract<AiBlock, { type: "filing" }>;
 
 // Below this, after the person's own counts, a filing is shown as a guess.
 const GUESS_BELOW = 0.6;
-// The server keeps this many destinations and cuts each title to this.
-const DESTINATIONS_MAX = 500;
-const TITLE_MAX = 200;
 const RECIPES = "recipes";
 const RECIPES_FOLDER = "Recipes";
-const DAILY_TITLE = /^\d{4}-\d{2}-\d{2}$/;
 const URL_IN_TEXT = /https?:\/\/[^\s<>()[\]]+/;
 
 export interface Filed {
@@ -37,6 +34,10 @@ export interface Filed {
   task: { id: string; made: boolean; before: string | null } | null;
   // The recipe made in the Recipes extension.
   recipe: string | null;
+  // Of a new note: the note in its folder nearest to the entry, and the tags
+  // it got because most notes there have them.
+  near?: string | undefined;
+  tags?: string[] | undefined;
 }
 
 // The journal entry a filing is about, in the daily note `dailyId`.
@@ -46,19 +47,17 @@ export function isGuess(store: Store, block: FilingBlock) {
   return calibrate(block.confidence, suggestionCounts(store).file) < GUESS_BELOW;
 }
 
-// Where an entry can go, for a run in a workspace whose notes the server
-// cannot read: folders and sections first, then the most recently changed
-// notes. Daily notes, templates and pages not yet on the server are left out.
-export function destinations(store: Store) {
-  const live = [...store.pages.values()].filter((p) => !p.archived_at && !p.template && p.title?.trim() && !isLocal(store.serverId(p.id)));
-  const folders = live.filter((p) => !isNote(p));
-  const notes = live.filter((p) => isNote(p) && !DAILY_TITLE.test(p.title.trim()))
-    .sort((a, b) => (b.edited_at ?? b.updated_at ?? "").localeCompare(a.edited_at ?? a.updated_at ?? ""));
-  return [...folders, ...notes].slice(0, DESTINATIONS_MAX).map((p) => ({
-    id: store.serverId(p.id),
-    title: p.title.trim().slice(0, TITLE_MAX),
-    parent_id: p.parent_id ? store.serverId(p.parent_id) : null
-  }));
+// The title of the note made from it: as others in its folder have, unless a
+// note took that one meanwhile.
+export function filingTitle(store: Store, { habits, title }: FilingBlock) {
+  return habits?.title && !store.pageByTitle(habits.title) ? habits.title : title;
+}
+
+// Why it is in its folder, and the tags it has from there.
+export function filingReason(store: Store, folder: string | null | undefined, { near, tags }: { near?: string | undefined; tags?: string[] | undefined }) {
+  const page = pageOf(store, near ?? null);
+  const there = page && !page.archived_at && store.serverId(page.parent_id ?? "") === store.serverId(folder ?? "");
+  return [...(there ? [`near “${noteTitle(page)}”`] : []), ...(tags ?? []).map((t) => `#${t}`)].join(" ");
 }
 
 // The entry's words with a link back to it in the daily note.
@@ -79,12 +78,19 @@ function recipesFolder(store: Store): Page | undefined {
 }
 
 // Files the entry as the block says. Null when there is nowhere to put it.
-export async function fileEntry(store: Store, block: FilingBlock, entry: FiledEntry): Promise<Filed | null> {
-  const filed: Filed = { kind: block.kind, entry, title: block.title, guess: isGuess(store, block), pageId: null, appended: null, task: null, recipe: null };
+// `asked`: the member said where, so it is no guess.
+export async function fileEntry(store: Store, block: FilingBlock, entry: FiledEntry, asked = false): Promise<Filed | null> {
+  const filed: Filed = { kind: block.kind, entry, title: block.title, guess: !asked && isGuess(store, block), pageId: null, appended: null, task: null, recipe: null };
   switch (block.kind) {
     case "note": {
-      const parent = block.destination_id ? pageOf(store, block.destination_id)?.id ?? block.destination_id : null;
-      return fileAsNote(store, entry, block.title, parent, filed.guess);
+      const folder = pageOf(store, block.destination_id);
+      if (folder?.archived_at) return null;
+      const parent = folder?.id ?? block.destination_id;
+      const near = block.habits?.near;
+      // Move can put a guess in another folder, so it takes nothing of this one's.
+      if (filed.guess) return { ...fileAsNote(store, entry, block.title, parent, true), near };
+      const tags = (block.habits?.tags ?? []).filter((t) => !/[,[\]]/.test(t));
+      return { ...fileAsNote(store, entry, filingTitle(store, block), parent, false, tags), near, tags };
     }
     case "append": {
       const page = pageOf(store, block.destination_id);
@@ -124,8 +130,8 @@ export async function fileEntry(store: Store, block: FilingBlock, entry: FiledEn
 }
 
 // A new note for the entry in folder `parentId`, or at the top level.
-export function fileAsNote(store: Store, entry: FiledEntry, title: string, parentId: string | null, guess = false): Filed {
-  return { kind: "note", entry, title, guess, pageId: store.createPage(title, `${copyOf(entry)}\n`, parentId).id, appended: null, task: null, recipe: null };
+export function fileAsNote(store: Store, entry: FiledEntry, title: string, parentId: string | null, guess = false, tags: string[] = []): Filed {
+  return { kind: "note", entry, title, guess, pageId: store.createPage(title, `${setProperties("", { tags })}${copyOf(entry)}\n`, parentId).id, appended: null, task: null, recipe: null };
 }
 
 // Takes a filing back. Answers false, changing nothing, when the block

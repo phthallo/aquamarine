@@ -931,6 +931,8 @@ export class Api {
   // A draft answer the question queue wrote into a note was discarded, so
   // the question is not answered again.
   discardAgentQuestion(pageId: string, hash: string) { return this.post<null>("/agent_questions/discard", { page_id: pageId, hash }); }
+  // The member's latest filed entries, by the daily note and stamp of each.
+  filings() { return this.get<{ page_id: string; anchor: string; folder_id: string }[]>("/ai/filings"); }
   aiConversations() { return this.get<AiConversation[]>("/ai/runs"); }
   // The latest messages of a conversation, or with `before`, those before that run.
   aiConversation(id: string, before?: string) { return this.get<AiRun[]>(`/ai/runs/${id}/conversation`, before ? { before } : undefined); }
