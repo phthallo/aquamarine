@@ -20,6 +20,8 @@
 .merge-diff .merge-block :is(h1, h2, h3, h4, h5, h6, p, li) { width: fit-content; max-width: 100%; }
 .merge-diff del.merge-block :is(h1, h2, h3, h4, h5, h6, p, li) { background: color-mix(in srgb, var(--danger) 10%, transparent); }
 .merge-diff del.merge-block :is(h1, h2, h3, h4, h5, h6, p, li, a, a.wikilink.missing) { color: var(--danger); text-decoration: line-through; }
-.merge-diff ins.merge-block :is(h1, h2, h3, h4, h5, h6, p, li) { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.merge-diff ins.merge-block :is(h1, h2, h3, h4, h5, h6, p, li) { background: var(--ok-bg); }
+/* On e-ink the tint is white. */
+:root[data-eink="on"] .merge-diff ins.merge-block :is(h1, h2, h3, h4, h5, h6, p, li) { text-decoration: underline; }
 /* The muted link colour falls under 4.5:1 on the tint. */
 .merge-diff ins.merge-block :is(a, a.wikilink.missing) { color: inherit; }
