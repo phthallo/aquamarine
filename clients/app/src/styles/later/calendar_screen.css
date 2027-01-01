@@ -25,8 +25,7 @@
 .calendar-page > header .zone-status svg { flex: none; }
 .calendar-page > header .zone-status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .calendar-page > header.compact .zone-status span { display: none; }
-/* The title keeps its size on a phone. Where its fixed room doesn't fit beside the controls they go under it, whatever
-   the dates, so the arrows stay where they are from one week to the next. */
+/* The title's room is fixed, so the arrows stay where they are whatever the dates. */
 :root[data-phone="on"] .calendar-page > header.compact { flex-wrap: wrap; }
 :root[data-phone="on"] .calendar-page > header.compact .title-group { flex-basis: calc(160px * var(--text-scale)); }
 :root[data-phone="on"] .calendar-page > header h1 { font-size: var(--text-page-title); }

@@ -106,7 +106,7 @@ const SELECTED = [
   ".steps .step.current", ".timeline .item.now", ".vfilter.active",
   "[data-selected]:is([role=\"option\"], [role=\"tab\"], [role=\"radio\"])",
   ":is(.btn, .btn-quiet, .ui-key, .icon-btn)[aria-pressed=\"true\"]", "[data-variant=\"ghost\"][aria-pressed=\"true\"]",
-  ".gview-kinds button[aria-checked=\"true\"]", ".vfilter-toggle.on"
+  ".gview-kinds button[aria-checked=\"true\"]"
 ].map((s) => `${E} ${s}`).join(",\n");
 // The row the keyboard or pointer is on. In .tz-list and the public pages'
 // .dropdown-list, aria-selected marks the chosen value instead.
