@@ -27,7 +27,7 @@ use uuid::Uuid;
 use super::device_passes;
 use super::fixed_step::{self, Saved};
 use super::toolbox::{self, Tool};
-use super::{agent, corrections, existing_records};
+use super::{agent, corrections, existing_records, merges};
 use crate::routes::identity::PROJECT_SHOWN;
 use crate::routes::tasks::Ws;
 use crate::{ApiError, time};
@@ -239,6 +239,7 @@ pub(super) async fn run(
     let mut done = 0;
     let mut waiting = 0;
     let mut problems = Vec::new();
+    let mut dropped = Vec::new();
     let mut left_out = 0;
     for proposal in proposals {
         let Some(tool) = own.iter().find(|t| t.name == proposal.tool) else {
@@ -275,12 +276,19 @@ pub(super) async fn run(
             continue;
         }
         match fixed_step::save_now(pool, by, action, &ws).await? {
-            Saved::Done => done += 1,
+            Saved::Done => {
+                done += 1;
+                if proposal.tool == merges::TASKS_MERGE && proposal.summary.contains(merges::DROPS)
+                {
+                    dropped.push(proposal.summary.replacen("Merge", "Merged", 1));
+                }
+            }
             Saved::Failed(error) => problems.push(format!("{}: {error}", proposal.summary)),
             Saved::Held(_) | Saved::Refused(_) | Saved::Rejected(_) => waiting += 1,
         }
     }
-    let reply = reply(done, waiting, skipped, &problems);
+    dropped.append(&mut problems);
+    let reply = reply(done, waiting, skipped, &dropped);
     let left_out = corrections::left_out(left_out);
     Ok(Ok(format!("{reply} {left_out}").trim_end().to_string()))
 }

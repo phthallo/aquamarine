@@ -181,11 +181,11 @@ pub(super) async fn find_merges(
     let left = MERGES_A_RUN - out.len();
     for (into, from) in task_merges(conn, by, run, now, left).await? {
         let ids = (into.0.to_string(), from.0.to_string());
-        let (gone, kept) = task_differences(conn, account, zone, &ids.1, &ids.0).await?;
+        let (gone, kept, drops) = task_differences(conn, account, zone, &ids.1, &ids.0).await?;
         out.push(Proposal {
             tool: TASKS_MERGE,
             summary: format!(
-                "Merge task “{}”{gone} into “{}”{kept}",
+                "Merge task “{}”{gone} into “{}”{kept}{drops}",
                 from.1.trim(),
                 into.1.trim()
             ),

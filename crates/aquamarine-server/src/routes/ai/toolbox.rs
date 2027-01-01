@@ -2920,13 +2920,14 @@ pub(super) async fn summary(
         ),
         super::merges::TASKS_MERGE => {
             let (from, into) = (arg("from"), arg("id"));
-            let (gone, kept) =
+            let (gone, kept, drops) =
                 super::merges::task_differences(conn, account, zone, &from, &into).await?;
-            format!(
-                "Merge task {}{gone} into {}{kept}",
+            // Not cut below: what goes away is at its end.
+            return Ok(format!(
+                "Merge task {}{gone} into {}{kept}{drops}",
                 named(conn, "tasks", "title", account, &from, "unknown task").await?,
                 named(conn, "tasks", "title", account, &into, "unknown task").await?
-            )
+            ));
         }
         super::merges::TAGS_MERGE => format!(
             "Merge tag {} into {}",
