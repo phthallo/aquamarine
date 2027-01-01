@@ -86,7 +86,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   /* The inline padding keeps the rows' hover backgrounds and focus rings
      inside the scroll box. */
   .today-timeline:not([data-low]) > .tl-main { min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; margin-inline: -8px; padding-inline: 8px; }
-  .today-timeline:not([data-low]) > .today-tray { position: static; min-height: 0; padding: 14px 16px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
+  .today-timeline:not([data-low]) > .today-tray { position: static; min-height: 0; padding: var(--card-pad); border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
   :root[data-eink="on"] .today-timeline:not([data-low]) > .today-tray { border-color: var(--line); }
   /* Only the box is left, or it answers a question: no panel around it. */
   .today-timeline:is([data-note="box"], [data-needs]):not([data-low]) > .today-tray { padding: 0 0 var(--tray-foot, 0px); border: 0; border-radius: 0; background: none; }
@@ -195,7 +195,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .tl-main > .tl > .tl-row > :is(i, small, .check-btn) { display: none; }
   .tl-main > .tl > .tl-row > .draft-error { grid-column: 2 / -1; }
   .tl-main > .tl > .tl-row > :is(.task-source, .tl-place) { grid-column: 2 / -1; }
-  .tl-main .tl-now { padding: 10px 12px; }
+  .tl-main .tl-now { padding: 8px 12px; }
   .tl-main .tl-now-title { font-size: var(--text-xl); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .tl-main .tl-now .tl-actions > :not(:first-child) { display: none; }
   .tl-main .tl-empty :is(.empty-state-art, .empty-state-text > p:not(.empty-state-title)) { display: none; }
@@ -266,9 +266,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-row.now { align-items: start; padding: 8px 0; }
 .tl-row.now time { padding-top: 12px; color: var(--accent-text); font-weight: 500; }
 .tl-row.now > i { top: calc(14px * var(--text-scale)); border-color: var(--accent); background: var(--accent); }
-/* The Now card: a flat tile with a hairline; the accent stays on its
-   Start focus button. */
-.tl-now { grid-column: 3 / -1; margin-left: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--now-bg); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* The Now card: the accent stays on its Start focus button. */
+.tl-now { grid-column: 3 / -1; margin-left: 8px; padding: var(--card-pad); border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .tl-now-title { background: none; border: 0; padding: 0; text-align: left; font: inherit; font-size: var(--text-3xl); font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; color: var(--ink); cursor: pointer; overflow-wrap: anywhere; }
 .tl-meta { color: var(--ink-2); font-size: var(--text-xs); }
 .tl-now .tl-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: var(--text-sm); }
@@ -288,8 +287,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tl-item { flex-wrap: wrap; }
 .tl-item > .task-source { flex: 1 0 100%; }
 .tl-now-when { display: none; color: var(--accent-text); font-size: var(--text-sm); }
-/* The event going on now: the Now card's size with an event's tint, and no accent. */
-.tl-running > .tl-now { background: var(--surface); border-color: transparent; }
+/* The event going on now: the Now card's size, and no accent. */
 .tl-running small { font-size: inherit; }
 .tl-row.tl-running :is(time, .tl-now-when) { color: var(--ink-2); }
 .tl-row.tl-running > i { border-color: var(--c, var(--ink-3)); background: var(--c, var(--ink-3)); }
@@ -344,7 +342,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .empty-state-title { color: var(--ink); font-weight: 600; }
 .empty-state-text > p:not(.empty-state-title) { margin-top: 2px; color: var(--ink-2); font-size: var(--text-base); }
 .empty-state-text > :last-child:not(p) { margin-top: 10px; }
-.zone-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); font-size: var(--text-base); color: var(--ink-2); }
+.zone-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; padding: var(--card-pad); border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); font-size: var(--text-base); color: var(--ink-2); }
 .zone-notice > .zn-long { flex: 1; min-width: 0; }
 .zone-notice .zn-short, .zone-notice .zn-x { display: none; }
 @container (width < 560px) {
