@@ -17,6 +17,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dro
 import type { MenuAt, MenuTarget } from "../menu_target";
 import { loadForWatch } from "../web_watches";
 import { nextTask } from "../next_task";
+import { draggedTask } from "../task_drop";
+import type { DayPick } from "./day_picker";
 
 const FOCUSABLE = "a[href], button:not(:disabled), [tabindex]:not([tabindex='-1'])";
 
@@ -42,14 +44,17 @@ function findEvent(store: Store, id: string, starts: string | undefined): Calend
 // The menu a right-click opens on a task, note, event, project, routine,
 // day, extension record or link anywhere in the app. Rows with a menu of
 // their own keep it.
-export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; tabs?: RecordMenuContext["tabs"]; onClose: () => void; onTag: (name: string) => void }) {
+export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; tabs?: RecordMenuContext["tabs"]; onClose: () => void; onTag: (name: string) => void; onDay: (pick: DayPick) => void }) {
   const store = useStore(props.store);
   // A [[link]] to a note acts as the note.
   const at = props.at.target;
   const linked = at.kind === "wiki" ? props.store.linkResolver()(at.name) : null;
   const t: MenuTarget = linked ? { kind: "page", id: linked.id, el: at.el } : at;
   const id = "id" in t ? t.id : "";
-  const task = () => (t.kind === "task" ? findTask(store(), id) : undefined);
+  // The time a block or row stands for, when the task has several.
+  const time = t.el.dataset.time ?? t.el.querySelector<HTMLElement>("[data-time]")?.dataset.time;
+  const taskIn = (s: Store) => (time && draggedTask(s, { type: "task", task_id: id, time_id: time })) || findTask(s, id);
+  const task = () => (t.kind === "task" ? taskIn(store()) : undefined);
   // A note's tab acts on the note too.
   const tabRoute = t.kind === "tab" ? props.tabs?.route(t.index) : t.kind === "pane-tab" ? t.route : undefined;
   const pageId = t.kind === "page" ? id : /^page\/([\w-]+)$/.exec(tabRoute ?? "")?.[1];
@@ -76,6 +81,7 @@ export function RecordMenu(props: { store: Store; nav: Nav; at: MenuAt; tabs?: R
     up: t.kind === "task" ? rowMove(t.el, -1) : null,
     down: t.kind === "task" ? rowMove(t.el, 1) : null,
     openEvent: () => openEvent(t.el),
+    pickDay: () => props.onDay({ at: props.at, task: () => taskIn(props.store), returnFocus }),
     onTag: props.onTag,
     select: list && !list.selection.has(list.ref) ? () => list.selection.toggle(list.ref) : null,
     tabs: props.tabs
