@@ -21,6 +21,7 @@ import { themeLook } from "../theme";
 import { COLOR_MIX, withoutColorMix } from "../color_mix_fallback";
 import { NARROW } from "../ui/responsive";
 import { inFrameField } from "../keys";
+import { scrollParent } from "../lib/glide";
 import "../styles/later/extension.css";
 
 // A "card" is a widget on a Today card, which has no height of its own and
@@ -396,13 +397,6 @@ if (typeof window !== "undefined") window.addEventListener("keydown", closeFrame
 // The frame with focus says where that field is, and the page scrolls by
 // only as much as brings it into view.
 const REVEAL_MARGIN = 16;
-function scrollParent(el: HTMLElement) {
-  for (let p = el.parentElement; p; p = p.parentElement) {
-    const y = getComputedStyle(p).overflowY;
-    if ((y === "auto" || y === "scroll") && p.scrollHeight > p.clientHeight) return p;
-  }
-  return null;
-}
 function visibleArea(el: HTMLElement) {
   const view = window.visualViewport;
   const parent = scrollParent(el);
