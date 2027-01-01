@@ -54,7 +54,7 @@ pub(super) fn definitions(quotes: bool) -> [Value; 2] {
     let mut out = [
         json!({
             "name": SHOW_RECORDS,
-            "description": "Show tasks, events, notes, people or earlier conversations you looked up as a list under your reply, each with its title, date and status, which the user can open. Use it instead of naming them in your reply. The app shows overdue tasks first, then the rest by date. For a period with nothing in it, call it with no records.",
+            "description": "Show tasks, events, notes, people or earlier conversations you looked up as a list under your reply, each with its title, date and status, which the user can open. Use it instead of listing them in your reply. The app shows overdue tasks first, then the rest by date. For a period with nothing in it, call it with no records.",
             "input_schema": {
                 "type": "object",
                 "properties": {
