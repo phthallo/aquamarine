@@ -522,6 +522,8 @@ describe("command palette", () => {
     await run("split right");
     await waitFor(() => expect(document.querySelector(".workspace .leaf:not(.main-leaf)")?.textContent).toContain("Home"));
     expect(tabs()).toEqual(["Today"]);
+    // The move enters the list of changes late, where it would take the next test's Redo.
+    await waitFor(() => expect(document.getElementById("note")!.textContent).toContain("Home moved"));
   });
 
   it("undoes and redoes the last change", async () => {
