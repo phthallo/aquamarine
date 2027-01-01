@@ -17,7 +17,7 @@ use uuid::Uuid;
 use super::actions::Action;
 use super::actions::reply::sent_at;
 use super::toolbox::Tool;
-use super::{mail, service_jobs, workspace};
+use super::{catalog, mail, service_jobs, workspace};
 use crate::verifier::signing_key;
 use crate::{params, time};
 
@@ -1659,27 +1659,48 @@ impl Of {
     }
 }
 
-/// Deletes what is kept of a service that was disconnected.
+/// Deletes what a service that was disconnected reported. What another
+/// service reported of the same item stays, as does all of a member who has
+/// that service connected once more: a report doesn't say through which
+/// connection it came. After the deletion of the service's own row.
 pub(crate) async fn forget(
     conn: &mut PgConnection,
     service: &str,
     of: Of,
 ) -> Result<(), sqlx::Error> {
     let (user, account) = of.ids();
+    let connected: Vec<(Uuid, Option<String>, String)> = sqlx::query_as(
+        "SELECT user_id, preset, url FROM remote_mcp_servers WHERE user_id = $1 \
+         OR user_id IN (SELECT user_id FROM memberships WHERE account_id = $2)",
+    )
+    .bind(user)
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    let keep: Vec<Uuid> = connected
+        .into_iter()
+        .filter(|(_, preset, url)| {
+            catalog::reached(preset.as_deref(), url).is_some_and(|s| s.key == service)
+        })
+        .map(|(user, ..)| user)
+        .collect();
     for query in [
         "DELETE FROM ai_run_origins WHERE service = $1 AND ai_run_id IN (\
-         SELECT id FROM ai_runs WHERE user_id = $2 OR account_id = $3)",
-        "DELETE FROM ai_run_sources WHERE (service = $1 OR reporter = $1) AND ai_run_id IN (\
-         SELECT id FROM ai_runs WHERE user_id = $2 OR account_id = $3)",
-        "DELETE FROM handled_items WHERE (service = $1 \
-          OR (seen ? $1 AND seen - $1 = '{}'::jsonb)) AND (user_id = $2 OR account_id = $3)",
+         SELECT id FROM ai_runs WHERE (user_id = $2 OR account_id = $3) AND user_id <> ALL($4))",
+        "DELETE FROM ai_run_sources WHERE reporter = $1 AND ai_run_id IN (\
+         SELECT id FROM ai_runs WHERE (user_id = $2 OR account_id = $3) AND user_id <> ALL($4))",
+        // No service reported an item with an empty `seen`: a run only named it.
+        "DELETE FROM handled_items WHERE ((seen ? $1 AND seen - $1 = '{}'::jsonb) \
+          OR (service = $1 AND seen = '{}'::jsonb)) \
+         AND (user_id = $2 OR account_id = $3) AND user_id <> ALL($4)",
         "UPDATE handled_items SET seen = seen - $1 WHERE seen ? $1 \
-         AND (user_id = $2 OR account_id = $3)",
+         AND (user_id = $2 OR account_id = $3) AND user_id <> ALL($4)",
     ] {
         sqlx::query(query)
             .bind(service)
             .bind(user)
             .bind(account)
+            .bind(&keep)
             .execute(&mut *conn)
             .await?;
     }
