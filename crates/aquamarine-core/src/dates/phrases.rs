@@ -676,6 +676,13 @@ pub(super) fn moves(before: &str) -> bool {
     ASKS.is_match(before)
 }
 
+/// Whether the text is a question, with or without links after it.
+pub(super) fn is_question(text: &str) -> bool {
+    let link = |word: &&str| word.starts_with("http://") || word.starts_with("https://");
+    let last = text.split_whitespace().rev().find(|word| !link(word));
+    last.is_some_and(|word| word.ends_with('?'))
+}
+
 /// Every rule's phrases, in text order, a day and a time right next to each
 /// other ("Friday 3pm", "3pm on Friday") read as one.
 pub(super) fn adjacent(text: &str, today: NaiveDate, order: Option<DateOrder>) -> Vec<DatePhrase> {
