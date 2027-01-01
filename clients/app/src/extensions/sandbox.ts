@@ -1,10 +1,11 @@
 // Where extension code runs. In the app it is a Web Worker made from a
 // blob, with the globals that reach the network or storage removed before
 // the extension's code starts. The worker is started by a hidden sandboxed
-// frame with an opaque origin and FRAME_POLICY, which the worker inherits:
-// it cannot open a connection even if a global survives the removal, and
-// it shares no cookies or storage with the app. It has no DOM and talks to
-// the app only through a MessageChannel.
+// frame with an opaque origin and FRAME_POLICY, which the worker inherits,
+// and it shares no cookies or storage with the app. It has no DOM and talks
+// to the app only through a MessageChannel. Firefox doesn't apply the policy
+// to every request a worker can make (fonts, EventSource), so both the
+// policy and DENIED_GLOBALS are needed.
 //
 // The frame's script is relay.js. The app's own policy must allow it by
 // hash: app_controller.rb computes it, tauri.conf.json lists it.
@@ -42,7 +43,8 @@ export type SandboxFactory = (code: string, init: SandboxInit) => Sandbox;
 // API: network, nested workers, storage, channels to other contexts.
 export const DENIED_GLOBALS = [
   "fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts", "Worker", "SharedWorker",
-  "indexedDB", "caches", "BroadcastChannel", "WebTransport", "RTCPeerConnection"
+  "indexedDB", "caches", "BroadcastChannel", "WebTransport", "RTCPeerConnection", "WebSocketStream",
+  "FontFace", "fonts", "webkitRequestFileSystem", "webkitRequestFileSystemSync"
 ];
 
 // The UI builders and the guest runtime as one classic script: the worker
@@ -63,7 +65,8 @@ export function workerSource(code: string, init: SandboxInit) {
     `const url = URL.createObjectURL(new Blob([${JSON.stringify(code)}], { type: "text/javascript" }));`,
     "const port = { post: (m) => postMessage(m), onMessage: (fn) => { self.onmessage = (e) => fn(e.data); } };",
     `for (const name of ${JSON.stringify(DENIED_GLOBALS)}) {`,
-    "  try { delete self[name]; } catch {}",
+    // Most of them are defined on a prototype, where a deleted own property would leave them.
+    "  for (let o = self; o; o = Object.getPrototypeOf(o)) { try { delete o[name]; } catch {} }",
     "  try { Object.defineProperty(self, name, { value: undefined, writable: false, configurable: false }); } catch {}",
     "}",
     `Object.defineProperty(self, "aquamarine", { value: createGuest(port, ${JSON.stringify(init)}), enumerable: true });`,
