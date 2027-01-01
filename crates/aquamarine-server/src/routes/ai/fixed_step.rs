@@ -12,7 +12,9 @@ use uuid::Uuid;
 use super::executor::{self, Failure};
 use super::toolbox::{self, Tool, Toolbox, Wrong};
 use super::workspace::versions;
-use super::{actions, agent, clock_words, origins, own_collections, servers, whats_new};
+use super::{
+    actions, agent, clock_words, origins, own_collections, servers, step_records, whats_new,
+};
 use crate::queue::boxed;
 use crate::routes::tasks::Ws;
 use crate::webhooks::Events;
@@ -169,7 +171,7 @@ const ARGUMENT_HINTS: &[(&str, &str)] = &[
     ),
     (
         "date",
-        "In place of the note's id: the day of a daily note, such as 2026-12-08, or today. The note is made when missing.",
+        "In place of a note: the day of a daily note, such as 2026-12-08, or today. The note is made when missing.",
     ),
     (
         "recurrence",
@@ -191,11 +193,11 @@ const ARGUMENT_HINTS: &[(&str, &str)] = &[
 const TOOL_HINTS: &[(&str, &str)] = &[
     (
         "notes_append",
-        "Add Markdown to the end of a note, named by its id or by the day of a daily note. Text under a heading the note already has goes into that section, without what it already holds.",
+        "Add Markdown to the end of a note or of a day's daily note. Text under a heading the note already has goes into that section, without what it already holds.",
     ),
     (
         "notes_upsert",
-        "Add list items to one section of a note, named by its id or by the day of a daily note. An item for a day the section already has, or with nearly the same words, is left out.",
+        "Add list items to one section of a note or of a day's daily note. An item for a day the section already has, or with nearly the same words, is left out.",
     ),
     (
         "notes_update",
@@ -362,6 +364,7 @@ async fn tools(conn: &mut PgConnection, account: Uuid, user: Uuid) -> Result<Vec
     for tool in tools.iter_mut().filter(|tool| tool.extension.is_none()) {
         versions::without_version(&mut tool.input_schema);
     }
+    tools.iter_mut().for_each(step_records::mark);
     tools.extend(passes());
     tools.extend(remote);
     Ok(tools)
@@ -519,10 +522,36 @@ pub(crate) async fn problem(
     let Value::Object(arguments) = arguments else {
         return Ok(None);
     };
-    Ok(match resolve(conn, account, user, tool, allowed).await? {
-        Ok(tool) => arguments_problem(&tool, arguments),
-        Err(message) => Some(message),
-    })
+    let tool = match resolve(conn, account, user, tool, allowed).await? {
+        Ok(tool) => tool,
+        Err(message) => return Ok(Some(message)),
+    };
+    if let Some(problem) = arguments_problem(&tool, arguments) {
+        return Ok(Some(problem));
+    }
+    // The form shows it at the argument it starts with.
+    let gone = step_records::gone(conn, account, &tool, arguments).await?;
+    Ok(gone.map(|gone| {
+        let label = argument_label(&tool.input_schema, &gone.key);
+        format!("{label}: {}", gone.text)
+    }))
+}
+
+/// What a tool step that a device runs is told when a record its arguments
+/// name is gone, as [`run`] fails then.
+pub(super) async fn gone(
+    conn: &mut PgConnection,
+    account: Uuid,
+    tool: &str,
+    arguments: &Map<String, Value>,
+) -> Result<Option<String>, ApiError> {
+    let own = toolbox::own_tools(conn, account).await?;
+    let Some(mut tool) = own.into_iter().find(|own| own.name == tool) else {
+        return Ok(None);
+    };
+    step_records::mark(&mut tool);
+    let gone = step_records::gone(conn, account, &tool, arguments).await?;
+    Ok(gone.map(|gone| gone.text))
 }
 
 /// The prompt of a fixed step's run, which the run view shows as its first
@@ -676,6 +705,9 @@ pub(super) async fn run(
         return Ok(Err(format!(
             "{problem}. The tool changed since this step was saved."
         )));
+    }
+    if let Some(gone) = boxed(|| step_records::gone(&mut conn, account, &tool, &sent)).await? {
+        return Ok(Err(gone.text));
     }
     let mut saves = step.saves;
     let mut held = None;

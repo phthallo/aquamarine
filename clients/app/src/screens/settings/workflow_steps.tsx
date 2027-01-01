@@ -1,4 +1,5 @@
 import { For, Index, Show } from "solid-js";
+import type { Store } from "../../store";
 import type { WorkflowStep, WorkflowTool } from "../../types";
 import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
 import { Button } from "~/ui/button";
@@ -10,8 +11,9 @@ import { CHECK_WATCHES, type SourcesProblem } from "./workflow_sources";
 // The server's limit on a workflow's steps.
 export const MAX_STEPS = 8;
 
-// What the last save refused about a step, shown at that step until the next edit.
-export type StepProblem = SourcesProblem & { step: number };
+// What the last save refused about a step, shown at that step until the next
+// edit, or at the tool's argument `key`.
+export type StepProblem = SourcesProblem & { step: number; key?: string };
 
 // The step a server's refusal names, or null.
 export const refusedStep = (message: string) => Number(/^Step (\d+)\b/.exec(message)?.[1] ?? (message.includes("“What's new”") ? 1 : 0)) || null;
@@ -55,7 +57,7 @@ export function readMore(more: MoreStep[], tools: WorkflowTool[] | null, afterNe
     if (!tool) return { problem: { step: n, text: "Choose a tool." } };
     if (afterNews && tool.name === CHECK_WATCHES) return { problem: { step: n, text: NOT_AFTER_NEWS } };
     const read = toolArguments(tool, s.values);
-    if ("error" in read) return { problem: { step: n, text: read.error } };
+    if ("error" in read) return { problem: { step: n, text: read.error, ...(read.key && { key: read.key }) } };
     steps.push({ kind: "tool", tool: tool.name, arguments: read.arguments });
     if (tool.server_id && !servers.includes(tool.server_id)) servers.push(tool.server_id);
   }
@@ -65,6 +67,7 @@ export function readMore(more: MoreStep[], tools: WorkflowTool[] | null, afterNe
 // The steps after the first, each instructions or one tool, and the button
 // that adds one.
 export function MoreSteps(props: {
+  store: Store;
   steps: MoreStep[];
   setSteps: (steps: MoreStep[]) => void;
   tools: WorkflowTool[] | null;
@@ -93,7 +96,8 @@ export function MoreSteps(props: {
           const s = step();
           return s.kind === "tool" ? props.tools?.find((t) => t.name === s.tool) : undefined;
         };
-        const error = () => (props.problem?.step === n ? props.problem.text : props.afterNews && tool()?.name === CHECK_WATCHES ? NOT_AFTER_NEWS : null);
+        const refused = () => (props.problem?.step === n ? props.problem : null);
+        const error = () => (refused() ? (refused()!.key ? null : refused()!.text) : props.afterNews && tool()?.name === CHECK_WATCHES ? NOT_AFTER_NEWS : null);
         const invalid = () => (error() ? { "aria-invalid": "true" as const, "aria-describedby": `workflow-step-${n}-error` } : {});
         const needed = () => props.afterNews && props.steps.length === 1;
         return (
@@ -118,7 +122,7 @@ export function MoreSteps(props: {
                 <For each={props.tools ?? []}>{(t) => <option value={t.name} selected={t.name === (step() as { tool: string }).tool} disabled={props.afterNews && t.name === CHECK_WATCHES}>{t.server ? `${t.label} (${t.server})` : t.label}</option>}</For>
               </select>
               <Show when={tool()}>{(t) => (
-                <ToolFields tool={t()} ids={`workflow-step-${n}-argument`} values={(step() as { values: ToolValues }).values} onChange={(key, value) => {
+                <ToolFields store={props.store} step={n} problem={refused()?.key ? { key: refused()!.key!, text: refused()!.text } : null} tool={t()} ids={`workflow-step-${n}-argument`} values={(step() as { values: ToolValues }).values} onChange={(key, value) => {
                   const s = step() as { tool: string; values: ToolValues };
                   set(i, { kind: "tool", tool: s.tool, values: { ...s.values, [key]: value } });
                 }} />

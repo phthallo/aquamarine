@@ -4,7 +4,7 @@ import type { Store } from "../../store";
 import { keptEdits } from "../../kept_edits";
 import type { AiAction, AiRun, AiServer, AiService, AiWebSearch, Device, Provider, RanOn, Workflow, WorkflowAttrs, WorkflowBlocks, WorkflowDraft, WorkflowKey, WorkflowKeyHolder, WorkflowStart, WorkflowStep, WorkflowTool, WorkflowTrigger, WorkflowWriter } from "../../types";
 import { confirmFullAccess, integrationStarters, scopeKinds, scopeWords, syncedScopes, unreachedKinds, writerReach } from "../../workflow_access";
-import { ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
+import { refusedField, ToolFields, toolArguments, toolValues, type ToolValues } from "./tool_fields";
 import { moreOf, MoreSteps, readMore, refusedStep, StepError, type MoreStep, type StepProblem } from "./workflow_steps";
 import { cardsOf, nextSource, ServerUnreadable, SourceCards, sourcesOf, sourcesProblem, WHATS_NEW, type SourceCard } from "./workflow_sources";
 import { Button } from "~/ui/button";
@@ -609,10 +609,12 @@ export function Workflows(props: {
   // What the last save refused, shown under its card until the next edit.
   const [invalid, setInvalid] = createSignal<BlocksProblem | null>(null);
   const [refused, setRefused] = createSignal<StepProblem | null>(null);
+  const atFirst = () => { const at = refused(); return at?.step === 1 && at.key ? { key: at.key, text: at.text } : null; };
   const clearRefusal = () => batch(() => { setInvalid(null); setRefused(null); });
   // A source's card takes focus itself (workflow_sources.tsx).
   createEffect(on(refused, (at) => {
-    if (at && !at.at) group.querySelectorAll(".workflow-step")[at.step - 1]?.querySelector<HTMLElement>("textarea, select, .wf-empty button")?.focus();
+    const step = at && !at.at && group.querySelectorAll(".workflow-step")[at.step - 1];
+    if (step) step.querySelector<HTMLElement>(at.key ? "[aria-invalid]" : "textarea, select, .wf-empty button")?.focus();
   }, { defer: true }));
   function reset() { forget(); close(); }
   // Keeps the edits, and puts focus back where the form was opened from.
@@ -788,7 +790,7 @@ export function Workflows(props: {
       const chosenTool = tool();
       if (!chosenTool) return notice({ kind: "failed", text: toolName() ? "Choose another tool." : "Choose a tool." });
       const read = toolArguments(chosenTool, values());
-      if ("error" in read) return notice({ kind: "failed", text: read.error });
+      if ("error" in read) return read.key ? void setRefused({ step: 1, key: read.key, text: read.error }) : notice({ kind: "failed", text: read.error });
       step = { tool: chosenTool, arguments: read.arguments };
     }
     const extra = readMore(more(), tools(), news());
@@ -841,10 +843,14 @@ export function Workflows(props: {
             setList([...(loaded() ?? []), created]);
           }
         } catch (e) {
-          const step = ours() && e instanceof ApiError && refusedStep(e.message);
+          if (!ours() || !(e instanceof ApiError)) throw e;
+          const named = refusedStep(e.message);
+          const later = named && named > 1 ? more()[named - 2] : undefined;
+          const at = refusedField(later ? tools()?.find((t) => later.kind === "tool" && t.name === later.tool) : fixed() ? tool() : undefined, e.message);
+          const step = named ?? (at && 1);
           if (!step || step > steps) throw e;
           refusal = true;
-          setRefused({ step, text: e.message });
+          setRefused({ step, text: e.message, ...at });
         }
       });
       if (ok && !refusal) done();
@@ -1416,11 +1422,11 @@ export function Workflows(props: {
               </select>
               <Show when={toolHint()}><span class="hint" id="workflow-tool-hint">{toolHint()}</span></Show>
             </div>
-            <Show when={tool()}>{(t) => <ToolFields tool={t()} values={values()} onChange={(key, value) => setValues({ ...values(), [key]: value })} />}</Show>
+            <Show when={tool()}>{(t) => <ToolFields store={props.store} step={1} problem={atFirst()} tool={t()} values={values()} onChange={(key, value) => { setValues({ ...values(), [key]: value }); clearRefusal(); }} />}</Show>
           </Show>
-          <StepError step={1} text={refused()?.step === 1 && !refused()!.at ? refused()!.text : null} />
+          <StepError step={1} text={refused()?.step === 1 && !refused()!.at && !refused()!.key ? refused()!.text : null} />
           </div>
-          <MoreSteps steps={more()} setSteps={(steps) => { setMore(steps); clearRefusal(); }} tools={tools()} aiOff={!props.enabled} afterNews={news()} problem={refused()} />
+          <MoreSteps store={props.store} steps={more()} setSteps={(steps) => { setMore(steps); clearRefusal(); }} tools={tools()} aiOff={!props.enabled} afterNews={news()} problem={refused()} />
           <div class="ai-fields">
             <Field label="Runs with">
               <select value={runsWith()} disabled={takesTasks()} onChange={(e) => chooseRunsWith(e.currentTarget)}>
