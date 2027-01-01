@@ -85,30 +85,34 @@ export function fmtFullDate(d: Date, format = dateFormat) {
   return numeric(format) ? fmtDate(d, format) : `${fmtDate(d, format)} ${d.getFullYear()}`;
 }
 
-// "2 Nov to 8 Nov 2026", or two numeric dates.
-export function fmtRange(a: Date, b: Date, format = dateFormat) {
-  const to = `${fmtDayMonth(a, format)} to ${fmtDayMonth(b, format)}`;
-  return numeric(format) ? to : `${to} ${b.getFullYear()}`;
+// A span of time, "14:00 – 15:00" or "2:00 pm – 3:00 pm".
+export function fmtTimeSpan(from: string | null | undefined, to: string | null | undefined, timeFormat?: string, tz?: string) {
+  return [fmtTime(from, timeFormat, tz), fmtTime(to, timeFormat, tz)].filter(Boolean).join(" – ");
 }
 
-// "5–7 Dec" or "30 Nov–2 Dec", without the year, for a narrow header.
-// Numeric formats fall back to month names, which fit, in the same order.
-export function fmtShortRange(a: Date, b: Date, format = dateFormat) {
-  const monthFirst = format === "month_day" || format === "mdy";
-  const day = (d: Date) => fmtDayMonth(d, monthFirst ? "month_day" : "day_month");
-  if (a.getMonth() !== b.getMonth()) return `${day(a)}–${day(b)}`;
-  return monthFirst ? `${day(a)}–${b.getDate()}` : `${a.getDate()}–${day(b)}`;
+// A span of dates, "21 – 27 Dec" or "30 Nov – 6 Dec", with the month once when
+// both days are in it. `year` says when the last date has its year. The
+// numeric formats write both dates in full.
+function fmtDateSpan(a: Date, b: Date, year: boolean, format: string) {
+  const monthFirst = format === "month_day";
+  const once = !numeric(format) && a.getMonth() === b.getMonth() && a.getFullYear() === b.getFullYear();
+  const from = once && !monthFirst ? a.getDate() : fmtDayMonth(a, format);
+  const to = once && monthFirst ? b.getDate() : fmtDayMonth(b, format);
+  return `${from} – ${to}${year && !numeric(format) ? ` ${b.getFullYear()}` : ""}`;
 }
 
-// "21 to 27 Dec" or "21 Dec to 3 Jan 2027", with the year when it isn't this
-// year's. The numeric formats write both dates in full.
+// Always with the year: "2 – 8 Nov 2026".
+export const fmtRange = (a: Date, b: Date, format = dateFormat) => fmtDateSpan(a, b, true, format);
+
+// Without the year, for a narrow header. Numeric formats fall back to month
+// names, which fit, in the same order.
+export const fmtShortRange = (a: Date, b: Date, format = dateFormat) => fmtDateSpan(a, b, false, format === "month_day" || format === "mdy" ? "month_day" : "day_month");
+
+// With the year when it isn't this year's.
 export function fmtSpan(a: Date, b: Date, todayYmd: string = isoDate(new Date()), format = dateFormat) {
-  if (numeric(format) || a.getFullYear() !== b.getFullYear()) return `${fmtDayLabel(a, todayYmd, format)} to ${fmtDayLabel(b, todayYmd, format)}`;
-  const year = b.getFullYear() === Number(todayYmd.slice(0, 4)) ? "" : ` ${b.getFullYear()}`;
-  const sameMonth = a.getMonth() === b.getMonth();
-  const from = sameMonth && format !== "month_day" ? a.getDate() : fmtDayMonth(a, format);
-  const to = sameMonth && format === "month_day" ? b.getDate() : fmtDayMonth(b, format);
-  return `${from} to ${to}${year}`;
+  const thisYear = Number(todayYmd.slice(0, 4));
+  if (a.getFullYear() !== b.getFullYear() && a.getFullYear() !== thisYear) return `${fmtDayLabel(a, todayYmd, format)} – ${fmtDayLabel(b, todayYmd, format)}`;
+  return fmtDateSpan(a, b, b.getFullYear() !== thisYear, format);
 }
 
 export function fmtMonth(d: Date) {

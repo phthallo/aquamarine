@@ -29,20 +29,20 @@ describe("format", () => {
   });
 
   it.each([
-    ["day_month", 5, 7, "5–7 Dec"],
-    ["month_day", 5, 7, "Dec 5–7"],
-    ["day_month", 29, 35, "29 Dec–4 Jan"]
+    ["day_month", 5, 7, "5 – 7 Dec"],
+    ["month_day", 5, 7, "Dec 5 – 7"],
+    ["day_month", 29, 35, "29 Dec – 4 Jan"]
   ])("shortens a range for a narrow calendar header in %s order: Dec %i to day %i", (format, from, to, shown) => {
     expect(fmtShortRange(new Date(2026, 11, from), new Date(2026, 11, to), format)).toBe(shown);
   });
 
   it.each([
-    ["day_month", "2026-12-21", "2026-12-27", "21 to 27 Dec"],
-    ["month_day", "2026-12-21", "2026-12-27", "Dec 21 to 27"],
-    ["day_month", "2026-11-30", "2026-12-06", "30 Nov to 6 Dec"],
-    ["day_month", "2026-12-21", "2027-01-03", "21 Dec to 3 Jan 2027"],
-    ["month_day", "2027-01-04", "2027-01-10", "Jan 4 to 10 2027"],
-    ["dmy", "2026-12-21", "2026-12-27", "21/12/2026 to 27/12/2026"]
+    ["day_month", "2026-12-21", "2026-12-27", "21 – 27 Dec"],
+    ["month_day", "2026-12-21", "2026-12-27", "Dec 21 – 27"],
+    ["day_month", "2026-11-30", "2026-12-06", "30 Nov – 6 Dec"],
+    ["day_month", "2026-12-21", "2027-01-03", "21 Dec – 3 Jan 2027"],
+    ["month_day", "2027-01-04", "2027-01-10", "Jan 4 – 10 2027"],
+    ["dmy", "2026-12-21", "2026-12-27", "21/12/2026 – 27/12/2026"]
   ])("names the month of a span of days in %s: %s to %s", (format, from, to, shown) => {
     expect(fmtSpan(new Date(`${from}T00:00`), new Date(`${to}T00:00`), "2026-12-22", format)).toBe(shown);
   });
@@ -56,8 +56,8 @@ describe("format", () => {
     expect(fmtDayMonth(d, "iso")).toBe("2026-11-04");
     expect(fmtFullDate(d, "day_month")).toBe("Wed 4 Nov 2026");
     expect(fmtFullDate(d, "dmy")).toBe("Wed 04/11/2026");
-    expect(fmtRange(week, d, "month_day")).toBe("Nov 2 to Nov 4 2026");
-    expect(fmtRange(week, d, "iso")).toBe("2026-11-02 to 2026-11-04");
+    expect(fmtRange(week, d, "month_day")).toBe("Nov 2 – 4 2026");
+    expect(fmtRange(week, d, "iso")).toBe("2026-11-02 – 2026-11-04");
     expect(fmtDay("2026-11-20", "2026-11-03", "mdy")).toBe("Fri 11/20/2026");
 
     setDateFormat("dmy");
