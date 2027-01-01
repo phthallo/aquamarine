@@ -23,8 +23,10 @@ export { PageBar, ScrollPageBar } from "~/ui/pager";
 const CARD_MIN_WIDTH = 240;
 const FOLDER_MIN_WIDTH = 200;
 const CARD_MIN_HEIGHT = 170;
-const CARD_HEIGHT = 200;
-const FOLDER_HEIGHT = 68;
+const CARD_HEIGHT = 188;
+const FOLDER_HEIGHT = 52;
+// On e-ink a folder's name takes up to two lines.
+const PAGED_FOLDER_HEIGHT = 68;
 const GAP = 16;
 // The page bar and the gap above it.
 const BAR_HEIGHT = 88;
@@ -86,7 +88,7 @@ function galleryLayout(width: number, height: number, folderCount: number) {
   const scale = textScale(), cardMin = CARD_MIN_HEIGHT * scale;
   const cols = Math.max(1, Math.floor((width + GAP) / (CARD_MIN_WIDTH * scale + GAP)));
   const folderCols = Math.max(1, Math.floor((width + GAP) / (FOLDER_MIN_WIDTH * scale + GAP)));
-  const folderBlock = folderCount ? Math.ceil(folderCount / folderCols) * (FOLDER_HEIGHT * scale + GAP) : 0;
+  const folderBlock = folderCount ? Math.ceil(folderCount / folderCols) * (PAGED_FOLDER_HEIGHT * scale + GAP) : 0;
   const space = height - BAR_HEIGHT * scale;
   const fit = (room: number) => {
     const rows = Math.max(0, Math.floor((room + GAP) / (cardMin + GAP)));
@@ -131,8 +133,8 @@ function NoteCard(props: { store: Store; id: string; group: string | null; tagge
   let el: HTMLAnchorElement | undefined;
   onMount(() => { props.seen.observe(el!); onCleanup(() => props.seen.unobserve(el!)); });
   return (
-    <a ref={el} class="note-card" href={`#/page/${props.id}`} data-id={props.id}>
-      <span class="note-card-title">{noteTitle(p())}</span>
+    <a ref={el} class="note-card fill-card" href={`#/page/${props.id}`} data-id={props.id}>
+      <span class="note-card-title section-title">{noteTitle(p())}</span>
       <Switch>
         <Match when={p()?.locked}><span class="note-card-locked"><Lock size={16} aria-hidden="true" />Encrypted</span></Match>
         <Match when={p()?.body == null}><span class="note-card-text" /></Match>
@@ -236,13 +238,13 @@ export function NoteGallery(props: { store: Store; folderId: string | null }) {
     <div ref={el} class="note-gallery" classList={{ paged: paged() }} onKeyDown={onKeyDown}>
       <Show when={count() || level().folders.length} fallback={<EmptyState size="line" title={props.folderId ? "No notes in this folder" : "No notes yet"} />}>
         <Show when={level().folders.length && (!paged() || page() === 0)}>
-          <div class="note-folders" style={grid(layout().folderCols, FOLDER_HEIGHT * textScale())}>
+          <div class="note-folders" style={grid(layout().folderCols, (paged() ? PAGED_FOLDER_HEIGHT : FOLDER_HEIGHT) * textScale())}>
             <For each={level().folders}>{(f) => {
               const n = () => (store().pageTree.get(f.id) || []).length;
               return (
-                <a class="note-folder" href={`#/pages/${f.id}`}>
+                <a class="note-folder fill-card" href={`#/pages/${f.id}`}>
                   <Folder size={16} aria-hidden="true" />
-                  <span class="note-folder-name">{f.title || "Untitled"}</span>
+                  <span class="note-folder-name section-title">{f.title || "Untitled"}</span>
                   <span class="note-folder-count"><span class="sr-only">, </span>{n()}<span class="sr-only"> {n() === 1 ? "item" : "items"}</span></span>
                 </a>
               );

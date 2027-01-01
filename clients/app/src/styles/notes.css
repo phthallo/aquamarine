@@ -4,16 +4,16 @@
    Notes screen or a page bar, not at startup. */
 .note-gallery { display: flex; flex-direction: column; gap: 16px; }
 .note-folders, .note-cards { display: grid; gap: 16px; }
-.note-folder { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 0 16px; border: 1px solid var(--line-strong); border-radius: var(--radius); color: var(--ink); text-decoration: none; }
-.note-folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-lg); font-weight: 600; }
+.note-folder { display: flex; align-items: center; gap: 12px; min-width: 0; padding-block: 0; border: 1px solid transparent; color: var(--ink); text-decoration: none; }
+.note-folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-folder-count { color: var(--ink-3); font-size: var(--text-sm); }
-.note-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; overflow: hidden; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); text-decoration: none; }
-@media (hover: hover) and (pointer: fine) { :is(.note-card, .note-folder):hover { border-color: var(--ink-3); } }
+.note-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; overflow: hidden; border: 1px solid transparent; color: var(--ink); text-decoration: none; }
+@media (hover: hover) and (pointer: fine) { :is(.note-card, .note-folder):hover { background: color-mix(in srgb, var(--ink) 6%, var(--surface)); text-decoration: none; } }
 :is(.note-card, .note-folder):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.note-card-title { flex: none; font-size: var(--note-h2); font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.note-card-text { flex: 1; min-height: 0; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; font-size: var(--text-base); line-height: 1.45; mask-image: linear-gradient(to bottom, #000 calc(100% - 1.45em), transparent); }
+.note-card-title { flex: none; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.note-card-text { flex: 1; min-height: 0; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; color: var(--ink-2); font-size: var(--text-base); line-height: 1.45; mask-image: linear-gradient(to bottom, #000 calc(100% - 1.45em), transparent); }
 .note-card-empty, .note-card-locked { flex: 1; color: var(--ink-3); font-size: var(--text-base); }
-.note-card-locked { display: flex; align-items: center; gap: 8px; color: var(--ink); }
+.note-card-locked { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; gap: 8px; }
 .note-card-canvas { flex: 1; min-height: 0; width: 100%; fill: var(--surface); stroke: var(--ink-3); stroke-width: 1.5; }
 .note-card-meta { flex: none; display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--ink-3); font-size: var(--text-sm); }
 .note-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -8px 0 16px; font-size: var(--text-base); }
