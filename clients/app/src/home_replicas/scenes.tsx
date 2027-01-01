@@ -1,8 +1,8 @@
 import { createSignal, For, Show, type JSX } from "solid-js";
-import { Bot, Plug } from "lucide-solid";
 import { Dynamic } from "solid-js/web";
 import needsCss from "../styles/needs_you.css?inline";
 import setCss from "../styles/change-set.css?inline";
+import rowCss from "../styles/result-row.css?inline";
 import activityCss from "../styles/activity.css?inline";
 import receiptCss from "../styles/receipt-row.css?inline";
 import marksCss from "../styles/marks.css?inline";
@@ -11,7 +11,8 @@ import settingsCss from "../styles/later/settings_screen.css?inline";
 import { sourceLine, verbLine, writerHue, type Receipt, type WriterKind } from "../activity";
 import { groupLabel, kindSummary, PAST } from "../ai_session";
 import { render } from "../markdown_render";
-import { changeLine, setTitle } from "../needs_titles";
+import { setTitle } from "../needs_titles";
+import { waitingWords } from "../screens/entry_rows";
 import { AccessFields, accessWords, edited } from "../screens/settings/agent_access";
 import { Row, SwitchRow } from "../screens/settings/row";
 import type { Store } from "../store";
@@ -23,6 +24,7 @@ import { Chip } from "../ui/chip";
 import { EmptyState } from "../ui/empty-state";
 import { MarkDot } from "../ui/mark-dot";
 import { ReceiptRow } from "../ui/receipt-row";
+import { ResultRow } from "../ui/result-row";
 import { SearchField } from "../ui/search-field";
 import { Stepper } from "../ui/stepper";
 import { HOME_CSS, type Mount } from "./frame";
@@ -36,7 +38,7 @@ import { HOME_CSS, type Mount } from "./frame";
 // script/home-sync-check.mjs compares their markup with the app's.
 
 // What the words of a change read from the store: none of these need a record.
-const STORE = { pages: new Map(), serverId: (id: string) => id } as unknown as Store;
+const STORE = { pages: new Map(), tasks: new Map(), projects: new Map([["home", { name: "Home" }], ["work", { name: "Work" }]]), ai: { actions: new Map() }, timezone: "UTC", today: { date: "2026-12-02" }, serverId: (id: string) => id, knownTask: () => undefined, eventNow: () => undefined, cachedEvents: () => [], pref: () => undefined } as unknown as Store;
 
 const change = (id: string, tool: string, summary: string, args: Record<string, unknown> = {}, client: string | null = null): AiAction => ({
   id, tool, summary, arguments: args, status: "proposed", error: null, remote: false, server: null, undoable: true, client, created_at: "2026-12-02T07:00:00Z"
@@ -52,12 +54,12 @@ const CARDS: Record<string, Card[]> = {
   ] }],
   after: [{ from: "Meeting prep", actions: [
     change("decision", "notes_upsert", "Add entries to “Call with Priya”: “Decisions”", { id: "call", section: "Decisions" }),
-    change("draft", "tasks_create", "Create task “Send Priya the draft” due Fri 4 Dec", { title: "Send Priya the draft" })
+    change("draft", "tasks_create", "Create task “Send Priya the draft” due Fri 4 Dec", { title: "Send Priya the draft", due_on: "2026-12-04" })
   ] }],
   // Each change of a connected agent is a card of its own.
   tasks: [
-    change("pricing", "tasks_create", "Create task “Move pricing to the last slide” due Thu 3 Dec", { title: "Move pricing to the last slide" }, MAKES),
-    change("draft", "tasks_create", "Create task “Send Priya the draft” due Fri 4 Dec", { title: "Send Priya the draft" }, MAKES),
+    change("pricing", "tasks_create", "Create task “Move pricing to the last slide” due Thu 3 Dec", { title: "Move pricing to the last slide", due_on: "2026-12-03" }, MAKES),
+    change("draft", "tasks_create", "Create task “Send Priya the draft” due Fri 4 Dec", { title: "Send Priya the draft", due_on: "2026-12-04" }, MAKES),
     change("clip", "tasks_create", "Create task “Ask Alex for the demo clip”", { title: "Ask Alex for the demo clip" }, MAKES)
   ].map((a) => ({ from: MAKES, actions: [a] }))
 };
@@ -85,12 +87,13 @@ function Needs(props: { cards: Card[] }) {
   const [line, setLine] = createSignal<{ text: string; undo: () => void } | null>(null);
   let accepted: string[] = [];
   const at = () => cards().indexOf(open()!);
-  const title = (c: Card) => setTitle(STORE, c.actions);
+  const words = (c: Card) => waitingWords(STORE, c.actions[0]!);
+  const title = (c: Card) => (c.actions.length > 1 ? setTitle(STORE, c.actions) : words(c).name);
   const focus = (selector: string) => queueMicrotask(() => el.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true }));
   const decide = (card: Card, list: AiAction[], verb: string) => {
     const before = { cards: cards(), open: open(), accepted };
     const focused = within(el);
-    const words = setTitle(STORE, list);
+    const said = setTitle(STORE, list);
     const rest = { ...card, actions: card.actions.filter((a) => !list.includes(a)) };
     const next = cards().flatMap((c) => (c !== card ? [c] : rest.actions.length ? [rest] : []));
     if (verb === "apply") accepted = [...accepted, ...list.map((a) => a.id)];
@@ -98,7 +101,7 @@ function Needs(props: { cards: Card[] }) {
     setOpen(rest.actions.length ? rest : next[Math.min(i, next.length - 1)]);
     setCards(next);
     setLine({
-      text: verb === "apply" ? (list.length > 1 ? kindSummary(list, true, ", ") : past(words)) : `Dismissed: ${words}`,
+      text: verb === "apply" ? (list.length > 1 ? kindSummary(list, true, ", ") : past(said)) : `Dismissed: ${list.length > 1 ? said : waitingWords(STORE, list[0]!).name}`,
       undo: () => { accepted = before.accepted; setOpen(before.open); setCards(before.cards); setLine(null); focus(".accept"); }
     });
     if (focused) focus(next.length ? ".accept" : ".needs-done button");
@@ -114,9 +117,9 @@ function Needs(props: { cards: Card[] }) {
             <For each={cards()}>{(c) => (
               <li>
                 <button type="button" class="needs-row" aria-current={open() === c ? "true" : undefined} onClick={() => setOpen(c)}>
-                  <Dynamic component={c.actions[0]!.client ? Plug : Bot} size={16} aria-hidden="true" />
-                  <span class="needs-row-title">{title(c)}</span>
-                  <span class="needs-row-why">From {c.from}</span>
+                  <Dynamic component={words(c).icon} size={16} aria-hidden="true" />
+                  <span class="needs-row-title">{words(c).name}</span>
+                  <span class="needs-row-why">{c.from}{c.actions.length > 1 ? `, ${c.actions.length} to review` : ""}</span>
                 </button>
               </li>
             )}</For>
@@ -136,10 +139,10 @@ function Needs(props: { cards: Card[] }) {
         </div>
         <Show when={cards().length ? open() : undefined} keyed fallback={<EmptyState title="Nothing needs you" />}>{(card) => (
           <div class="needs-box">
-            <section class="needs-card needs-set" data-need>
-              <p class="needs-from">{card.from}</p>
-              <ChangeSet label={title(card)} actions={card.actions} decide={(list, verb) => decide(card, list, verb)} layout="foot" ticks="quiet" primary list={card.actions.length > 1}
-                item={(a, tick) => <li class="needs-change" data-status={a.status}>{tick}<span class="needs-change-text">{changeLine(STORE, a)}</span></li>} />
+            <section class="needs-card needs-set" data-need data-named={card.actions.length > 1 ? undefined : ""}>
+              <ChangeSet label={title(card)} actions={card.actions} decide={(list, verb) => decide(card, list, verb)} layout="foot" ticks="quiet" primary results list={card.actions.length > 1}
+                under={<><Show when={card.actions.length === 1 && words(card).note}>{(note) => <p class="uc-result-state needs-value">{note()}</p>}</Show><p class="needs-from">From {card.from}</p></>}
+                item={(a, tick) => { const row = waitingWords(STORE, a, { mixed: true }); return <ResultRow icon={row.icon} name={row.name} state={row.state} was={row.was} note={row.note} tone="ask" tick={tick} class="needs-change" />; }} />
             </section>
           </div>
         )}</Show>
@@ -161,8 +164,8 @@ function Edit() {
       <div class="ai-proposal-bar" role="group" aria-label="Proposed changes">
         <span class="label">{groupLabel([EDIT])}</span>
         <span class="ai-decide">
-          <Button variant="outline" size="sm" class="accept" onClick={() => decided(el, [EDIT.id], within(el))}>Accept all</Button>
-          <Button variant="ghost" size="sm" onClick={() => decided(el, [], within(el))}>Dismiss all</Button>
+          <Button size="sm" class="accept" onClick={() => decided(el, [EDIT.id], within(el))}>Apply</Button>
+          <Button variant="ghost" size="sm" onClick={() => decided(el, [], within(el))}>Dismiss</Button>
         </span>
       </div>
       <div class="ai-diff" aria-label="Proposed text">
@@ -198,7 +201,7 @@ function Prep() {
           </div>
           <p class="mark-pop-what">Add to “Call with Priya”</p>
           <div class="mark-pop-foot">
-            <Button size="sm" variant="outline" onClick={() => decide("Added")}>Add</Button>
+            <Button size="sm" onClick={() => decide("Added")}>Add</Button>
             <Button size="sm" variant="ghost" onClick={() => decide("Dismissed")}>Dismiss</Button>
           </div>
         </div>
@@ -313,5 +316,5 @@ export function mountScene(slot: HTMLElement, name: string, mount: Mount) {
     <div class={`app-preview is-bare scene-copy is-${name}`}>
       {name === "edit" ? page() : <div class="workspace"><div class="leaf main-leaf"><div class="leaf-body"><div class="main">{page()}</div></div></div></div>}
     </div>
-  ), [setCss, needsCss, activityCss, receiptCss, marksCss, dotCss, settingsCss, HOME_CSS, SCENE_CSS].join("\n"));
+  ), [setCss, rowCss, needsCss, activityCss, receiptCss, marksCss, dotCss, settingsCss, HOME_CSS, SCENE_CSS].join("\n"));
 }

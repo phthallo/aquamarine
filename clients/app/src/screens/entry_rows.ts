@@ -166,7 +166,7 @@ export function waitingWords(store: Store, action: AiAction, { mixed, leaveOut =
   const { text, name, said } = nameOf(store, action);
   if (action.moves) {
     const { from, to, at, all_day, until } = action.moves, day = (ymd: string) => fmtDay(ymd, store.today?.date || undefined);
-    const times = at ? at.map((time) => workspaceTimeOfDay(time)).join("–") : all_day ? "all day" : "";
+    const times = at ? at.map((time) => workspaceTimeOfDay(time)).join(" – ") : all_day ? "all day" : "";
     return { icon, name, state: joined([day(to), times, until ? `until ${day(until)}` : ""]), was: from === to ? [] : [capital(day(from))] };
   }
   const [{ verb, noun }] = kindsOf([action]) as [ReturnType<typeof kindsOf>[number]];
