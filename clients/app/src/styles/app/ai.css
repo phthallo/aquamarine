@@ -157,7 +157,7 @@ p.wait-reason { margin: 0; }
 .ai-decide { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .ai-decide .icon-btn.accept { color: var(--accent-text); }
 .ai-decide[data-passed] .icon-btn.accept { color: var(--ink-2); }
-.ai-decide .icon-btn { min-width: 22px; min-height: 22px; padding: 2px; }
+.ai-decide .icon-btn { min-width: 24px; min-height: 24px; padding: 2px; }
 .ai-decide .icon-btn:disabled { opacity: 0.5; cursor: default; }
 .ai-pending-group { margin: 0 0 12px; }
 /* A one-change group and its row are both marked: tint only the group. */

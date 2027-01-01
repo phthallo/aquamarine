@@ -31,7 +31,6 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @container pane (width < 760px) { .main:has(> .page > .tl-head) { scrollbar-gutter: stable; } }
 .main:has(> .page > .today-timeline[data-low]) { scrollbar-gutter: stable; }
 .tl-head .day-nav { display: flex; gap: 2px; align-self: center; }
-:is(.tl-head .day-nav, .calendar-page > header .actions > .stepper) .icon-btn { width: 28px; height: 28px; }
 .tl-head .tl-head-menu { flex: none; margin-left: auto; }
 .tl-head h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-link { align-self: center; gap: 6px; }
@@ -325,7 +324,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @media (hover: hover) and (pointer: fine) { .tl-pick:hover { background: var(--state-hover); } }
 .tl-item { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; }
 .tl-pick svg { display: inline; vertical-align: -0.125em; }
-.tl-item > .tl-add { flex: none; width: 28px; height: 28px; color: var(--ink-3); }
+.tl-item > .tl-add { flex: none; color: var(--ink-3); }
 /* Quiet text, so the task titles stay the thing to read. :root outranks the kit's utilities. */
 :root .tl-do-now { flex: none; color: var(--ink-2); }
 /* A row's actions show under the pointer or keyboard focus, kept in the tab
@@ -371,7 +370,7 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 @media (hover: hover) and (pointer: fine) { .tray-head-actions > button:hover { color: var(--ink); } }
 /* The block padding holds the check, which sticks out of its row, so entries
    that fit don't scroll. */
-.tray-log { --log-pad: 4px; --check: 32px; display: flex; flex-direction: column; gap: 4px; margin-block: -4px; padding-block: var(--log-pad); scroll-padding-block: min(4px, (100% - var(--check)) / 2); }
+.tray-log { --log-pad: 4px; --check: 28px; display: flex; flex-direction: column; gap: 4px; margin-block: -4px; padding-block: var(--log-pad); scroll-padding-block: min(4px, (100% - var(--check)) / 2); }
 @media (pointer: coarse) { .tray-log { --log-pad: 11px; --check: 44px; } }
 /* Where the note runs out of height, the entries (or the AI's answer) give
    way first, down to one line, and then the write box, down to one line. */
@@ -442,12 +441,11 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 .tray-entry:not(:has(> .tray-meta > :not(.tray-check, .tray-make))) > .tray-meta { grid-column: 3; }
 /* Shown on the entry under the pointer or with the focus. A finger holds the
    entry instead. */
-.tray-entry .tray-make { width: 32px; height: 32px; margin: -6px 0; border-radius: 50%; color: var(--ink-3); opacity: 0; }
+.tray-entry .tray-make { margin: -4px 0; color: var(--ink-3); opacity: 0; }
 .tray-entry:is(:hover, :focus-within) .tray-make { opacity: 1; }
 @media (hover: hover) { .tray-entry:has(.tray-make):is(:hover, :focus-within) { border-radius: 4px; background: var(--state-hover); box-shadow: 0 0 0 4px var(--state-hover); } }
-.tray-entry .tray-make:is(:hover, :focus-visible) { background: var(--state-hover); color: var(--ink); }
 @media (hover: none) { .tray-entry .tray-make:not(:focus-visible) { position: absolute; opacity: 0; pointer-events: none; } }
-.tray-check { display: grid; place-items: center; width: 32px; height: 32px; margin: -6px -6px -6px 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); cursor: pointer; }
+.tray-check { display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -6px -4px 0; border: 0; border-radius: 50%; background: none; color: var(--ink-3); cursor: pointer; }
 .tray-check:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--state-hover); color: var(--ink); }
 :is(.tray-saved, .tray-tip) { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .tray-tip { color: var(--ink-2); font-size: var(--text-sm); }

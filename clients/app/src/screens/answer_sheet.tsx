@@ -169,7 +169,7 @@ export function Sheet(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; 
           <p class="asheet-title" role="heading" aria-level="3" dir="auto">{plan().title}</p>
           <Show when={folded()}><p class="asheet-state" dir="auto">{stateOf(store(), sheet()!, plan())}</p></Show>
           <Show when={can() && !folded() && sheet()!.last}>{(last) => <Button variant="link" size="sm" onClick={() => { undo(last().id); el()?.querySelector<HTMLElement>("[role=radio][tabindex='0']")?.focus({ preventScroll: true }); }}>Undo</Button>}</Show>
-          <IconButton label={`${folded() ? "Open" : "Fold"} ${plan().title}`} class="asheet-fold" onClick={() => fold(props.store, props.run.id, !folded())}><Show when={folded()} fallback={<ChevronUp size={16} aria-hidden="true" />}><ChevronDown size={16} aria-hidden="true" /></Show></IconButton>
+          <IconButton label={`${folded() ? "Open" : "Fold"} ${plan().title}`} class="asheet-fold" onClick={() => fold(props.store, props.run.id, !folded())}><Show when={folded()} fallback={<ChevronUp size={12} aria-hidden="true" />}><ChevronDown size={12} aria-hidden="true" /></Show></IconButton>
         </div>
         <Show when={!folded()}>
         <ProjectLine name={store().projects.get(sheet()!.project_id ?? "")?.name} />

@@ -26,7 +26,9 @@
 .needs-head { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .needs-head > .stepper { margin-inline-start: auto; }
 .needs-head > .needs-left { order: -1; }
-.needs-head > .icon-btn { order: -2; margin-inline-start: -14px; }
+.needs-head > .icon-btn { order: -2; margin-inline-start: -6px; }
+.needs-head > [data-size="touch"] { margin-inline-start: -14px; }
+@media (pointer: coarse) { .needs-head > .icon-btn { margin-inline-start: -14px; } }
 .needs-box, .needs-box :is(p, span, h3)[tabindex], .needs-box .needs-card:focus-visible { outline: none; }
 /* The open card is the page's, so it has no tile of its own. */
 .needs-box .needs-card { gap: 12px; padding: 0; border: 0; background: none; }

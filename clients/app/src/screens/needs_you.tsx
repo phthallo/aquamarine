@@ -5,7 +5,7 @@
 // stopped at the AI limit, and what AI runs left off, in no count.
 import { batch, createComputed, createContext, createEffect, createMemo, createResource, createSignal, createUniqueId, For, getOwner, lazy, on, onCleanup, onMount, runWithOwner, Show, Suspense, untrack, useContext, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import { ArrowLeft, CalendarDays, ChevronRight, FileText, Folder, Globe, GraduationCap, Mail, MapPin, NotebookPen, Plug, Puzzle, Target, Users, X } from "lucide-solid";
+import { CalendarDays, ChevronRight, FileText, Folder, Globe, GraduationCap, Mail, MapPin, NotebookPen, Plug, Puzzle, Target, Users, X } from "lucide-solid";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -53,6 +53,7 @@ import { MOVED_MS } from "../views/task_day";
 import { Button } from "~/ui/button";
 import { ChangeSet, createTicks, type Ticks } from "~/ui/change-set";
 import { EmptyState } from "~/ui/empty-state";
+import { BackButton } from "~/ui/back-button";
 import { IconButton } from "~/ui/icon-button";
 import { InstructionsDiff } from "~/ui/instructions-diff";
 import { Stepper } from "~/ui/stepper";
@@ -840,7 +841,7 @@ function Waiting(props: NeedsProps) {
           <Show when={open()}>
             <section class="needs-open" aria-label="Open card" hidden={!cardShown()} ref={(el) => { pane = el; onCleanup(() => { pane = box = undefined; }); }}>
               <div class="needs-head">
-                <Show when={!wide()}><IconButton label="Back to the list" size="touch" onClick={toList}><ArrowLeft size={16} aria-hidden="true" /></IconButton></Show>
+                <Show when={!wide()}><BackButton title="Back to the list" onClick={toList} /></Show>
                 <Show when={nth()}>
                   <Stepper unit="card" atStart={nth() === 1} atEnd={nth() === cardKeys().length} onStep={step}><span role="status">{nth()} of {cardKeys().length}</span></Stepper>
                 </Show>

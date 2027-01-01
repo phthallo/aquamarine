@@ -4,7 +4,7 @@ import { MOVED_MS, moveToDay, SETTLE_MS, taskDay } from "../views/task_day";
 import { blockedMeta, isSnoozed, openBlockers, workingMeta } from "../views/task_meta";
 import { isClosed } from "../task_status";
 import { dayAt, doneLabel, laterTime, timeEdits, timeId, timesOf } from "../task_times";
-import { ArrowLeft, ArrowRight, Bell, CalendarPlus, ChevronRight, Flag, Sun } from "lucide-solid";
+import { ArrowRight, Bell, CalendarPlus, ChevronRight, Flag, Sun } from "lucide-solid";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -33,6 +33,7 @@ import { CheckButton } from "../ui/check-button";
 import { EmptyState } from "../ui/empty-state";
 import { RoutineIcon } from "./routine_icon";
 import { DraftNotice } from "./tasks";
+import { BackButton } from "../ui/back-button";
 import { IconButton } from "../ui/icon-button";
 import { OverflowMenu, type Action } from "../ui/overflow-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -265,7 +266,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
           <section class="tl-needs" id="today-needs" hidden={!full() && !(wide() && (count() || (isToday() && undoing())))} {...(wide() ? { "aria-labelledby": "today-needs-title" } : { role: "tabpanel", "aria-labelledby": "today-tab-needs" })}>
             <Show when={wide()}>
               <div class="tl-needs-head">
-                <Show when={full()}><IconButton label="Back to the timeline" ref={(el) => { backArrow = el; }} onClick={back}><ArrowLeft size={16} aria-hidden="true" /></IconButton></Show>
+                <Show when={full()}><BackButton title="Back to the timeline" ref={(el) => { backArrow = el; }} onClick={back} /></Show>
                 <h2 id="today-needs-title">Needs you<Show when={!full() && count()}>{" "}<span class="count">{countLabel(count())}</span></Show></h2>
                 <Show when={!full()}><IconButton label="Open Needs you" size="sm" ref={(el) => { arrow = el; }} onClick={() => { openList(); backArrow?.focus(); }}><ArrowRight size={16} aria-hidden="true" /></IconButton></Show>
               </div>

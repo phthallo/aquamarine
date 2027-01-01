@@ -193,7 +193,7 @@ export default function ReplyCard(props: {
       <Show when={props.task} fallback={<p class="reply-draft">{text()}</p>}>
         <div class="reply-draft" role="group" aria-label="Reply">
           <p class="reply-words" ref={draft.ref} data-open={whole() ? "" : undefined} onClick={() => { if (idle() && !getSelection()?.toString()) edit(); }}>{text()}</p>
-          <Show when={idle()}><IconButton label="Edit" size="sm" data-edit onClick={edit}><Pencil size={14} aria-hidden="true" /></IconButton></Show>
+          <Show when={idle()}><IconButton label="Edit" size="sm" data-edit onClick={edit}><Pencil size={16} aria-hidden="true" /></IconButton></Show>
           <Show when={draft.long()}><More open={whole()} all toggle={() => setWhole(!whole())} /></Show>
         </div>
       </Show>

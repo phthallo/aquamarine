@@ -2137,7 +2137,7 @@ describe("Needs you beside the timeline", () => {
     const { el, cards, button, note } = await today();
     await vi.waitFor(() => expect(cards()).toHaveLength(2));
     button("Open Needs you")!.click();
-    expect(document.activeElement).toBe(button("Back to the timeline"));
+    expect(document.activeElement).toBe(button("Back"));
     await vi.waitFor(() => expect(cards()).toHaveLength(1));
     expect([el.querySelector<HTMLElement>(".tl-main")!.hidden, note().hidden]).toEqual([true, true]);
     expect(el.querySelector(".needs-bar")!.textContent).toContain("3 waiting");
@@ -2154,7 +2154,7 @@ describe("Needs you beside the timeline", () => {
     expect(needs.todayTab()).toBe("timeline");
     expect(document.activeElement).toBe(button("Open Needs you"));
     button("Open Needs you")!.click();
-    button("Back to the timeline")!.click();
+    button("Back")!.click();
     expect(document.activeElement).toBe(button("Open Needs you"));
   });
 
@@ -2172,7 +2172,7 @@ describe("Needs you beside the timeline", () => {
     const kept = [false, ["Dismissed “Renew the card” Undo"]];
     button("Open Needs you")!.click();
     await vi.waitFor(() => expect(same()).toEqual(kept));
-    button("Back to the timeline")!.click();
+    button("Back")!.click();
     await vi.waitFor(() => expect(same()).toEqual(kept));
     await settle();
     buttonIn(el.querySelector(".needs-done")!, "Undo").click();

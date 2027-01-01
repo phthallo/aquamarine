@@ -42,7 +42,8 @@ button.uc-result-name { cursor: pointer; }
 .uc-result-foot:has(> .uc-foot) { margin-top: 8px; }
 .uc-result-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; min-height: var(--uc-result-key); margin-top: 2px; }
 .uc-result-toggle { display: grid; place-items: center; width: var(--uc-result-key); height: var(--uc-result-key); margin-inline: auto 6px; padding: 0; border: 0; border-radius: var(--radius-sm); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
-.uc-result-toggle > svg { flex: none; }
+.uc-result-toggle > svg { flex: none; width: 12px; height: 12px; }
+.uc-results[data-open] .uc-result-toggle { border-radius: 50%; }
 .uc-results[data-open] .uc-result-toggle > svg { transform: rotate(180deg); }
 /* No line of buttons: the chevron is at the end of the first row. */
 .uc-results[data-open][data-bare] > .uc-result-foot { position: absolute; inset: 4px 0 auto auto; min-height: 0; margin: 0; }
