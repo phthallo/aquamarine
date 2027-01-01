@@ -48,6 +48,14 @@ export function tuning(action: AiAction): { name: string; reason: string } | nul
   return name ? { name, reason: `Dismissed ${reason}` } : null;
 }
 
+// "Add to “Garden plan”" for the "Add to a note" of a note whose title the
+// server can't read and this device can.
+function noteIn(store: Store, action: AiAction, text: string) {
+  const id = !action.remote && / a note$/.test(text) && noteOf(action);
+  const page = id ? store.pages.get(id) : undefined;
+  return page && !page.locked ? text.replace(/a note$/, () => `“${noteTitle(page)}”`) : text;
+}
+
 // A change's line in Needs you. The server's summary of an update names
 // the fields only ("Change task “Venue walkthrough”: due on"), so two
 // merged changes read alike; this adds the new values from the arguments:
@@ -61,7 +69,7 @@ const DAYS: Record<string, string> = { __proto__: null as never, due_on: "due", 
 const TIMES: Record<string, string> = { __proto__: null as never, starts_at: "starts", ends_at: "ends" };
 const REPEAT = "repeat";
 export function changeLine(store: Store, action: AiAction): string {
-  const text = summaryText(action);
+  const text = noteIn(store, action, summaryText(action));
   if (action.moves) return text;
   const args = action.arguments ?? {};
   // The summary of a new all-day event has its days without a year, or a time
