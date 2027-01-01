@@ -8,11 +8,13 @@
 // are sent in order; one the server could not be reached for waits in the
 // copy, sealed as it would have been sent, and is sent again on the next
 // load or sync. A write that could not be sealed (keys not loaded) waits in
-// memory only, and is sealed on a later sync.
+// memory only, and is sealed on a later sync. A group the server refuses stays
+// in the copy and on screen with the server's reason, and is not sent again.
 import { createSignal, getOwner, onCleanup, untrack, type Accessor, type Setter } from "solid-js";
 import { ApiError, staysQueued } from "../api";
 import { keysFor } from "../collection_keys";
 import { request } from "../idb";
+import { errorText, notice } from "../notify";
 import type { Store } from "../store";
 import { QUIET_CHANGE, webLocks } from "../store/shared";
 import type { Change } from "../types";
@@ -51,7 +53,8 @@ type Raw = Record<string, unknown>;
 // `uid` tells it from every other write, so that two tabs can match theirs.
 // `by`: who made it (Store.writer). Members of one workspace share a device's
 // copy, and a write shows and is sent only for the person who made it.
-type Op = { uid: string; id: string; by: string } & ({ method: "POST"; body: Raw } | { method: "DELETE" });
+// `refused`: why the server refused the group for good.
+type Op = { uid: string; id: string; by: string; refused?: string } & ({ method: "POST"; body: Raw } | { method: "DELETE" });
 // One that is not sealed yet.
 type Held = { uid: string; id: string; by: string; method: "POST"; body: { data: InkData; target: Target } };
 // `done`: the last writes that were sent or withdrawn, by `uid`. Only these
@@ -96,6 +99,8 @@ async function writeKept(e: Entry) {
       const own = new Set(mine.map((op) => op.uid));
       const others = (copy?.pending ?? []).filter((op) => !own.has(op.uid) && !done.has(op.uid));
       added = others.length > 0;
+      // Another tab sent it and the server refused it.
+      for (const { uid, refused } of copy?.pending ?? []) if (refused) for (const op of mine) if (op.uid === uid) op.refused = refused;
       e.pending = [...others, ...mine];
       const saved = new Set(e.pending.map((op) => op.uid));
       const told = [...e.done];
@@ -229,6 +234,7 @@ export class InkCache {
   private workspace() { return `${this.store.server ?? ""}|${this.store.accountId ?? ""}|`; }
   private here(e: Entry) { return e.workspace === this.workspace(); }
   private mine(op: Op | Held) { return this.store.wrote(op.by) === true; }
+  private sendable(e: Entry) { return e.pending.find((op) => !op.refused && this.mine(op)); }
 
   // Puts the person's id on their writes once it is known, and drops the
   // writes that no one can be found to have made. True when the device copy
@@ -336,7 +342,7 @@ export class InkCache {
     const { dropped, added } = await writeKept(e);
     if (added && this.claim(e)) await writeKept(e);
     if (added) await this.show(e);
-    if (dropped || added || (late && e.pending.some((op) => this.mine(op)))) void this.send(e).then(() => this.refresh(e));
+    if (dropped || added || (late && this.sendable(e))) void this.send(e).then(() => this.refresh(e));
   }
 
   // Reads the scope's groups from the server again, now or when it next opens.
@@ -372,6 +378,9 @@ export class InkCache {
         const ids = new Set(newer.map(([id]) => id));
         e.rows = [...rows.filter((r) => !ids.has(String(r.id))), ...newer.flatMap(([, { row }]) => (row ? [row] : []))];
         e.refreshed = true;
+        // Refused, and there all the same: the answer to an earlier attempt was lost.
+        for (const op of e.pending) if (op.refused && rows.some((r) => r.id === op.id)) e.done.add(op.uid);
+        e.pending = e.pending.filter((op) => !e.done.has(op.uid));
         await this.show(e);
         void this.keep(e);
       }
@@ -432,7 +441,11 @@ export class InkCache {
     if (!this.here(e)) return;
     const generation = this.store.generation;
     const { rows } = e;
-    const opened = await this.open(rows).catch(() => e.list());
+    // What an earlier session sealed is in the copy only.
+    const sealed = e.pending.flatMap((op) => (op.method === "POST" && !op.body.data && this.mine(op) && !e.list().some((g) => g.id === op.id && g.data) ? [{ user_id: null, data: null, ...op.body }] : []));
+    const all = await this.open([...rows, ...sealed]).catch(() => null);
+    const opened = all?.slice(0, rows.length) ?? e.list();
+    const unsent = new Map(all?.slice(rows.length).map((g) => [g.id, g]));
     // Opened with the keys of a session or workspace that was left meanwhile,
     // or without a write that was accepted meanwhile.
     if (this.store.stale(generation) || rows !== e.rows) return this.show(e);
@@ -442,6 +455,7 @@ export class InkCache {
       if (!this.mine(op)) continue;
       if (op.method === "DELETE") byId.delete(op.id);
       else if (op.body.data) byId.set(op.id, this.local(op.id, targetOf(op.body), op.body.data as InkData));
+      else if (unsent.has(op.id)) byId.set(op.id, unsent.get(op.id)!);
     }
     // Writes this device sealed show from memory until the server answers.
     for (const g of e.list()) if (!byId.has(g.id) && e.pending.some((op) => op.id === g.id && op.method === "POST" && this.mine(op))) byId.set(g.id, g);
@@ -523,19 +537,21 @@ export class InkCache {
   }
 
   // Sends the waiting writes in order, stopping at the first that has to stay
-  // queued. One the server refuses is dropped, and the scope is read again so
-  // the screen shows what the server keeps.
+  // queued. A group the server refuses stays with the reason. A refused erase
+  // is dropped, and the scope is read again so the screen shows what the
+  // server keeps.
   private async send(e: Entry) {
-    if (!this.here(e) || !e.pending.some((op) => this.mine(op))) return void (await answered(this.keep(e)));
+    if (!this.here(e) || !this.sendable(e)) return void (await answered(this.keep(e)));
     if (await (e.sending ??= alone(e, () => this.drain(e)))) await this.refresh(e);
   }
 
-  // True when the server refused a write.
+  // True when the server refused a write that was dropped.
   private async drain(e: Entry) {
     let refused = false;
+    let reason = "";
     // Another tab may have sent or withdrawn a write the device copy held.
     if (e.pending.some((op) => e.saved.has(op.uid))) await answered(this.keep(e));
-    for (let op; this.here(e) && (op = e.pending.find((p) => this.mine(p)));) {
+    for (let op; this.here(e) && (op = this.sendable(e));) {
       e.current = op;
       try {
         if (op.method === "POST") {
@@ -547,6 +563,12 @@ export class InkCache {
         }
       } catch (err) {
         if (!(err instanceof ApiError) || staysQueued(err)) break;
+        // Erased while it was sent, or there from an attempt whose answer was lost.
+        const gone = e.pending.some((p) => p.id === op.id && p.method === "DELETE") || err.message.includes("Id has already been taken");
+        if (op.method === "POST" && !gone) {
+          reason = op.refused = errorText(err);
+          continue;
+        }
         refused = true;
       }
       e.pending = e.pending.filter((p) => p !== op);
@@ -556,6 +578,7 @@ export class InkCache {
     e.sending = null;
     // The next tab has to find what was sent here.
     await answered(this.keep(e));
+    if (reason) notice({ kind: "failed", text: `Couldn't save your handwriting: ${reason}` });
     return refused;
   }
 
@@ -565,7 +588,7 @@ export class InkCache {
     for (const e of this.entries.values()) {
       if (!this.here(e)) continue;
       for (const op of e.held) void this.release(e, op);
-      if (e.pending.some((op) => this.mine(op)) || !e.read) void this.send(e);
+      if (this.sendable(e) || !e.read) void this.send(e);
       void this.read(e);
     }
   }
