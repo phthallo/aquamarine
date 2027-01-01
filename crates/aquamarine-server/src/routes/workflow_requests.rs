@@ -227,6 +227,27 @@ pub(super) async fn answered(conn: &mut PgConnection, run: Uuid) -> Result<(), s
     Ok(())
 }
 
+/// Deletes the member's request for the run `run`, which then never starts, and
+/// answers whether it still waited. The lock has a start that is under way end
+/// first, which takes the request with it.
+pub(super) async fn withdraw(
+    conn: &mut PgConnection,
+    (account, user): (Uuid, Uuid),
+    run: Uuid,
+) -> Result<bool, sqlx::Error> {
+    client_ids::xact_lock(conn, &run.to_string()).await?;
+    let deleted = sqlx::query(
+        "DELETE FROM workflow_requests q USING workflows w WHERE q.run_id = $1 \
+         AND w.id = q.workflow_id AND w.account_id = $2 AND w.user_id = $3",
+    )
+    .bind(run)
+    .bind(account)
+    .bind(user)
+    .execute(&mut *conn)
+    .await?;
+    Ok(deleted.rows_affected() > 0)
+}
+
 /// Ends each request that is too late, and starts each that is the server's
 /// to start. One whose start fails is tried again the next minute; see
 /// [`failed`].

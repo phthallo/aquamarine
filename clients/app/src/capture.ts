@@ -165,8 +165,9 @@ export function changeTaskNotes(store: Store, ids: readonly string[], change: (n
 // `id` and `name` are the workflow's; `runId` names its run, so a start sent
 // twice makes one run. "ask" waits for the person to press Run, with `error`
 // when a start was refused; "queued" starts by itself, on the server or on a
-// device of the person's.
-export interface AskedWorkflow { id: string; name: string; runId: string; state: "ask" | "queued" | "starting" | "started"; error?: string }
+// device of the person's; "stopped" was queued. `run`: the started run as last
+// read (asked_run.ts).
+export interface AskedWorkflow { id: string; name: string; runId: string; state: "ask" | "queued" | "starting" | "started" | "stopped"; error?: string; run?: AiRun }
 const askedIn = (run: AiRun) => run.blocks?.find((b): b is WorkflowBlock => b.type === "workflow");
 
 // Where the messages not written to the daily note are kept (Store.keptKey),
@@ -217,17 +218,18 @@ interface Running extends ToRun { run: string; quick: string[]; filed?: true; se
 interface SettledBefore { noted?: boolean; filed?: boolean; server?: boolean }
 interface ToRunList { waiting: ToRun[]; running: Running[]; asked: string[] }
 // The AI runs of messages that may ask for a workflow, kept until the run has
-// ended without one or the workflow has started, so a restart loses no
+// ended without one or the workflow has ended, so a restart loses no
 // request. Ids only, so in plain text. Offered again on `day` only. `leftOut`:
 // the server took the entry, written at `sent`, out of its note, so it stays
-// listed until the person puts it back.
+// listed until the person puts it back. `started`: the workflow that runs as
+// `runId`, whose line comes back while it does.
 const TO_START = "capture_to_start";
-interface ToStart { id: string; run: string; runId: string; day: string; leftOut?: { sent: string; meeting: string | null } }
+interface ToStart { id: string; run: string; runId: string; day: string; leftOut?: { sent: string; meeting: string | null }; started?: string }
 
 const idsOn = (list: ToRunList) => new Set([...list.asked, ...[...list.waiting, ...list.running].map((w) => w.id)]);
 
 // The part of a message's id that the server knows it by.
-const uuidOf = (message: CaptureMessage) => message.id.replace(/^c-/, "");
+export const uuidOf = (message: Pick<CaptureMessage, "id">) => message.id.replace(/^c-/, "");
 
 // Starts the workflow `id` as the run `runId`, once however often it is sent,
 // and answers the workflow that run is of. Null when the workspace changed.
@@ -1794,7 +1796,7 @@ export class CaptureChat {
   }
 
   // Once after the app opens: offers Run for each workflow asked for that has
-  // not started, and shows the entries that the server took out of their note.
+  // not started, shows those that still run, and shows the entries that the server took out of their note.
   // After a failed request the next sync tries again.
   private async restoreToStart() {
     const store = this.store;
@@ -1803,8 +1805,15 @@ export class CaptureChat {
     if (key == null || this.restoredToStart === generation) return;
     this.restoredToStart = generation;
     try {
-      for (const { id, run: runId, day } of await this.readToStart(key)) {
+      for (const { id, run: runId, day, started, runId: workflowRun } of await this.readToStart(key)) {
         if (this.live.has(id)) continue;
+        if (started) {
+          const now = day === this.today && (await store.api.allWorkflowRuns({ workflow: started })).find((r) => r.id === workflowRun);
+          if (store.stale(generation)) return;
+          if (!now || now.status !== "running") await this.changeToStart(id, () => undefined);
+          else if (now.workflow && !this.live.has(id)) this.offer(this.fromPhone(id, "", new Date()), now.workflow, workflowRun, "started");
+          continue;
+        }
         const run = day === this.today ? await this.endedRun(runId, generation) : null;
         const asked = run?.status === "done" && askedIn(run);
         const listed = store.keptKey(TO_RUN);
@@ -2325,7 +2334,7 @@ export class CaptureChat {
       const key = store.keptKey(TO_START);
       const item = key == null ? undefined : (await this.readToStart(key)).find((k) => k.id === message.id);
       if (!item || store.stale(generation)) return;
-      return this.offer(message, asked, item.runId);
+      return this.offer(message, asked, item.runId, item.started ? "started" : undefined);
     }
     // The uuid in the message's id: another window, or a second try after
     // the server's answer was lost, then starts nothing more.
@@ -2352,7 +2361,8 @@ export class CaptureChat {
       const started = await startAsked(store, asked.id, asked.runId);
       if (!started) return;
       put({ id: started.id, name: started.name, state: "started" });
-      void this.nothingToStart(message.id);
+      const { runId } = asked;
+      void this.changeToStart(message.id, (item) => (item?.leftOut ? item : { id: message.id, run: runId, runId, day: this.today, started: started.id }));
     } catch (e) {
       if (store.stale(generation)) return;
       // A start that failed used up the run id, and its answer names the run.
@@ -2371,6 +2381,15 @@ export class CaptureChat {
       if (asked?.runId !== runId || !(asked.state === "ask" || asked.state === "queued")) continue;
       if (started) message.workflow = { id: asked.id, name: asked.name, runId, state: "started" };
       else delete message.workflow;
+      this.update(message);
+    }
+  }
+
+  // How the run `runId` of the workflow that messages asked for stands now.
+  workflowNow(runId: string, now: Partial<Pick<AskedWorkflow, "state" | "run">>) {
+    for (const message of this.live.values()) {
+      if (message.workflow?.runId !== runId) continue;
+      message.workflow = { ...message.workflow, ...now };
       this.update(message);
     }
   }

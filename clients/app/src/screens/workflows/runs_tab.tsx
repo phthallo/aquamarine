@@ -6,7 +6,7 @@ import type { AiRun, Workflow } from "../../types";
 import { useStore } from "../../solid";
 import { proseDates } from "../../note_dates";
 import { attempt, notice, partly } from "../../notify";
-import { asSentence, causeOf, mayRetry } from "../../run_result";
+import { asSentence, causeOf, mayRetry, runState } from "../../run_result";
 import { startWorkflowRun } from "../../device_workflows";
 import { noticeWhenDone } from "../../background_notices";
 import { Button } from "~/ui/button";
@@ -14,7 +14,7 @@ import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { MoreButton } from "~/ui/more-list";
 import { LoadState } from "../load_state";
 import { choiceField, FilterRow } from "~/ui/filter-row";
-import { runState, SearchBox, shortWhen, Table } from "./shared";
+import { SearchBox, shortWhen, Table } from "./shared";
 
 // The server sends 30 at a time.
 const PAGE = 30;
