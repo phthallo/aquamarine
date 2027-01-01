@@ -725,6 +725,8 @@ export function DayTray(props: {
           <Show when={props.docked}><IconButton label="Close" size="sm" onClick={() => props.onClose?.()}><X size={16} /></IconButton></Show>
         </span>
       </h2>
+      {/* The entries in one line, while a card of Needs you has their room. */}
+      <Show when={isToday() && entries().length}>{(n) => <button type="button" class="tray-fold" aria-expanded="false">{n()} {n() === 1 ? "entry" : "entries"}</button>}</Show>
       <div class="tray-log" ref={(el) => { log = el; keepEnd(el); watchHeight(el); wholeLines(el); }} aria-live="polite">
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e) => (

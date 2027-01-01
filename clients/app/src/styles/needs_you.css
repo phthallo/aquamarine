@@ -167,6 +167,22 @@
 .needs[data-compact] [data-need] { flex: none; }
 .needs[data-compact] [data-last]:not(.needs-small) { flex: 0 1 auto; min-height: 0; overflow: hidden auto; overflow-anchor: none; }
 .needs[data-compact] :is(.uc-foot, .needs-actions, .reply-foot) { position: sticky; bottom: calc(-1 * var(--block-pad)); z-index: 1; margin-block: -4px calc(-1 * var(--block-pad)); padding-block: 4px var(--block-pad); background: var(--surface); }
+/* One that gave way to what the member uses ends under its title (titleEnd in
+   needs_you.tsx), and the note is one line over its box. Both have a chevron,
+   for which an open card keeps the room. */
+[data-columns] .needs[data-compact] .needs-card:not(.needs-small) :is(.uc-label, .needs-question, .reply-title, .stuck-title, .pp-title) { padding-inline-end: 24px; }
+.needs[data-compact] .needs-card[data-folded] { position: relative; flex: none; height: var(--fold); min-height: 0; overflow: hidden; cursor: pointer; }
+.needs[data-compact] .needs-card[data-folded][inert] { position: absolute; }
+.needs[data-compact] .needs-small[data-folded] { align-items: flex-start; }
+.needs[data-compact] .needs-small[data-folded] > :not(.needs-text) { visibility: hidden; }
+.needs[data-compact] [data-folded] :is(.uc-label, .needs-question, .reply-title, .stuck-title, .pp-title, .uc-set) ~ * { visibility: hidden; }
+:root:not([data-motion="off"]) .needs[data-compact] [data-folded] * { transition: visibility 200ms; }
+.needs[data-compact] [data-folded] :is(.uc-foot, .needs-actions, .reply-foot) { position: static; }
+.needs-card[data-folded]::after, [data-note="fold"] .tray-fold::after { content: ""; position: absolute; top: calc(var(--block-pad, 12px) + 2px * var(--text-scale)); right: 16px; width: 16px; height: calc(16px * var(--text-scale)); background: var(--ink-2); --down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); -webkit-mask: var(--down) center / 16px no-repeat; mask: var(--down) center / 16px no-repeat; forced-color-adjust: none; }
+[data-note="fold"] .tray-fold { position: relative; display: block; flex: none; margin: 0 -17px -8px; padding: 12px 17px; border: 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: none; color: var(--ink); font: inherit; font-size: var(--text-base); font-weight: 600; line-height: calc(20px * var(--text-scale)); text-align: start; cursor: pointer; }
+[data-note="fold"] .tray-fold::after { right: 17px; }
+/* An open conversation takes the room it gets. */
+.today-timeline[data-lead] > .today-tray > .ai-answer { max-height: none; }
 /* Scrolling cuts what is outside, so its sides leave room for a focus ring. */
 .needs[data-compact] > .needs-status { min-height: 0; margin-inline: -4px; padding: 0 4px; border-top: 0; overflow-y: auto; }
 .needs[data-compact] :is(.uc-label, .stuck-title, .reply-title, .reply-to, .reply-text, .needs-why, .needs-detail, .needs-change-text:not(:has(> *))) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
