@@ -766,7 +766,8 @@ export class AiSession {
     } catch (e) {
       thread.starting = thread.stopAsked = false;
       if (this.store.stale(generation)) return false;
-      if (wanted.again && "after_sign_in" in wanted.again && e instanceof ApiError && e.status === 409) {
+      // The answer to an earlier press was lost, or another window asked again.
+      if (wanted.again && e instanceof ApiError && e.status === 409) {
         if (await this.caughtUp(thread, generation)) return true;
         if (this.store.stale(generation)) return false;
       }
