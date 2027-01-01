@@ -1802,7 +1802,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     };
     for (const b of blocks) {
       for (const l of b.linked ?? []) addLink(l.href, l.text, b.from + l.at);
-      for (const m of b.text.matchAll(WRITTEN_LINK)) addLink(m[1] ?? "", /^\[\[?([^\]|#]*)/.exec(m[0])![1], b.from + m.index!);
+      for (const m of b.text.matchAll(WRITTEN_LINK)) addLink(m[1] ?? "", /^\[\[?((?:[^\]|#\\]|\\(?!\|))*)/.exec(m[0])![1], b.from + m.index!);
       for (const m of b.text.matchAll(/(?<![^\s(])#([\p{L}\p{N}_/-]+)/gu)) add(`tag:${m[1].toLowerCase()}`, b.from + m.index!);
     }
     return out;
@@ -2045,11 +2045,18 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     return out.slice(0, MAX_REFS);
   }
 
+  // `link` as it is written at `from`: in a row of a table in Source, a pipe
+  // in it would end the cell.
+  function inRow(from: number, link: Link): Link {
+    return blockAt(from)?.row ? { ...link, markdown: link.markdown.replace(/(?<!\\)\|/g, "\\|") } : link;
+  }
+
   // Writes a link over the words at [from, to) when they are still `text`.
   // The edit is not the person writing in the paragraph again, so it keeps
   // the paragraph's Undo line.
   function writeLink(from: number, to: number, text: string, link: Link | null) {
     if (!link || edit.text(from, to) !== text) return null;
+    link = inRow(from, link);
     writing = true;
     let wrote: ReturnType<SuggestEdit["link"]> = null;
     try { wrote = edit.link(from, to, link); } finally { writing = false; }
@@ -2161,7 +2168,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // The link's text is the writer's words as typed, not the record's
     // title; a person linked in them is named by the link's text.
     const typed = labelled(text).replace(new RegExp(MASK, "g"), "").replace(/\s+/g, " ").trim();
-    const link = recordLink({ ...record, title: typed || record.title }, !!typed && !!edit.markdown);
+    const link = inRow(from, recordLink({ ...record, title: typed || record.title }, !!typed && !!edit.markdown));
     writing = true;
     let wrote: ReturnType<SuggestEdit["link"]> = null;
     try {
