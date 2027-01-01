@@ -24,12 +24,11 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-wrap { width: var(--site-width); margin-inline: auto; }
 
 .home h1, .home h2 { font-weight: 600; text-wrap: balance; margin: 0; }
-.home h2 { font-size: clamp(34px, 4.2vw, 52px); line-height: 1.04; letter-spacing: -0.035em; text-align: center; }
-.home h3 { font-size: 21px; line-height: 1.25; font-weight: 600; letter-spacing: -0.015em; margin: 0; }
+.home h2 { font-size: var(--site-section); line-height: 1.04; letter-spacing: -0.035em; text-align: center; }
+.home h3 { font-size: var(--text-2xl); line-height: 1.25; font-weight: 600; letter-spacing: -0.015em; margin: 0; }
 .home p { margin: 0; text-wrap: pretty; }
 .home code, .home pre { font-family: var(--font-mono); }
-.home :not(pre) > code { font-size: 0.9em; padding: 0.1em 0.35em; border-radius: var(--radius-sm); background: var(--surface-2); }
-.home a:not(.btn, .btn-primary) { color: inherit; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.22em; }
+.home :not(pre) > code { padding: 0.1em 0.35em; border-radius: var(--radius-sm); background: var(--surface-2); }
 .home a:focus-visible, .home button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .home button { cursor: pointer; }
 .home-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -52,14 +51,14 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-stars { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
 .home-stars i { position: absolute; width: 2px; height: 2px; border-radius: 50%; background: var(--dusk-ink); }
 .home-hero-top { display: grid; justify-items: center; gap: 24px; margin-bottom: clamp(48px, 6vw, 72px); text-align: center; }
-.home-hero h1 { max-width: 10em; font-size: clamp(46px, 6.2vw, 88px); line-height: 0.98; letter-spacing: -0.05em; }
-.home-lead { max-width: 32em; font-size: clamp(18px, 1.5vw, 20px); color: var(--dusk-ink-2); }
+.home-hero h1 { max-width: 10em; font-size: var(--site-hero); line-height: 0.98; letter-spacing: -0.05em; }
+.home-lead { max-width: 32em; font-size: var(--text-2xl); line-height: 1.4; color: var(--dusk-ink-2); }
 /* The app window with the agent that works in it beside it. */
 .home-hero-app { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; width: min(100% - 2 * var(--site-gut), 1360px); margin-inline: auto; }
 /* Buttons that each run one sample agent: outlines on the band, the pressed
    one filled. */
 .home-try { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0 var(--site-gut) 20px; }
-.home-try button { min-height: 44px; padding: 8px 16px; border: 1px solid color-mix(in srgb, var(--dusk-ink) 55%, transparent); border-radius: var(--radius-key); background: none; color: var(--dusk-ink); font: 500 16px/1.3 var(--app-font); }
+.home-try button { min-height: 44px; padding: 8px 16px; border: 1px solid color-mix(in srgb, var(--dusk-ink) 55%, transparent); border-radius: var(--radius-key); background: none; color: var(--dusk-ink); font: 500 var(--text-lg)/1.3 var(--app-font); }
 @supports not (color: color-mix(in srgb, red, red)) { .home-try button { border-color: var(--dusk-ink-2); } }
 .home-try button[aria-pressed="true"] { border-color: var(--dusk-ink); background: var(--dusk-ink); color: #14202c; }
 @media (hover: hover) and (pointer: fine) { .home-try button[aria-pressed="false"]:hover { border-color: var(--dusk-ink); } }
@@ -76,7 +75,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-agent-head span { color: var(--ink-2); }
 .home-agent-me { justify-self: end; max-width: 92%; padding: 8px 12px; border-radius: var(--radius-lg); background: var(--key); }
 .home-agent-tool { color: var(--ink-2); font: 13px/1.5 var(--font-mono); }
-.home-agent-log button { justify-self: start; min-height: 44px; padding: 0; border: 0; background: none; color: var(--link); font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.home-agent-log button { justify-self: start; min-height: 44px; padding: 0; border: 0; background: none; font: inherit; text-align: left; }
 .home-agent-log [data-after]:not(:empty) { margin-top: 10px; }
 .home-slot { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .home-slot[hidden] { display: none; }
@@ -97,8 +96,11 @@ body.site:has(> .home) svg.logo { display: inline-block; }
    when the launch list is on. */
 .home-cta { display: grid; justify-items: center; gap: 16px; margin-top: 8px; }
 .home-cta-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px; }
-.home-cta-meta { font-size: 15px; color: var(--dusk-ink-2); }
-.home-dusk a:not(.btn, .btn-primary) { color: var(--dusk-ink); }
+.home-cta-meta { font-size: var(--text-base); color: var(--dusk-ink-2); }
+/* The site's link style in the band's own colours. */
+.site main .home-dusk a:not(.btn, .btn-primary) { color: var(--dusk-ink); text-decoration-color: var(--dusk-ink-2); }
+.site main .home-dusk a:not(.btn, .btn-primary):focus-visible { color: var(--dusk-3); text-decoration-color: currentColor; }
+@media (hover: hover) and (pointer: fine) { .site main .home-dusk a:not(.btn, .btn-primary):hover { color: var(--dusk-3); text-decoration-color: currentColor; } }
 .home-arrow { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .home-cta-row > a:not(.btn, .btn-primary) { padding: 0 12px; text-align: center; }
 
@@ -110,10 +112,10 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 @supports not (color: color-mix(in srgb, red, red)) { .notify { --field-fill: #3c5781; --field-fill-on: #4e668c; --field-fill-bad: #4f5872; --field-fill-bad-on: #606173; } }
 .notify-form label { display: block; margin-bottom: 4px; font-size: var(--text-sm); font-weight: 500; color: var(--dusk-ink-2); }
 .notify-row { display: flex; gap: 8px; }
-.notify-row input[type="email"] { flex: 1 1 auto; min-width: 0; min-height: 52px; font-size: 17px; color: var(--dusk-ink); }
+.notify-row input[type="email"] { flex: 1 1 auto; min-width: 0; min-height: 52px; font-size: var(--text-lg); color: var(--dusk-ink); }
 .notify-row .big { flex: none; }
 .notify-error { margin: 4px 0 0; font-size: var(--text-sm); color: var(--dusk-3); }
-.notify-done { margin: 0; font-size: 15px; color: var(--dusk-ink); text-align: center; }
+.notify-done { margin: 0; font-size: var(--text-lg); color: var(--dusk-ink); text-align: center; }
 .notify-done:empty { display: none; }
 .home-cta-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; margin: 0; }
 .is-close .home-cta { margin-top: 0; }
@@ -127,7 +129,6 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home .segment button { flex: none; min-height: var(--btn-h-lg); padding: 0 16px; border: 1px solid transparent; border-radius: var(--radius); background: none; font-size: var(--text-lg); font-weight: 500; color: var(--ink-2); white-space: nowrap; }
 .home .segment button[aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
 @media (hover: hover) and (pointer: fine) { .home .segment button[aria-selected="false"]:hover { background: var(--state-hover); color: var(--ink); } }
-.home-tags { font-size: var(--text-sm); color: var(--ink-2); }
 .home-stage { display: grid; justify-items: center; width: 100%; }
 .home-fig { display: grid; justify-items: center; gap: 20px; width: 100%; margin: 0; }
 .home-fig[hidden] { display: none; }
@@ -151,7 +152,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
    right. The frame is as high as the tallest, so changing it moves nothing. */
 .home-day { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 40px; align-items: start; margin-top: 40px; }
 .home-day-tabs { display: grid; gap: 4px; }
-.home-day-tabs button { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 14px; width: 100%; padding: 14px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: none; color: var(--ink); font: 400 16px/1.45 var(--app-font); text-align: left; }
+.home-day-tabs button { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 14px; width: 100%; padding: 14px 16px; border: 1px solid transparent; border-radius: var(--radius-lg); background: none; color: var(--ink); font: 400 var(--text-lg)/1.45 var(--app-font); text-align: left; }
 .home-day-tabs [aria-selected="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); box-shadow: inset 0 0 0 1px var(--line-strong); }
 @media (hover: hover) and (pointer: fine) { .home-day-tabs [aria-selected="false"]:hover { background: var(--state-hover); } }
 .home-day-tabs :is(time, span) { color: var(--ink-2); font-variant-numeric: tabular-nums; }
@@ -171,14 +172,12 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-setup { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px; margin-top: 48px; }
 .home-setup h3 { margin-bottom: 16px; }
 .home-setup .copy-box code { padding: 0; background: none; overflow-wrap: anywhere; }
-.home-setup .connect a { color: var(--link); }
-.home-setup .connect a.connect-open { color: var(--accent-ink); text-decoration: none; }
 .home-faq { width: min(100%, 760px); margin: 40px auto 0; }
 .home-faq details { border-bottom: 1px solid var(--line); }
-.home-faq summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; font-size: 18px; font-weight: 500; list-style: none; cursor: pointer; }
+.home-faq summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; color: var(--ink); font-size: var(--text-lg); font-weight: 600; list-style: none; cursor: pointer; }
 .home-faq summary::-webkit-details-marker { display: none; }
 .home-faq details > summary::before, .home-faq details[open] > summary::before { content: none; }
-.home-faq summary::after { content: "+"; flex: none; color: var(--ink-2); font-size: 22px; }
+.home-faq summary::after { content: "+"; flex: none; color: var(--ink-2); font-size: var(--text-2xl); font-weight: 400; }
 .home-faq details[open] summary::after { content: "−"; }
 .home-faq summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .home-faq p { margin: 0 0 20px; color: var(--ink-2); }
@@ -200,7 +199,6 @@ body.site:has(> .home) svg.logo { display: inline-block; }
    each slot: the slot is the case, and the screen a module on it
    (home_replicas/frame.ts). */
 .home-replica { position: relative; display: flex; box-sizing: border-box; width: min(100%, 760px); height: 480px; padding: var(--gutter); overflow: hidden; border: 1px solid transparent; border-radius: calc(var(--radius-module) + var(--gutter)); background: var(--case); box-shadow: var(--shadow); color: var(--ink); text-align: left; }
-.home-replica.is-card { width: min(100%, 440px); height: 440px; }
 .home-replica.is-kb { width: 100%; height: 220px; margin-bottom: 16px; box-shadow: none; }
 .home-replica.is-devices { width: min(100%, 760px); height: 500px; padding: 0; overflow: visible; border: 0; border-radius: 0; background: none; box-shadow: none; }
 
@@ -213,7 +211,7 @@ body.site:has(> .home) svg.logo { display: inline-block; }
    bodies of one row line up whatever each picture's height. */
 .home-tile { display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 8px; padding: 24px; border-radius: var(--radius-lg); background: var(--surface); }
 .home-tile > :first-child { align-self: start; }
-.home-tile > p { font-size: 15px; color: var(--ink-2); }
+.home-tile > p { font-size: var(--text-base); color: var(--ink-2); }
 .home-file, .home-keep-row, .home-keep-code { margin: 0 0 16px; padding: 12px 14px; border-radius: var(--radius-lg); background: var(--bg); color: var(--ink); }
 .home-file { box-sizing: border-box; height: 220px; overflow: hidden; font-size: var(--text-sm); line-height: 1.6; color: var(--ink-2); white-space: pre-wrap; }
 .home-file span { display: block; margin: -2px 0 8px; font-size: var(--text-xs); color: var(--ink-3); }
@@ -324,7 +322,6 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-tabs .home-icons { margin: 0 4px 0 auto; color: var(--ink-3); }
 .home-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding-right: 22px; font-size: var(--text-sm); }
 .home-abtn svg { width: 14px; height: 14px; margin-right: 7px; }
-.home-abtn.is-select svg { margin: 0 0 0 8px; }
 .home-abtn.is-icon { padding: 0 8px; }
 .home-abtn.is-icon svg { margin: 0; }
 .home-bar-row .home-abtn { height: var(--btn-h-sm); padding: 0 var(--btn-pad-sm); font-size: var(--btn-text-sm); }
@@ -365,7 +362,6 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-gbtn svg { width: 14px; height: 14px; margin-right: 7px; }
 .home-icons.is-more { padding: 0 6px; color: var(--ink); }
 .home-icons.is-more svg { stroke-width: 3; }
-.home-abtn.is-select svg:first-child { margin: 0 7px 0 0; }
 .home-app .home-vsep { flex: none; width: 1px; height: 22px; background: var(--line); margin: 0 4px; }
 /* An outline button (the app's .btn). The accent button is the screen's one
    filled button. */
@@ -378,7 +374,6 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-split .home-abtn.is-p:last-child { box-shadow: inset 1px 0 0 color-mix(in srgb, var(--accent-ink) 35%, transparent); }
 .home-upcoming { display: grid; gap: 4px; }
 .home-upcoming[hidden] { display: none; }
-.home-upcoming-row { font-size: var(--text-base); padding: 6px 10px; border-radius: var(--radius-lg); background: var(--surface); }
 /* The app's Lists day group: one tint block, 2px of module between rows,
    the outer corners 14 and the inner 6. */
 .home-trow { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: start; gap: 10px; padding: 8px 12px; margin-top: 2px; border-radius: 6px; background: var(--surface); font-size: var(--text-base); }
@@ -401,10 +396,9 @@ body.site:has(> .home) svg.logo { display: inline-block; }
 .home-cal .home-ev { position: relative; }
 .home-cal-now { align-self: start; height: 2px; margin-top: 3px; background: var(--danger); position: relative; z-index: 1; }
 .home-cal-h { grid-column: 1; padding: 2px 6px; color: var(--ink-3); font-size: 11px; border-top: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
-/* Events tinted in their hue, tasks on the stronger tint. */
+/* Events tinted in their hue. */
 .home-ev { margin: 2px 3px; padding: 4px 6px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--hue-event) 22%, var(--bg)); overflow: hidden; }
 @supports not (color: color-mix(in srgb, red, red)) { .home-ev { background: var(--surface-2); } }
-.home-ev.is-task { background: var(--surface-2); color: var(--ink); }
 .home-ev.is-now { background: var(--accent); color: var(--accent-ink); }
 .home-doc { flex: 1; min-width: 0; padding: 26px 30px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
 .home-doc[hidden] { display: none; }
