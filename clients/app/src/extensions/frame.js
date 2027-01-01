@@ -1223,9 +1223,10 @@ export function runFrame(root, port, keys, own) {
   var changedForm = () => changedForms()[0] || null;
   // Numbers what the app has to know before its next render. Each render carries
   // the last number that had reached the app; one sent before `tickTold` would
-  // undo a tick.
+  // undo a tick, and one sent before `formTold` is no answer to the form sent.
   var told = 0;
   var tickTold = 0;
+  var formTold = 0;
   // Sends an action under its own number, which the app's "idle" or "done"
   // for it carries back.
   var acts = 0;
@@ -1691,7 +1692,7 @@ export function runFrame(root, port, keys, own) {
     var path = typeof m.path === "string" ? m.path : null;
     var samePage = path === shownPath;
     // The answer to a form that was sent always shows.
-    if (samePage && !submitted && m.told < tickTold) { dropHeld(); return; }
+    if (samePage && m.told < (submitted ? formTold : tickTold)) { dropHeld(); return; }
     // A form open in a menu would close and lose what was ticked, so only the
     // answer to it is drawn before it closes.
     var menuForm = !submitted && root.querySelector("details.ext-more[open] > .ext-more-items > form");
@@ -1910,6 +1911,7 @@ export function runFrame(root, port, keys, own) {
     var typedIn = fieldInUse();
     sentField = typedIn?.el.form === form ? { ...typedIn, path: shownPath } : null;
     var n = submitted = act({ action: form.dataset.action, data: fields(form, e.submitter), confirm: confirmOf(form), form: true });
+    formTold = told;
     var button = e.submitter || form.querySelector("button[type=submit]");
     if (!button) return;
     releaseSave();
