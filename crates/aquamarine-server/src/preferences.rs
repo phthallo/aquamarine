@@ -27,6 +27,16 @@ pub(crate) async fn of_member(
     user: Uuid,
 ) -> Result<Value, sqlx::Error> {
     let workspace = of_account(conn, account).await?;
+    Ok(merge(&workspace, &own(conn, account, user).await?))
+}
+
+/// The keys member `user` of workspace `account` stored for themselves;
+/// null when they are no member.
+pub(crate) async fn own(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<Value, sqlx::Error> {
     let member: Option<Value> = sqlx::query_scalar(
         "SELECT preferences FROM memberships WHERE account_id = $1 AND user_id = $2",
     )
@@ -34,7 +44,7 @@ pub(crate) async fn of_member(
     .bind(user)
     .fetch_optional(conn)
     .await?;
-    Ok(merge(&workspace, &member.unwrap_or(Value::Null)))
+    Ok(member.unwrap_or(Value::Null))
 }
 
 /// The keys each member sets for themselves.
