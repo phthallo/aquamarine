@@ -11,26 +11,18 @@ const WORKFLOW = "daily";
 const NOTE_REF = /^aquamarine\/note-([\w-]+)$/;
 const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;
 
-// Aquamarine 0.1.2's kit styles only data-go rows. Drop this once minAppVersion is past 0.1.2.
-const OLD_APP_ROWS = `
-.ext-rows > li > button.personal-row { flex: 1; min-width: 0; display: flex; min-height: 40px; margin: 0 -8px; padding: 8px; border: 0; border-radius: var(--radius); background: none; font: inherit; color: var(--ink); text-align: left; cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .ext-rows > li > button.personal-row:hover { background: var(--state-hover); } }`;
-
 aquamarine.ui.style(`
 .personal-main > .ext-lede { margin: 0 0 24px; font-size: var(--text-lg); line-height: 1.55; color: var(--ink); }
 .personal-main > .ext-lede:has(+ .muted) { margin-bottom: 6px; }
 .personal-main > .muted { margin: 0 0 24px; font-size: var(--text-sm); }
 .personal-memory { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .ext-rows > li > button.personal-row { flex-direction: column; align-items: stretch; gap: 2px; }
-${aquamarine.ui.undo ? "" : OLD_APP_ROWS}
-.personal-row > strong, .personal-row-head > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.personal-row > strong, .personal-row-head > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .personal-row-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .personal-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
-.personal-para { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 65ch; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
+.personal-para { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 65ch; font-size: var(--text-xs); line-height: 1.5; color: var(--ink-3); }
 .personal-side > .section { margin: 0 0 24px; }
 .personal-side p { margin: 0; font-size: var(--text-sm); line-height: 1.5; color: var(--ink-2); }
-.personal-side .ext-link:not(.danger, .personal-ask) { color: var(--ink); }
-.personal-side .ext-link:focus-visible { text-decoration: underline; }
 @container ext-view (width < 900px) { .personal-para { -webkit-line-clamp: 1; } }
 .ext-rows > li.personal-copy { display: block; padding: 8px 0 16px; }
 .personal-copy-head { display: flex; align-items: baseline; gap: 12px; margin: 0; }
@@ -49,9 +41,7 @@ const BRIEFING = "briefing";
 
 const { ui } = aquamarine;
 const { html } = ui;
-// ui.back and ui.empty, drawn by hand on an app older than them.
-const back = () => (ui.back ? ui.back({ label: "Personal", go: "" }) : html`<button type="button" class="ext-back" data-go="" data-key="Escape">Personal</button>`);
-const empty = (text, clear) => (ui.empty ? ui.empty(text, clear) : html`<div class="ext-empty"><p>${text}</p>${clear ? html`<button type="button" class="btn" data-action="${clear.action}">${clear.label}</button>` : null}</div>`);
+const back = () => ui.back({ label: "Personal", go: "" });
 
 // First paragraphs by note id, for the `updated_at` they were read at.
 const paragraphs = new Map();
@@ -63,8 +53,6 @@ const reading = new Map();
 const BODY_WAIT = 150;
 // Records the last "Move" could not move.
 let unmoved = 0;
-// The last "Remove"'s Undo, on an app older than ui.undo.
-let removed = null;
 
 function plural(n, word) {
   return `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
@@ -354,7 +342,7 @@ function indexPage(notes, old, status, unread, left, close) {
   ]);
   const groups = sections.length
     ? sections.map(([label, of]) => ui.section(label, html`<ul class="ext-rows">${of.map((n) => row(n, unread))}</ul>`, { count: of.length.toLocaleString() }))
-    : mine.length ? empty("Nothing matches", { label: "Clear", action: pageList.clearAction }) : empty("No notes tagged personal yet");
+    : mine.length ? ui.empty("Nothing matches", { label: "Clear", action: pageList.clearAction }) : ui.empty("No notes tagged personal yet");
   // A search shows only what it found.
   const alone = searching && mine.length;
   const intro = alone ? "" : html`${moveNotice(old)}${introduction(memory)}`;
@@ -369,7 +357,7 @@ function relationshipsPage(relationships) {
     const summary = r.data.summary ? html`<p class="personal-para">${r.data.summary}</p>` : null;
     return html`<li class="personal-copy"><p class="personal-copy-head">${ui.recordLink(r.data.ref)}<button type="button" class="ext-link" data-action="remove_relationship" data-value="${r.id}">Remove</button></p><p class="muted">${r.data.kind}${since}</p>${summary}</li>`;
   });
-  const list = rows.length ? html`<ul class="ext-rows">${rows}</ul>` : empty("Nothing left to copy");
+  const list = rows.length ? html`<ul class="ext-rows">${rows}</ul>` : ui.empty("Nothing left to copy");
   return html`${back()}<header><h1>Old relationships</h1></header>` +
     html`<div class="ext-reading"><p>Open each person, choose Edit and copy these under "What they are to you", then remove them here.</p>${list}</div>`;
 }
@@ -606,7 +594,7 @@ function linkAnswer({ id, added, undone }) {
 
 function questionsBlock(left) {
   if (!left) return null;
-  return html`<p class="section"><button type="button" class="ext-link personal-ask" data-go="questions">Answer ${plural(left, "question")} about you</button></p>`;
+  return html`<p class="section"><button type="button" class="ext-link" data-go="questions">Answer ${plural(left, "question")} about you</button></p>`;
 }
 
 // Every question, each answer read back from the memory note into its field.
@@ -843,14 +831,8 @@ aquamarine.views.register({
         await aquamarine.records.create(RELATIONSHIPS, rel.data, { tags: rel.tags || [], id: rel.id });
         return { go: "relationships" };
       };
-      // An app older than ui.undo runs the Undo through "undo_remove".
-      const undo = ui.undo ? ui.undo(putBack) : (removed = putBack, { action: "undo_remove" });
+      const undo = ui.undo(putBack);
       return { go: "relationships", toast: { text: "Removed relationship", undo } };
-    }
-    if (name === "undo_remove" && removed) {
-      const run = removed;
-      removed = null;
-      return run();
     }
     // `ensure` sets the workflow up, or resumes it when paused.
     if (name === "turn_on") {
