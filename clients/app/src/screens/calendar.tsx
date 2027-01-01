@@ -54,7 +54,7 @@ import { coreRef } from "../link_search";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { MapLink } from "~/ui/map-link";
 import { COARSE, NARROW, atMost, inHiddenTab, useMedia, useTileSize } from "~/ui/responsive";
-import { dayLabel, fmtDate, fmtDay, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtWeekday, localDay, parseTime } from "../format";
+import { dayLabel, fmtDate, fmtDay, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtTimeSpan, fmtWeekday, localDay, parseTime } from "../format";
 import { addDays, weekStart, weekTitle, type More, type Placed, type Timed } from "../calendar";
 import { HOUR_HEIGHT, MIN_BLOCK_HEIGHT, MORE_STRIP, blockStyle, eventClass, fitLanes, hourName, hourRows, isShort, lanesThatFit, offsetOf, parsedEventTimes, reuse, slotAt, slotRange, taskClass, visibleHours } from "../calendar_grid";
 import { allDayDays, allDayRange, dayOf as dayIn, fromInput, instant, showCalendarZone, spanFrom, toInput, validTimezone } from "../zone";
@@ -586,6 +586,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
 
   const nowOffset = (ymd: string) => (ymd === dayIn(now(), zone()) ? offsetOf(now(), shownHours(), hourHeight(), zone()) : null);
   const timeOf = (at: Date) => fmtTime(at.toISOString(), store().timeFormat, zone());
+  const spanOf = (from: Date, to: Date) => fmtTimeSpan(from.toISOString(), to.toISOString(), store().timeFormat, zone());
   const style = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone());
   // A record's block, at least a finger's height on a touch screen.
   const blockBox = (block: Parameters<typeof blockStyle>[0]) => blockStyle(block, firstHour(), hourHeight(), zone(), least());
@@ -687,7 +688,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
           </PopoverTrigger>
           <PopoverContent class="proposed-event" arrowKeys aria-label={title()} aria-describedby={passedText(p.action) ? notice : undefined} onOpenAutoFocus={focusDismiss}>
             <p class="n">{p.action.moves ? summaryText(p.action) : title()}</p>
-            <p class="t">{timeOf(p.block.start)} – {timeOf(p.block.end)}</p>
+            <p class="t">{spanOf(p.block.start, p.block.end)}</p>
             <TimePassed id={notice} store={props.store} action={p.action} />
             <Decide store={props.store} action={p.action} />
           </PopoverContent>
@@ -729,7 +730,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const selectionStyle = (sel: Selection) => style({ ...selectedRange(sel), item: null, lane: 0, lanes: 1 });
   const selectionLabel = (sel: Selection) => {
     const { start, end } = selectedRange(sel);
-    return `${timeOf(start)} – ${timeOf(end)}`;
+    return spanOf(start, end);
   };
   const newHour = (ymd: string, from: number) => {
     const start = slotAt(ymd, from * hourHeight(), firstHour(), hourHeight(), zone());
@@ -883,7 +884,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const dropStyle = (d: { start: Date; minutes: number }) =>
     style({ start: d.start, end: new Date(d.start.getTime() + d.minutes * 60000), item: null, lane: 0, lanes: 1 });
   const dropLabel = (d: { start: Date; minutes: number }) =>
-    `${timeOf(d.start)} – ${timeOf(new Date(d.start.getTime() + d.minutes * 60000))}`;
+    spanOf(d.start, new Date(d.start.getTime() + d.minutes * 60000));
 
   // Dragging an event's bottom edge moves its end to the end of the quarter
   // hour under the pointer, at least 15 minutes after its start. The drop

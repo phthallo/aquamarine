@@ -20,7 +20,7 @@ import { attempt } from "../notify";
 import { isClosed, isWontDo } from "../task_status";
 import { doneLabel, laterTime, timesOf } from "../task_times";
 import { finishTime } from "../task_time_edits";
-import { fmtClock, fmtMinutes, fmtRelative, fmtTime } from "../format";
+import { fmtClock, fmtMinutes, fmtRelative, fmtTime, fmtTimeSpan } from "../format";
 import { screenKey } from "../keys";
 import { Section } from "./today";
 import { pickRecord } from "./widgets";
@@ -283,8 +283,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
 
   const range = () => {
     const t = timing()!;
-    const fmt = store().timeFormat;
-    return `${fmtTime(new Date(t.from).toISOString(), fmt, tz())} – ${fmtTime(new Date(t.end).toISOString(), fmt, tz())}`;
+    return fmtTimeSpan(new Date(t.from).toISOString(), new Date(t.end).toISOString(), store().timeFormat, tz());
   };
   const leftLabel = () => {
     const t = timing()!;
