@@ -997,6 +997,9 @@ async fn update(
                 };
             }
         }
+        Some("sample") if state.onboarded_at.is_some() => {
+            add_sample(&mut tx, &mut changes, &state, account).await?;
+        }
         _ => {}
     }
     if !saved {
@@ -1038,6 +1041,46 @@ fn project_names(params: &Params) -> Vec<String> {
         .filter(|name| !params::blank(name))
         .take(5)
         .collect()
+}
+
+/// Settings adds the sample content that fits what the workspace is for.
+/// Refused while its "Start here" note is there, so a second press or another
+/// member makes no second copy, and with encrypted notes, which the server
+/// cannot write.
+async fn add_sample(
+    conn: &mut PgConnection,
+    changes: &mut Changes,
+    state: &Stored,
+    account: Uuid,
+) -> Result<(), ApiError> {
+    if sealed::current_version(conn, account, "pages")
+        .await?
+        .is_some()
+    {
+        return Err(params::invalid(&[
+            "Samples can't be added to encrypted notes".into(),
+        ]));
+    }
+    let there: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pages WHERE account_id = $1 AND archived_at IS NULL \
+         AND title = 'Start here')",
+    )
+    .bind(account)
+    .fetch_one(&mut *conn)
+    .await?;
+    if there {
+        return Err(params::invalid(&[
+            "The samples are here already, with the note “Start here”".into(),
+        ]));
+    }
+    let owner = auth::Account {
+        id: account,
+        name: state.name.clone(),
+        preferences: state.preferences.clone(),
+        onboarded_at: state.onboarded_at,
+    };
+    let uses = answers(&state.onboarding_answers).uses;
+    starter_content(conn, changes, &owner, &uses).await
 }
 
 /// Validates and writes the account when `validate` (`update!`) or when a

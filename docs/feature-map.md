@@ -361,7 +361,7 @@ Each feature below lists how a user reaches it and which checks prove it works. 
 
 ### Data
 - **Route:** `go settings/data`
-- **Contains:** export, and import from Obsidian or Markdown, Notion, Logseq, Google Keep and Things as one change set.
+- **Contains:** export, and import from Obsidian or Markdown, Notion, Logseq, Google Keep and Things as one change set, and sample tasks and notes.
 - **Proof:** `importers.test.ts`, `markdown_export.test.ts`, `settings_sections.test.tsx`; contract case `pages/batch-plain`; `node script/drive.mjs go settings/data screenshot /tmp/x.png`
 
 ### Sign-in and devices
