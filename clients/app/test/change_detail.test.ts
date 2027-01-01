@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Store } from "../src/store";
+import { summaryText } from "../src/ai_session";
 import { changeDetail } from "../src/change_detail";
+import { setDateFormat, setWorkspaceClock } from "../src/format";
 import { wasmReady } from "../src/wasm";
 import type { AiAction } from "../src/types";
 import { fakeServer, memoryStorage } from "./fake_server.js";
@@ -82,4 +84,15 @@ describe("what a change's row says after its name", () => {
     expect(changeDetail(there, action("tasks_create", { title: "Call", scheduled_at: "2026-11-04T00:30", due_on: "2026-11-05", snoozed_until: "2026-11-04T00:15" }))).toEqual(["tomorrow 00:30, due Thu 5", "snoozed until tomorrow 00:15"]);
     there.stop();
   });
+});
+
+it("writes the dates of a merge in the member's formats, also in a sentence from before it had the year", () => {
+  setDateFormat("month_day");
+  setWorkspaceClock("UTC", "12h");
+  const merge = (summary: string) => summaryText(action("tasks_merge", { id: "t1", from: "t2" }, { summary }));
+  expect(merge("Merge task “Pay (due Mon 4 Jan)” (at Mon 28 Dec 2026 21:05, repeats weekly) into “Pay” (already done, due Tue 28 Dec 2027)"))
+    .toBe("Merge task “Pay (due Mon 4 Jan)” (at Mon Dec 28 9:05 pm, repeats weekly) into “Pay” (already done, due Tue Dec 28 2027)");
+  expect(merge("Merge task “Pay” (due Tue 28 Dec) into “Pay” (no date)")).toBe("Merge task “Pay” (due Tue Dec 28 2027) into “Pay” (no date)");
+  setDateFormat("day_month");
+  setWorkspaceClock("UTC", "24h");
 });

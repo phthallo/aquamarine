@@ -12,7 +12,7 @@ import { saysDay } from "./ai_refs";
 import { notice, noticePartly } from "./notify";
 import { allowedLabels, noteTextAllowed } from "./suggest_setting";
 import type { RunPiece } from "./live";
-import { fmtDate, fmtFullDate, localDay, noteTitle, quotedDays, titleDay, workspaceTimeOfDay, workspaceToday } from "./format";
+import { fmtDate, fmtFullDate, isoDate, localDay, noteTitle, quotedDays, titleDay, workspaceTimeOfDay, workspaceToday } from "./format";
 import { fieldWord } from "./field_labels";
 import { plainText } from "./markdown";
 import { proseDates } from "./note_dates";
@@ -1638,11 +1638,27 @@ export const quotedLine = (text: string) => inQuotes(text.split("\n").map(plainT
 // A heading can come without its marks, and then start with a number of its own.
 export const headingText = (text: string) => plainText(/^\s*#+\s/.test(text) ? text : `# ${text}`);
 
+// The server writes a merge's dates as "at Mon 28 Dec 2026 09:00" and "due Mon
+// 28 Dec 2026" (merges.rs `beside`), outside the titles that it quotes. An older
+// one has no year: it is the nearest in which that day is that weekday.
+const MERGE_DAY = /[“”]|\b(at|due) ([A-Z][a-z]{2} \d+ [A-Z][a-z]{2})(?: (\d{4}))?(?: (\d\d:\d\d))?(?=[,)])/g;
+function mergeDays(summary: string) {
+  let quotes = 0;
+  const now = +workspaceToday().slice(0, 4);
+  return summary.replace(MERGE_DAY, (all: string, word?: string, day = "", year?: string, time?: string) => {
+    if (!word) quotes += all === "“" ? 1 : -1;
+    const ymd = word && !quotes && (year ? [+year] : [0, -1, 1, -2, 2, -3, 3].map((by) => now + by))
+      .map((y) => new Date(`${day.slice(4)} ${y} 12:00`)).find((d) => `${d}`.startsWith(day.slice(0, 3)) && d.getDate() === parseInt(day.slice(4)));
+    return ymd ? `${word} ${titleDate(isoDate(ymd))}${time ? ` ${workspaceTimeOfDay(time)}` : ""}` : all;
+  });
+}
+
 // The summary with the words of a note that it quotes as the note shows them.
 // An older one, and one that only this device can read, quotes the Markdown.
 // Only what is exactly that is replaced, so no words are read twice
 // (change_titles.rs `with_plain_lines`).
 function summaryOf({ tool, summary, arguments: args }: Named) {
+  if (tool === "tasks_merge") return mergeDays(summary);
   if (/^(notes|facts)_/.test(tool)) for (const key of ["text", "line", "by", "heading", "section"]) {
     const text = (str(args?.[key]) ?? "").trim(), first = text.split("\n")[0]!;
     const [was, words] = [[inQuotes(text), text], [inQuotes(first), first], [`“${text}”`, text]].find(([was]) => summary.includes(was!)) ?? [];

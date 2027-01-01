@@ -518,7 +518,7 @@ fn workflow_merge_waits(env: &Env) -> Outcome {
     let waiting = waiting_with(&ws, "tasks_merge")?;
     let summaries: Vec<&Value> = waiting.iter().map(|a| &a["summary"]).collect();
     let want = json!(
-        "Merge task “Water plants” (due Mon 28 Dec, repeats weekly) into “Water plants” (already done, no date, doesn't repeat)"
+        "Merge task “Water plants” (due Mon 28 Dec 2026, repeats weekly) into “Water plants” (already done, no date, doesn't repeat)"
     );
     if summaries != [&want] {
         return Err(format!("waiting: {summaries:?}, not {want}: {done}"));
@@ -568,7 +568,7 @@ fn merge_waits(env: &Env) -> Outcome {
         ended.same("/actions/0/status", json!("proposed"))?;
         ended.same(
             "/actions/0/summary",
-            json!("Merge task “Pay rent” (due Mon 28 Dec) into “Pay rent” (no date)"),
+            json!("Merge task “Pay rent” (due Mon 28 Dec 2026) into “Pay rent” (no date)"),
         )?;
         ws.get(&format!("/tasks/{gone}"))?.ok()
     })();
