@@ -12,9 +12,9 @@ import { confirmDiscard } from "../screens/confirm"
 
 // Dialogs, sheets, menus and the drawer all close on Escape. Kobalte marks
 // a layer that is animating closed with data-closed. An extension frame
-// with a menu open carries data-open-layer (frame_host.ts). A phone's search
-// covers the screen.
-const OPEN_LAYER = "dialog[open], [role=dialog], [role=alertdialog], [role=menu], [aria-expanded=true][aria-label='Open sidebar'], [data-open-layer], .head-search.phone"
+// with a menu open carries data-open-layer (frame_host.ts). The header's search
+// list, or a phone's search, lies over the screen.
+const OPEN_LAYER = "dialog[open], [role=dialog], [role=alertdialog], [role=menu], [aria-expanded=true][aria-label='Open sidebar'], [data-open-layer], .head-search.open"
 const openLayers = (under?: Element | null) => [...document.querySelectorAll(OPEN_LAYER)].filter((el) => !el.hasAttribute("data-closed") && !under?.contains(el)).length
 // Returns whether something used the key.
 const escape = (el: HTMLElement) => !el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true }))
@@ -30,7 +30,7 @@ export function closeLayer(): boolean {
   const open = openLayers(tray)
   // The drawer first uses Escape to stop editing the sidebar.
   if (open && (escape(inTray ? document.body : target) || openLayers(tray) < open)) return true
-  const search = document.querySelector<HTMLElement>(".head-search.phone input")
+  const search = document.querySelector<HTMLElement>(".head-search.open input")
   if (search && search !== target && escape(search)) return true
   if (!tray) return false
   // The write box first uses Escape to close an open answer.
