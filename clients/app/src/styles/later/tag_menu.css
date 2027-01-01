@@ -25,5 +25,4 @@
 .color-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 2px; }
 .color-pick button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: var(--c); cursor: pointer; box-shadow: 0 0 0 2px var(--bg), 0 0 0 2px transparent; transition: box-shadow var(--t-state) var(--ease-out), transform var(--t-state) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) { .color-pick button:hover { transform: scale(1.12); } }
-.color-pick button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--c); }
 .color-pick button:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; }

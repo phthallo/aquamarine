@@ -220,8 +220,6 @@ details[open] > summary::before { content: "▾ "; }
 }
 :is(.btn:not(.btn-quiet, .btn-primary, .btn-danger), .ui-key:not(.ui-key-accent, .ui-key-danger)):not(:disabled):active { background: var(--key-pressed); color: var(--key-pressed-ink); }
 :is(.btn-primary, .ui-key-accent):not(:disabled):active { background: color-mix(in srgb, var(--accent-ledge) 30%, var(--accent)); }
-/* Latched: the pressed fill with a 3:1 edge, so it differs from its neighbours. */
-:is(.btn, .btn-quiet, .ui-key)[aria-pressed="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 /* A dialog asks before this runs, and the dialog's button is the filled one. */
 .btn-danger[data-confirm] { background: transparent; border-color: transparent; color: var(--danger); }
 @media (hover: hover) and (pointer: fine) { .btn-danger[data-confirm]:hover { filter: none; background: var(--state-hover); } }
@@ -234,6 +232,8 @@ details[open] > summary::before { content: "▾ "; }
 .btn-quiet:disabled { color: var(--ink-3); cursor: default; }
 /* End of the buttons copied from the app. script/home-sync-check.mjs
    compares the block above with application.css's. */
+/* Latched: the pressed fill with a 3:1 edge, so it differs from its neighbours. */
+:is(.btn, .btn-quiet, .ui-key)[aria-pressed="true"] { background: var(--key-pressed); color: var(--key-pressed-ink); border-color: transparent; box-shadow: inset 0 0 0 1px var(--line-strong); }
 button.link { background: none; border: 0; padding: 0; color: var(--link); cursor: pointer; }
 button.link:hover { text-decoration: underline; }
 .icon-btn { background: none; border: 0; padding: 4px; color: var(--ink-2); cursor: pointer; border-radius: 50%; display: inline-flex; min-width: 28px; min-height: 28px; align-items: center; justify-content: center; transition: background-color var(--t-state) var(--ease-out); }
