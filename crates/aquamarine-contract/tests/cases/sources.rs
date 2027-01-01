@@ -37,6 +37,7 @@ pub const CASES: &[Case] = &[
     case("sources/one-reply", one_reply),
     case("sources/new-images", new_images),
     case("sources/disconnected", disconnected),
+    case("sources/disconnected-keeps-others", disconnected_keeps),
     case("sources/section-again", section_again),
     case("sources/told-records-listed", told_listed),
     case("sources/task-source", task_source),
@@ -786,6 +787,58 @@ fn disconnected(env: &Env) -> Outcome {
             "kept of Gmail {mail:?}, of GitHub {github:?}, of the linked issue {linear:?}"
         )),
     }
+}
+
+/// An item that two services reported stays known through the one that is
+/// left, and one that only the disconnected service reported comes up again.
+/// All of it stays while the member has the same service connected once more.
+fn disconnected_keeps(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    services.change(|w| {
+        w.comment("2026-12-23T10:30:00Z", "2026-12-23T10:30:40Z");
+        w.pulls.push(pull(13, "2026-12-23T10:30:00Z"));
+    });
+    let ws = enabled(env)?;
+    let mut servers = services.connect(&ws)?;
+    let morning = workflow(&ws, &servers, "Morning", "auto")?;
+    let (review, other) = ("Review the login", "Review the other");
+    let read = vec![
+        servers.pulls(),
+        servers.mail("t-ping"),
+        vec![adds(review, &[PULL]), adds(other, &[OTHER_PULL])],
+    ];
+    services.run(&ws, &morning, read)?;
+    let all = [review, other];
+    expect(&ws, "the first run", &[], &all)?;
+    let again = |servers: &Servers, after: &str, tasks: &[&str]| {
+        let morning = workflow(&ws, servers, after, "auto")?;
+        let adds = vec![
+            adds("Look at the login", &[PULL]),
+            adds("Look at the other", &[OTHER_PULL]),
+        ];
+        services.run(&ws, &morning, vec![servers.pulls(), adds])?;
+        expect(&ws, after, &[], tasks)
+    };
+    let reconnect = |servers: &mut Servers| {
+        ws.delete(&format!("/ai/servers/{}", servers.github))?
+            .ok()?;
+        servers.github = services.add(&ws, "GitHub", true, "github_search_pull_requests")?;
+        Ok::<(), String>(())
+    };
+
+    // One that the member added by GitHub's own address.
+    let second = services.add(&ws, "Work", false, "search_pull_requests")?;
+    env.exec(
+        sqlx::query("UPDATE remote_mcp_servers SET url = $2 WHERE id = $1")
+            .bind(second)
+            .bind("https://api.githubcopilot.com/mcp/"),
+    )?;
+    reconnect(&mut servers)?;
+    again(&servers, "one of two GitHub connections gone", &all)?;
+    ws.delete(&format!("/ai/servers/{second}"))?.ok()?;
+    reconnect(&mut servers)?;
+    let one_more = [review, other, "Look at the other"];
+    again(&servers, "GitHub gone", &one_more)
 }
 
 /// So do two workflows that each read one of the services, until something
