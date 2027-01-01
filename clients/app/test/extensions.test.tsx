@@ -3972,8 +3972,7 @@ describe("extension tabs", () => {
     const ranAt = new Date(Date.now() - 5 * 60_000).toISOString();
     // No Update now while a run is due, running or paused, so two runs never write the same pages.
     const states: [Record<string, unknown>, string | RegExp, string, string[], boolean][] = [
-      // "yesterday" when the test runs in the first five minutes of the day.
-      [{ last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } }, /^Last run (5 minutes ago|yesterday)$/, "true", ["turn_off"], true],
+      [{ last_run: { id: "r1", status: "done", at: ranAt, error: null, waiting: 0 } }, /^Last run 5 min ago$/, "true", ["turn_off"], true],
       [{ last_run: { id: "r1", status: "failed", at: ranAt, error: "The provider answered 401.", waiting: 0 } }, "Last update failed: The provider answered 401.", "true", ["turn_off"], true],
       [{ due: true }, "Runs the next time the app is open.", "true", ["turn_off"], false],
       [{ last_run: { id: "r1", status: "running", at: ranAt, error: null, waiting: 0 } }, "Updating now.", "true", ["turn_off"], false],
@@ -4047,8 +4046,7 @@ describe("extension tabs", () => {
     Object.assign(workflow, { due: false, last_run: { id: "r1", status: "done", at: new Date(Date.now() - 5 * 60_000).toISOString(), error: null, waiting: 0 } });
 
     let view = await render();
-    // "yesterday" when the test runs in the first five minutes of the day.
-    expect(line(view)).toMatch(/^Changed 3 pages (5 minutes ago|yesterday)\. Undo Show changes$/);
+    expect(line(view)).toMatch(/^Changed 3 pages 5 min ago\. Undo Show changes$/);
     expect(dotted(view)).toEqual(["Health", "Sleep", "Work"]);
     expect(view.querySelector(".personal-dot")!.getAttribute("title")).toBe("Changed by the daily update");
 
@@ -4060,13 +4058,13 @@ describe("extension tabs", () => {
     expect(undone.toast?.text).toBe("Undid 2 of 3. Work was edited since.");
     expect(server.state.workflowRuns[workflow.id][0].actions.map((a: any) => a.status)).toEqual(["undone", "undone", "applied"]);
     view = await render();
-    expect(line(view)).toMatch(/^Changed 1 page (5 minutes ago|yesterday)\. Undo Show changes$/);
+    expect(line(view)).toMatch(/^Changed 1 page 5 min ago\. Undo Show changes$/);
     expect(dotted(view)).toEqual(["Work"]);
 
     delete server.state.workflowRuns[workflow.id][0].actions[2].undo_refused;
     expect((await host.viewAction("personal", "personal", "undo_run", {}, "")).toast?.text).toBe("Undid 1 change");
     view = await render();
-    expect(line(view)).toMatch(/^Last run (5 minutes ago|yesterday)$/);
+    expect(line(view)).toMatch(/^Last run 5 min ago$/);
     expect(dotted(view)).toEqual([]);
   });
 

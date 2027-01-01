@@ -89,7 +89,7 @@
     { "name": "ui.raw", "args": "text", "description": "Marks `text` as markup that `ui.html` puts in as it is. Only for markup the extension wrote or escaped itself." },
     { "name": "ui.escape", "args": "text", "description": "`text` with `&`, `<`, `>`, `\"` and `'` escaped, for markup written by hand." },
     { "name": "ui.confirm", "args": "{ label, action, value, message, body, confirm, danger, small }", "description": "A button that asks first, in the app's own dialog, then calls `action`." },
-    { "name": "ui.date", "args": "value, { relative }", "description": "A `<time>` for an ISO date or time, or `--MM-DD` for a day with no year: \"5 Nov\" in the workspace's date format, or \"in 3 days\" with `relative`, with the full date on hover." },
+    { "name": "ui.date", "args": "value, { relative, weekday }", "description": "A `<time>` for an ISO date or time, or `--MM-DD` for a day with no year: \"5 Nov\" in the workspace's date format, \"5 min ago\" or \"in 3 days\" with `relative`, or \"Tue 5\" with `weekday`, for a due date, with the full date on hover." },
     { "name": "ui.stats", "args": "[{ label, value, hint }]", "description": "A row of number tiles." },
     { "name": "ui.progress", "args": "value, max, { label, text }", "description": "A progress bar with \"value / max\" or `text` beside it." },
     { "name": "ui.checklist", "args": "items, { action, label(item), checked(item), value(item) }", "description": "Checkboxes that call `action(name, { value, item })` when ticked or unticked." },

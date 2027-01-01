@@ -94,18 +94,24 @@ function parseDate(value) {
   return Number.isNaN(date.getTime()) ? null : { date, kind: "time" };
 }
 
+const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+const daysFrom = (now, date) => Math.round((startOfDay(date) - startOfDay(now)) / 86_400_000);
+
+// "in 3 days", or an age in the words of fmtRelative (format.ts). Null for
+// one past that is over a day old, which shows its date.
 function relative(date, dayOnly, now) {
   const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
-  const startOf = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.round((startOf(date) - startOf(now)) / 86_400_000);
-  if (!dayOnly && days === 0) {
-    const minutes = Math.round((date.getTime() - now.getTime()) / 60_000);
-    if (Math.abs(minutes) < 60) return rtf.format(minutes, "minute");
-    return rtf.format(Math.round(minutes / 60), "hour");
+  const days = daysFrom(now, date);
+  const minutes = Math.round((date.getTime() - now.getTime()) / 60_000);
+  if (dayOnly ? days < 0 : minutes <= 0) {
+    const ago = -minutes;
+    if (dayOnly || Math.round(ago / 60) >= 24) return null;
+    return ago < 1 ? "just now" : ago < 60 ? `${ago} min ago` : `${Math.round(ago / 60)} h ago`;
   }
-  if (Math.abs(days) < 7) return rtf.format(days, "day");
-  if (Math.abs(days) < 30) return rtf.format(Math.round(days / 7), "week");
-  if (Math.abs(days) < 365) return rtf.format(Math.round(days / 30), "month");
+  if (!dayOnly && days === 0) return minutes < 60 ? rtf.format(minutes, "minute") : rtf.format(Math.round(minutes / 60), "hour");
+  if (days < 7) return rtf.format(days, "day");
+  if (days < 30) return rtf.format(Math.round(days / 7), "week");
+  if (days < 365) return rtf.format(Math.round(days / 30), "month");
   return rtf.format(Math.round(days / 365), "year");
 }
 
@@ -117,7 +123,14 @@ const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const dayMonth = (d) => `${d.getDate()} ${MONTHS[d.getMonth()]}`;
 const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
-export function formatDate(value, { relative: rel = false } = {}) {
+// A day as fmtDay (format.ts) words it in a due date: "today", "Tue 5" within
+// six days, then "Sat 12 Dec".
+function nearDay(date, now) {
+  const days = daysFrom(now, date);
+  return { "-1": "yesterday", 0: "today", 1: "tomorrow" }[days] ?? (Math.abs(days) <= 6 ? `${DAYS[date.getDay()]} ${date.getDate()}` : null);
+}
+
+export function formatDate(value, { relative: rel = false, weekday = false } = {}) {
   const parsed = parseDate(value);
   if (!parsed) return new Html("");
   const { date, kind } = parsed;
@@ -127,8 +140,13 @@ export function formatDate(value, { relative: rel = false } = {}) {
   const time = kind === "time" ? ` ${clock(date)}` : "";
   const full = kind === "yearless" ? dayMonth(date) : `${DAYS[date.getDay()]} ${dayMonth(date)} ${date.getFullYear()}${time}`;
   const year = kind !== "yearless" && date.getFullYear() !== now.getFullYear() ? ` ${date.getFullYear()}` : "";
-  const shown = rel && kind !== "yearless" ? relative(date, kind === "day", now) : `${dayMonth(date)}${year}${time}`;
-  return html`<time class="ext-time" datetime="${iso}" title="${full}" data-date="${kind}"${raw(attr("data-relative", rel && kind !== "yearless"))}>${shown}</time>`;
+  const words = rel && kind !== "yearless" ? relative(date, kind === "day", now) : null;
+  // The app reads `data-weekday` to write the day again: "near" as a due
+  // date, "date" as an age of over a day.
+  const day = words != null || kind === "yearless" ? null : rel ? "date" : weekday ? "near" : null;
+  const withDay = `${DAYS[date.getDay()]} ${dayMonth(date)}${year}`;
+  const shown = words ?? (day === "date" ? withDay : day === "near" ? `${nearDay(date, now) ?? withDay}${time}` : `${dayMonth(date)}${year}${time}`);
+  return html`<time class="ext-time" datetime="${iso}" title="${full}" data-date="${kind}"${raw(attr("data-relative", words != null) + attr("data-weekday", day))}>${shown}</time>`;
 }
 
 // Forms ------------------------------------------------------------------------
