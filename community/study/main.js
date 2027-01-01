@@ -364,23 +364,52 @@ async function syncTask(a, wanted, undo) {
   return changedFields(d, { ...dates, task_scored: scored || null, done: done || null });
 }
 
-async function syncEvent(a, wanted, undo) {
+const timeOf = (e) => `${new Date(e.starts_at).toISOString()}/${new Date(e.ends_at).toISOString()}`;
+
+// The due date, time and length that put an assessment where its event is.
+function movedTo(event, d, zone) {
+  const start = new Date(event.starts_at);
+  const p = zoneParts(start, zone || undefined);
+  const minutes = Math.round((Date.parse(event.ends_at) - start.getTime()) / 60_000);
+  return {
+    due: dayIn(start, zone),
+    at: `${String(p.hour).padStart(2, "0")}:${String(p.minute).padStart(2, "0")}`,
+    // A length the record can't hold is left as it was.
+    ...(minutes >= 5 && minutes <= 600 && minutes !== (d.minutes ?? DEFAULT_MINUTES) && { minutes })
+  };
+}
+
+// `event_time` is the time the event had at the last pass, and `event_seen`
+// when the event was last changed then. An event that differs was moved in the
+// Calendar if it was changed after that. Otherwise it is an old copy, which is
+// all a device can read offline.
+async function syncEvent(a, course, zone, undo) {
+  const d = a.data;
+  let wanted = wantedEvent(a, course, zone);
   const events = await aquamarine.calendar.list({ record_id: a.id }).catch(() => null);
   // Unread is not none: making one here would add another at every pass.
   if (!events) return {};
-  const mine = events.find((e) => e.id === a.data.event_id) || events[0] || null;
+  let mine = events.find((e) => e.id === d.event_id) || events[0] || null;
   for (const extra of events) if (extra !== mine) await aquamarine.calendar.delete(extra.id).catch(() => {});
   if (!wanted) {
     if (mine) await aquamarine.calendar.delete(mine.id).catch(() => {});
-    return a.data.event_id ? { event_id: null } : {};
+    return changedFields(d, { event_id: null, event_time: null, event_seen: null });
   }
+  let moved = {};
   if (!mine) {
-    const made = await aquamarine.calendar.create(wanted);
-    undo.push(() => aquamarine.calendar.delete(made.id));
-    return { event_id: made.id };
+    mine = await aquamarine.calendar.create(wanted);
+    const { id } = mine;
+    undo.push(() => aquamarine.calendar.delete(id));
+  } else {
+    if (d.event_time === timeOf(wanted) && timeOf(mine) !== d.event_time && !mine.all_day && Date.parse(mine.updated_at) > Date.parse(d.event_seen)) {
+      moved = movedTo(mine, d, zone);
+      wanted = wantedEvent({ ...a, data: { ...d, ...moved } }, course, zone);
+    }
+    if (!sameEvent(mine, wanted)) mine = await aquamarine.calendar.update(mine.id, wanted);
   }
-  if (!sameEvent(mine, wanted)) await aquamarine.calendar.update(mine.id, wanted);
-  return mine.id === a.data.event_id ? {} : { event_id: mine.id };
+  const time = timeOf(wanted);
+  const seen = d.event_time === time && d.event_seen || mine.updated_at || null;
+  return changedFields(d, { ...moved, event_id: mine.id, event_time: time, event_seen: seen });
 }
 
 let running = null;
@@ -419,10 +448,14 @@ async function syncAssessment(a, course, zone) {
   // Deletes each task and event made here.
   const undo = [];
   try {
-    const patch = { ...(await syncTask(a, wantedTask(a, course), undo)), ...(await syncEvent(a, wantedEvent(a, course, zone), undo)) };
-    // A due date saved since the record was read wins. The note in `task_due`
-    // makes the next pass move the task to it.
-    if ("due" in patch && (await getOrNull(ASSESSMENTS, a.id))?.data.due !== a.data.due) delete patch.due;
+    const patch = { ...(await syncTask(a, wantedTask(a, course), undo)), ...(await syncEvent(a, course, zone, undo)) };
+    // A date or time saved since the record was read wins. The note in
+    // `task_due` or `event_time` makes the next pass move the task or event to it.
+    const taken = ["due", "at", "minutes"].filter((key) => key in patch);
+    if (taken.length) {
+      const saved = (await getOrNull(ASSESSMENTS, a.id))?.data;
+      if (taken.some((key) => saved?.[key] !== a.data[key])) for (const key of taken) delete patch[key];
+    }
     if (Object.keys(patch).length) await aquamarine.records.update(ASSESSMENTS, a.id, patch);
   } catch (e) {
     if (await getOrNull(ASSESSMENTS, a.id)) throw e;

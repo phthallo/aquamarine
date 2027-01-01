@@ -1,7 +1,7 @@
 {
   "id": "study",
   "name": "Study",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "minAppVersion": "0.1.11",
   "description": "A Study tab with your courses and your flashcards: each deadline as a task and each timed exam on your calendar, the score you need for your target grade, and cards from lines in your notes written as question :: answer, or pasted from an Anki export, reviewed on a spaced schedule (FSRS).",
   "capture": "An assessment, exam or assignment for a course, with its due date and weight: add it with study_assessments_add, or record a mark with study_assessments_update.",
@@ -49,6 +49,8 @@
           "task_scored": { "type": "boolean", "readOnly": true, "x-input": "hidden", "description": "Kept by the app. Leave unset." },
           "done": { "type": "boolean", "readOnly": true, "x-input": "hidden", "description": "Kept by the app: whether its task is finished. Leave unset." },
           "event_id": { "type": "string", "x-ref": "event", "maxLength": 64, "readOnly": true, "x-input": "hidden", "description": "Kept by the app. Leave unset." },
+          "event_time": { "type": "string", "maxLength": 64, "readOnly": true, "x-input": "hidden", "description": "Kept by the app. Leave unset." },
+          "event_seen": { "type": "string", "maxLength": 40, "readOnly": true, "x-input": "hidden", "description": "Kept by the app. Leave unset." },
           "session_ids": { "type": "array", "x-ref": "task", "maxItems": 20, "items": { "type": "string", "maxLength": 64 }, "readOnly": true, "x-input": "hidden", "description": "Kept by the app: its study session tasks. Leave unset." }
         }
       }
