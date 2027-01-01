@@ -9,8 +9,8 @@ import { fakeServer, memoryStorage } from "./fake_server.js";
 const TODAY = "2026-12-24";
 const item = (id: string, changes: Partial<AiRecordItem> = {}): AiRecordItem => ({ kind: "task", id, title: id, when: null, all_day: true, status: "inbox", ...changes });
 
-async function show(items: AiRecordItem[], tasks: Record<string, unknown>[] = []) {
-  const server = fakeServer({ today: TODAY, tasks });
+async function show(items: AiRecordItem[], tasks: Record<string, unknown>[] = [], events: Record<string, unknown>[] = []) {
+  const server = fakeServer({ today: TODAY, tasks, events });
   const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: server.fetch });
   await store.refresh();
   const nav = { go: vi.fn(), task: vi.fn(), page: vi.fn() };
@@ -53,5 +53,15 @@ describe("records under an answer", () => {
     expect(rows()[0]).toBe("Send pack | today");
     expect(rows()[1]).toMatch(/^Book hall/);
     expect(document.body.textContent).not.toContain("Overdue");
+  });
+
+  it("reads the title of an event that the server no longer keeps, near or far, from the event", async () => {
+    const event = (id: string, day: string, title: string | null) => ({ id, title, locked: title === null, starts_at: `${day}T10:00:00Z`, ends_at: `${day}T11:00:00Z`, all_day: false, tags: [] });
+    await show(
+      ["e1", "e2", "e3", "gone"].map((id) => item(id, { kind: "event", title: null, when: TODAY })),
+      [],
+      [event("e1", TODAY, "Kickoff call"), event("e2", "2027-06-01", "Camp"), event("e3", TODAY, null)],
+    );
+    await vi.waitFor(() => expect(rows()).toEqual(["Kickoff call | today", "Camp | today", "Untitled | today", "Untitled | today"]));
   });
 });
