@@ -28,7 +28,7 @@ import { joinSame } from "../../src/saved_join";
 import { forgetTexts, keepTexts } from "../../src/saved_offline";
 import { oneForSaved } from "../../src/saved_search";
 import { answerLinks } from "../../src/saved_consent";
-import { undoLast } from "../../src/notify";
+import { clearUndo, undoLast } from "../../src/notify";
 
 vi.mock("../../src/platform.js", () => ({ openExternal: vi.fn(), localFs: () => null, inTauri: () => false, clientKind: () => "web" }));
 
@@ -487,6 +487,19 @@ describe("a file in Saved", () => {
     await undoLast();
     expect(await w.items()).toEqual([]);
     expect(w.store.attachments.find(CHART)).toBeTruthy();
+  });
+
+  it("stays on Undo, with its note, once the note was written in", async () => {
+    const w = await workspace();
+    await w.store.attachments.importFiles([{ name: CHART, file: pdf() }]);
+    await saveFile(w.store, CHART);
+    await w.settled();
+    const note = await w.note();
+    await w.store.updatePage(note!.id, { body: `${note!.body}Ask about page 3.\n` });
+    await undoLast();
+    expect(await w.item()).toMatchObject({ title: CHART });
+    expect((await w.note())!.archived_at).toBeFalsy();
+    clearUndo();
   });
 
   it("comes from the app's picker, which opens only after a press, and closing it saves nothing", async () => {
