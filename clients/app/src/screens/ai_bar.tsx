@@ -23,6 +23,7 @@ import { Choices, ResultList } from "~/ui/result-row";
 import { NARROW, useMedia } from "~/ui/responsive";
 import { dismissQuestion, todayOf } from "../needs";
 import { attempt } from "../notify";
+import { withoutRepeats } from "../repeated";
 import { saysDay, type RefKey } from "../ai_refs";
 import { placedViews } from "../extensions/placed";
 import { ActionArgs, askedLine, hasDetails, isTask, taskText } from "./ai_args";
@@ -500,14 +501,22 @@ export function Answer(props: { store: Store; nav: Navigate; route: () => string
     if (list.some((b) => b.type === "proposals")) list = list.filter((b) => b.type !== "sources" || b.notes.length || b.web);
     return list.filter((b) => b.type !== "journal" && !props.skip?.(b));
   };
+  // A text without the sentences that its rows say already. What was left out
+  // stays so once the changes are decided and the rows read otherwise.
+  let left: { from: string; text: string } | undefined;
+  const beyond = (text: string) => {
+    const from = `${props.run.id} ${props.run.status} ${props.run.actions.length} ${text}`;
+    if (left?.from !== from) left = { from, text: withoutRepeats(props.store, text, props.run.actions.filter((a) => !isDraftAction(a) && !isSentNotification(a)), props.run.status === "running") };
+    return left.text;
+  };
   const phone = useMedia(NARROW);
   const tight = () => props.latest && (!!props.narrow || phone()) && blocks().some((b) => b.type === "actions");
   return (
     <Index each={blocks()}>{(block) => (
       <Switch fallback={
-        <Show when={typeof (block() as { text?: unknown }).text === "string" && (block() as { text: string }).text}>{(text) => <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} whole={!!props.whole} />}</Show>
+        <Show when={block().type !== "text" && typeof (block() as { text?: unknown }).text === "string" && (block() as { text: string }).text}>{(text) => <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} whole={!!props.whole} />}</Show>
       }>
-        <Match when={block().type === "text" && (block() as { text: string }).text}>{(text) => (
+        <Match when={block().type === "text" && beyond((block() as { text: string }).text)}>{(text) => (
           <>
             <Reply text={text()} brief={!!props.brief && props.run.actions.length > 0} whole={!!props.whole} tight={tight()} />
             <ToCanvas store={props.store} route={props.route} run={props.run} block={blockIndex(props.run, block())} text={text()} />
