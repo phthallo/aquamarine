@@ -185,6 +185,23 @@ type Choice = NonNullable<ReadSheet["choice"]>;
 type Picks = (part: string, value: string | number, arrow?: boolean) => void;
 const leaves = (e: FocusEvent & { currentTarget: HTMLElement }) => !e.currentTarget.contains(e.relatedTarget as Node | null);
 
+// An event that the calendar has then. A box too narrow for its name is empty,
+// and the name stands under the bar with its hours.
+function BusyBox(props: { title: string; hours: string; style: JSX.CSSProperties }) {
+  const [cut, setCut] = createSignal(false);
+  const ref = (box: HTMLElement) => {
+    if (typeof ResizeObserver !== "function") return;
+    // The words keep their width while they are hidden.
+    const observer = new ResizeObserver(() => setCut(box.scrollWidth > box.clientWidth));
+    observer.observe(box);
+    onCleanup(() => observer.disconnect());
+  };
+  return <>
+    <span class="asheet-busy" data-cut={cut() ? "" : undefined} ref={ref} title={props.title} style={props.style}><span>{props.title}</span></span>
+    <Show when={cut()}><span class="asheet-under">{props.title}, {props.hours}</span></Show>
+  </>;
+}
+
 // The days or times as rows on one time axis, with what the calendar has then.
 function Days(props: { store: Store; choice: Choice; sheet: AnswerSheet; read: ReadSheet; can: boolean; pick: (id: string, arrow: boolean) => void; left: () => void }) {
   const store = useStore(props.store);
@@ -203,6 +220,7 @@ function Days(props: { store: Store; choice: Choice; sheet: AnswerSheet; read: R
   const picked = () => chosen(props.sheet, props.read);
   const gone = (o: SheetOption) => (now(), passed(store(), o));
   const clock = (time: string) => fmtTimeOfDay(time, store().timeFormat);
+  const span = (b: { from: number; to: number }) => `${clock(hour(Math.round(b.from)))} – ${clock(hour(Math.round(b.to) % 1440))}`;
   const hours = (o: SheetOption) => (o.from ? `${clock(o.from)} – ${clock(o.to!)}` : "");
   const name = (o: SheetOption) => {
     const [from, to] = spanOf(o) ?? [axis().from, axis().to];
@@ -210,7 +228,7 @@ function Days(props: { store: Store; choice: Choice; sheet: AnswerSheet; read: R
     return [
       localDay(o.date).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }),
       hours(o) && `${label ? `${label} ` : ""}${hours(o)}`,
-      ...busy().get(o.date)!.filter((b) => b.allDay || (b.to > Math.min(from, axis().from) && b.from < Math.max(to, axis().to))).map((b) => (b.allDay ? `${b.title}, all day` : `${b.title} ${clock(hour(Math.round(b.from)))} – ${clock(hour(Math.round(b.to) % 1440))}`)),
+      ...busy().get(o.date)!.filter((b) => b.allDay || (b.to > Math.min(from, axis().from) && b.from < Math.max(to, axis().to))).map((b) => (b.allDay ? `${b.title}, all day` : `${b.title} ${span(b)}`)),
       gone(o) && "passed"
     ].filter(Boolean).join(", ");
   };
@@ -230,8 +248,8 @@ function Days(props: { store: Store; choice: Choice; sheet: AnswerSheet; read: R
             <span class="asheet-date"><span class="asheet-dot" aria-hidden="true" />{fmtDate(localDay(option().date))}</span>
             <span class="asheet-track">
               <Show when={spanOf(option())}>{(span) => <span class="asheet-bar" style={place(...span())}>{props.choice.label || hours(option())}</span>}</Show>
-              <For each={busy().get(option().date)!.filter((b) => !b.allDay && b.to > axis().from && b.from < axis().to)}>{(b) => <span class="asheet-busy" title={b.title} style={place(b.from, b.to)}>{b.title}</span>}</For>
-              <For each={busy().get(option().date)!.filter((b) => b.allDay)}>{(b) => <span class="asheet-allday">{b.title}</span>}</For>
+              <For each={busy().get(option().date)!.filter((b) => b.allDay)}>{(b) => <span class="asheet-under">{b.title}</span>}</For>
+              <For each={busy().get(option().date)!.filter((b) => !b.allDay && b.to > axis().from && b.from < axis().to)}>{(b) => <BusyBox title={b.title} hours={span(b)} style={place(b.from, b.to)} />}</For>
             </span>
           </button>
         )}</Index>
