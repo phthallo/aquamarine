@@ -13,6 +13,11 @@
   .gate.with-picture .person-picture > * { flex: none; }
   .gate.with-picture .person-picture > .pp-memory { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 }
+/* A narrower step leaves the picture room for its week and a name on one line. */
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  .gate.with-band.with-picture { grid-template-columns: minmax(0, 1fr) minmax(360px, 420px); }
+  .gate.with-picture > .gate-band { padding-inline: 24px; }
+}
 @media (max-width: 767.98px) {
   .gate.with-picture { display: block; overflow-y: auto; }
   /* As in gate.css: what scrolls up stops at the status bar. */
@@ -83,6 +88,7 @@
 .pp-col { position: relative; height: 118px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; }
 .pp-col > i { position: absolute; left: 2px; right: 2px; border-radius: 2px; transform-origin: top center; }
 .pp-band { background: var(--surface-2); }
+:root[data-eink="on"] .pp-band { background: var(--ink); opacity: 0.25; }
 .pp-block { background: var(--c); }
 .pp-allday { display: flex; flex-direction: column; gap: 2px; min-height: 6px; }
 .pp-allday > i { height: 6px; border-radius: 2px; background: var(--c); }
