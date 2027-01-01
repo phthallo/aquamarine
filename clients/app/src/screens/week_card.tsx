@@ -6,9 +6,10 @@ import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
 import { WidgetEmpty, WidgetHeading } from "~/ui/widget";
 import { LoadState } from "./load_state";
-import { fmtDay, fmtDayMonth, fmtMinutes, fmtSecondsShort, fmtWeekday, isoDate, localDay } from "../format";
+import { fmtDay, fmtDayMonth, fmtMinutes, fmtSecondsShort, fmtWeekday, localDay } from "../format";
 import { todayOf } from "../needs";
 import { Facts } from "~/ui/facts";
+import { dayOf } from "../zone";
 
 // A week's focus time, finished tasks and routine runs. `detailed: false`
 // leaves out the bars and tables, for a small tile.
@@ -91,7 +92,7 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
                 <table>
                   <tbody>
                     <For each={r().routine_runs}>{(run) => (
-                      <tr><td>{run.icon} {run.name}</td><td>{fmtDay(isoDate(new Date(run.finished_at)), today())}</td><td class="muted">{fmtSecondsShort(run.actual_seconds)}</td></tr>
+                      <tr><td>{run.icon} {run.name}</td><td>{fmtDay(dayOf(new Date(run.finished_at), store().timezone), today())}</td><td class="muted">{fmtSecondsShort(run.actual_seconds)}</td></tr>
                     )}</For>
                   </tbody>
                 </table>

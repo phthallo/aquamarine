@@ -9,7 +9,7 @@ import type { SavedView, ViewItem, ViewSource } from "../views/generic/types";
 import { signalPer } from "../signal_per";
 import { useStore } from "../solid";
 import { attempt, errorText, finishTask } from "../notify";
-import { fmtDate } from "../format";
+import { fmtDate, workspaceDate } from "../format";
 import { isClosed } from "../task_status";
 import { openBlockers } from "../views/task_meta";
 import { SETTLE_MS } from "../views/task_day";
@@ -118,7 +118,7 @@ export function ListRows(props: { host: ListHost; kind: ViewSource["kind"]; sour
     queueMicrotask(() => root.querySelectorAll<HTMLElement>("[role=listitem]")[at]?.querySelector<HTMLElement>("button")?.focus());
   };
   const today = () => store().today?.date;
-  const edited = (item: ViewItem) => (item.values.edited ? fmtDate(new Date(String(item.values.edited))) : undefined);
+  const edited = (item: ViewItem) => (item.values.edited ? fmtDate(workspaceDate(String(item.values.edited))) : undefined);
   const open = (item: ViewItem) => props.source.open(item);
 
   const Line = (p: { children: JSX.Element }) => <div class="empty empty-line" role="status">{p.children}</div>;

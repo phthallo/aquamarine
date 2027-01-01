@@ -4,7 +4,7 @@
 // the event's wall clock.
 import { createEffect, createSignal, Show, type JSX } from "solid-js";
 import { addDays } from "../calendar";
-import { fmtDate, fmtFullDate } from "../format";
+import { fmtDate, fmtFullDate, workspaceToday } from "../format";
 import { X } from "lucide-solid";
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -82,7 +82,7 @@ export function DateButton(props: { id: string; label: string; value: string; on
     const [y, m, d] = props.value.split("-").map(Number);
     // The year only when it is not this one, so a date and time fit one line in the task dialog.
     const date = new Date(y, m - 1, d);
-    return y === new Date().getFullYear() ? fmtDate(date) : fmtFullDate(date);
+    return y === Number(workspaceToday().slice(0, 4)) ? fmtDate(date) : fmtFullDate(date);
   };
   const [typing, setTyping] = createSignal(false);
   return (

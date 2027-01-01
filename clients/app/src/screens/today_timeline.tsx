@@ -14,7 +14,7 @@ import { movedEvent, pendingEvent, pendingTask } from "../ai_session";
 import { eventTimes, workspaceTime } from "../event_times";
 import { marks } from "./ai_marks";
 import { Decide, TimePassed } from "../ui/proposal-row";
-import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, fmtTimeOfDay, fmtTimeSpan, fmtWeekday, isoDate, localDay } from "../format";
+import { fmtDate, fmtDay, fmtMinutes, fmtSecondsShort, fmtTime, fmtTimeOfDay, fmtTimeSpan, fmtWeekday, localDay, workspaceToday } from "../format";
 import { addDays } from "../calendar";
 import { allDayDays, dayOf, instant, validTimezone, wallClock } from "../zone";
 import { draggable } from "../dnd";
@@ -189,7 +189,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
   const store = useStore(props.store);
   const [offset, setOffset] = createSignal(0);
   const today = () => store().today?.date;
-  const date = () => (today() ? addDays(today()!, offset()) : isoDate(new Date()));
+  const date = () => (today() ? addDays(today()!, offset()) : workspaceToday());
   const isToday = () => offset() === 0;
   const draft = keptDraft(props.store, () => props.store.keptKey(isToday() ? "draft" : `draft ${date()}`));
   const title = () => offset() === 0 ? "Today" : offset() === -1 ? "Yesterday" : offset() === 1 ? "Tomorrow" : WEEKDAYS[localDay(date()).getDay()];

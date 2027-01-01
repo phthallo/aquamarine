@@ -2,13 +2,14 @@ import { createEffect, createSignal, For, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { AiAction, AiConversation, AiRun } from "../../types";
 import { attempt, noticePartly } from "../../notify";
-import { fmtDate, fmtTime } from "../../format";
+import { fmtDate, fmtTime, isoDate, workspaceDate, workspaceToday } from "../../format";
 import { confirm } from "../confirm";
 import { AiRunView } from "../ai_bar";
 import { LoadState, MoreMenu, PAGE_SIZE, useLoad, usePaging } from "./row";
 import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { Facts } from "~/ui/facts";
 import { SearchField } from "~/ui/search-field";
+import { addDays } from "../../calendar";
 
 // Past this many conversations, a search box filters them by what was asked.
 const SEARCH_FROM = 10;
@@ -85,12 +86,8 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
   }
   // A row's day shows once, as a heading above the first row of that day.
   const day = (at: string) => {
-    const date = new Date(at);
-    const today = new Date();
-    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
-    if (date.toDateString() === today.toDateString()) return "Today";
-    if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
-    return fmtDate(date);
+    const date = workspaceDate(at), day = isoDate(date), today = workspaceToday();
+    return day === today ? "Today" : day === addDays(today, -1) ? "Yesterday" : fmtDate(date);
   };
   const facts = (c: AiConversation) => {
     const counts = c.outcomes ?? {};

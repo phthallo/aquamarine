@@ -11,7 +11,7 @@ import { openEvent, openRecord } from "../../screens/open_reference";
 import { filterClock, filterTasks, ownedTasks, tagNames } from "../task_filters";
 import { taskDay } from "../task_day";
 import { applyMove, type Patch } from "../task_views";
-import { isoDate, noteTitle } from "../../format";
+import { isoDate, noteTitle, workspaceToday } from "../../format";
 import { fieldsOf } from "./model.js";
 import { filterItems } from "./view_items";
 import { OWN_FIELDS } from "./fields";
@@ -200,7 +200,7 @@ function noteSource(nav: Nav, s: Accessor<Store>, view: Accessor<SavedView>): So
 function eventSource(store: Store, nav: Nav, view: Accessor<SavedView>, from: Accessor<string | null>): Source {
   const fields = OWN_FIELDS.events;
   const range = () => {
-    const first = from() || isoDate(new Date());
+    const first = from() || workspaceToday();
     const d = new Date(`${first}T00:00:00`);
     d.setDate(d.getDate() + EVENT_DAYS - 1);
     return [first, isoDate(d)] as const;

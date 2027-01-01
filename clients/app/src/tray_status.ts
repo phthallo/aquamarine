@@ -3,6 +3,7 @@ import type { CalendarEvent, Task } from "./types";
 import { inTauri, inTauriMobile } from "./platform";
 import { isClosed } from "./task_status";
 import { timesOf } from "./task_times";
+import { dayOf, instant } from "./zone";
 
 const MINUTE = 60_000;
 // Further off than this the time is shown, not how long until it.
@@ -47,8 +48,7 @@ export function watchTrayStatus(store: Store): () => void {
   let last: string | null = null;
   const update = () => {
     const today = store.today;
-    const end = new Date();
-    end.setHours(24, 0, 0, 0);
+    const end = instant(dayOf(new Date(), store.timezone), 24, 0, store.timezone);
     const text = today ? trayStatus(Date.now(), today.events || [], store.tasks.values(), (iso) => store.clock(iso), end.getTime()) : "";
     if (text === last) return;
     last = text;

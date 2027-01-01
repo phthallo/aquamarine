@@ -28,6 +28,7 @@ import { ProjectName } from "../views/task_meta_line";
 import { pickRecord } from "./widgets";
 import { taskEditor, withCompletion } from "./task_editor";
 import { Facts } from "~/ui/facts";
+import { dayOf } from "../zone";
 import "../styles/later/focus_screen.css";
 
 const EXTEND_STEPS = [5, 10, 15, 30, 60, 120];
@@ -192,7 +193,7 @@ export function Focus(props: { store: Store; nav: Pick<Nav, "go">; id?: string |
     const open = store().openTasks.filter((x) => x.id !== current && !x.parent_id).flatMap((x) => (x.scheduled_at ? timesOf(x) : x)).filter((x) => !isClosed(x));
     const blocks = open
       .map((x) => ({ task: x, block: taskBlock(x) }))
-      .filter((x): x is { task: Task; block: { start: number; end: number } } => !!x.block && x.block.end > t && new Date(x.block.start).toDateString() === new Date(t).toDateString())
+      .filter((x): x is { task: Task; block: { start: number; end: number } } => !!x.block && x.block.end > t && dayOf(new Date(x.block.start), store().timezone) === dayOf(new Date(t), store().timezone))
       .sort((a, b) => a.block.start - b.block.start)
       .map((x) => x.task)
       .filter((x, i, all) => all.findIndex((o) => o.id === x.id) === i);

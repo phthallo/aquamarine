@@ -33,7 +33,7 @@ import { fitTables } from "../table_fit";
 import { showDrawings } from "../drawing/show";
 import { parseCanvas, type FileNode } from "../canvas/model";
 import { LoadState } from "./load_state";
-import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate, noteTitle } from "../format";
+import { editedAt, fmtDate, fmtFullDate, fmtRelative, isoDate, noteTitle, workspaceToday } from "../format";
 import { tagChipClass } from "../views/task_day";
 import { PageTree, type TreeHandle } from "./page_tree";
 import { PathLine } from "./path_crumbs";
@@ -1340,7 +1340,7 @@ function NoteMenu(props: { store: Store; pageId: string; onWriting?: (() => void
   const pausedFor = () => {
     const model = aiNoteKind(props.pageId);
     if (model) return model;
-    const kind = noteContext({ title: props.title, body: props.body, today: isoDate(new Date()) }).kind;
+    const kind = noteContext({ title: props.title, body: props.body, today: workspaceToday() }).kind;
     if (!kind) return null;
     const k: Kind = KINDS[kind];
     return (k.score ?? 0) < QUIET_BELOW ? k.label : null;
@@ -1682,7 +1682,7 @@ function propDate(value: string) {
   const ymd = value.trim().replace(/^["']|["']$/g, "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!ymd) return value;
   const d = new Date(+ymd[1], +ymd[2] - 1, +ymd[3]);
-  return d.getFullYear() === new Date().getFullYear() ? fmtDate(d) : fmtFullDate(d);
+  return ymd[1] === workspaceToday().slice(0, 4) ? fmtDate(d) : fmtFullDate(d);
 }
 
 function Reader(props: { store: Store; nav: PageNav; pageId: string | null; body: string; proseRef: (el: HTMLElement | null) => void; onEdit: () => void; openLink: (link: { wiki?: string; href?: string; text?: string }) => void; openFile: (name: string) => void; ink: { target: Target; tool: () => MouseTool; setTool: (tool: MouseTool) => void } | null }) {

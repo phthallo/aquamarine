@@ -7,10 +7,11 @@ import type { Nav } from "./shell";
 import { useStore } from "../solid";
 import { render } from "../markdown_render";
 import { proseDates } from "../note_dates";
-import { fmtDay, fmtTime, isoDate, noteTitle, parseTime } from "../format";
+import { fmtDay, fmtTime, noteTitle, parseTime } from "../format";
 import { Button } from "~/ui/button";
 import { todayOf } from "../needs";
 import { openRecord } from "./open_reference";
+import { dayOf } from "../zone";
 
 type Navigate = Pick<Nav, "go" | "task" | "page">;
 
@@ -76,7 +77,8 @@ export function savedWhen(store: Store, kind: string, id: unknown) {
   const d = parseTime(at);
   if (!d) return "";
   const today = todayOf(store);
-  return isoDate(d) === today ? store.clock(at) : fmtDay(isoDate(d), today);
+  const day = dayOf(d, store.timezone);
+  return day === today ? store.clock(at) : fmtDay(day, today);
 }
 
 // The names that occur more than once.
@@ -96,7 +98,7 @@ function whenText(when: string | null, allDay: boolean, today: string, timeForma
   if (DAY.test(when)) return fmtDay(when, today);
   const at = parseTime(when);
   if (!at) return "";
-  const day = fmtDay(isoDate(at), today);
+  const day = fmtDay(dayOf(at, tz), today);
   return allDay ? day : `${day} ${fmtTime(when, timeFormat, tz)}`;
 }
 
