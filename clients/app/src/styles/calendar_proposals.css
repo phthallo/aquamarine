@@ -30,7 +30,7 @@
   :root[data-eink="on"] .col .block.proposed.ai-pending .open { width: 100%; }
 }
 :is(.block.ai-pending:has(> .open[aria-expanded="true"]), .allday:has(> .allday-more[aria-expanded="true"])) .ai-decide { visibility: hidden; }
-.proposed-event { display: grid; gap: 4px; width: max-content; max-width: 18rem; padding: 12px; font-size: var(--text-sm); }
+.proposed-event { display: grid; gap: 4px; width: max-content; max-width: 18rem; font-size: var(--text-sm); }
 .proposed-event p { margin: 0; overflow-wrap: anywhere; }
 .proposed-event .n { font-weight: 500; }
 .proposed-event .t { color: var(--ink-2); font-variant-numeric: tabular-nums; }

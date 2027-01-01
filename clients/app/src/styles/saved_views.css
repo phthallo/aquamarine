@@ -9,7 +9,7 @@
 .gview .late { color: var(--ink); font-weight: 600; }
 
 /* Display menu */
-.gview-display { width: min(300px, calc(100vw - 24px)); max-height: var(--kb-popper-content-available-height); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: calc(var(--space) * 1.5); padding: calc(var(--space) * 1.5); }
+.gview-display { width: min(300px, calc(100vw - 24px)); max-height: var(--kb-popper-content-available-height); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: calc(var(--space) * 1.5); }
 .gview-kinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
 .gview-kinds button { all: unset; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 52px; padding: 8px 4px; border-radius: var(--radius); color: var(--ink-2); font-size: var(--text-xs); cursor: pointer; }
 .gview-kinds button:hover { background: var(--surface); color: var(--ink); }
