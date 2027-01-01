@@ -69,6 +69,34 @@
 .graph-steps { display: flex; align-items: center; gap: 4px; }
 .graph-steps output { min-width: 5em; text-align: center; }
 
+/* The picture keeps the shape of its frame, so that a circle is round. */
+.simulation { display: grid; gap: 8px; margin-top: 8px; }
+.sim-picture { position: relative; width: min(100%, 300px * var(--shape)); aspect-ratio: var(--shape); margin: 0 auto; border-radius: var(--radius); background: color-mix(in srgb, var(--ink) 5%, transparent); overflow: hidden; user-select: none; }
+.sim-picture svg { display: block; width: 100%; height: 100%; }
+.sim-picture path { --colour: var(--ink); fill: none; stroke: var(--colour); stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.sim-picture path[data-fill] { fill: var(--colour); stroke: none; }
+.sim-picture path[data-colour="blue"] { --colour: var(--curve-0); }
+.sim-picture path[data-colour="amber"] { --colour: var(--curve-1); }
+.sim-picture path[data-colour="violet"] { --colour: var(--curve-2); }
+.sim-picture path[data-colour="green"] { --colour: var(--curve-3); }
+.sim-picture path[data-colour="grey"] { --colour: var(--line-strong); }
+.sim-picture span { position: absolute; translate: -50% -50%; padding: 1px 3px; border-radius: var(--radius-sm); background: var(--bg); white-space: nowrap; font-size: var(--text-xs); line-height: 1.2; }
+.sim-picture span[data-grey] { color: var(--ink-2); }
+/* What is dragged, over the shape itself, as large as a finger needs. */
+.sim-grip { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: grab; touch-action: none; }
+.sim-grip:active { cursor: grabbing; }
+.sim-grip:focus-visible { outline: 2px solid var(--focus); outline-offset: -6px; }
+.sim-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; gap: 4px 12px; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.sim-bar p { display: grid; align-content: center; min-height: var(--btn-h-sm); }
+.sim-bar p:last-child { text-align: end; }
+.sim-read { display: block; }
+.sim-bar b { font-weight: 600; white-space: nowrap; }
+.sim-play { display: grid; justify-items: center; gap: 4px; }
+.sim-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 8px 18px; }
+.sim-controls .graph-slider { margin-top: 0; }
+.sim-switch { display: flex; align-items: center; justify-content: space-between; align-self: start; gap: 12px; min-height: 28px; }
+.sim-switch label { font-size: inherit; }
+
 /* The labels have one column, as wide as the longest up to 40%. */
 .ai-drawing .entries { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 8px 14px; margin: 8px 0 0; padding: 0; list-style: none; }
 .entries li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
@@ -106,11 +134,20 @@
 
 @media (pointer: coarse) {
   .graph-slider input { height: 44px; }
+  .sim-bar p, .sim-switch { min-height: 44px; }
   .quiz-answers > .quiz-answer { min-height: 44px; }
-  .ai-drawing :is([data-variant], .quiz button, .drawing-stopped button) { min-height: 44px; }
+  .ai-drawing :is([data-variant], .quiz button, .drawing-stopped button, .sim-play button) { min-height: 44px; }
 }
 :root[data-eink="on"] :is(.diagram-item, .diagram-group) { border-color: #000; background: #fff; }
 :root[data-eink="on"] .diagram-group { border-width: 2px; }
 :root[data-eink="on"] .graph-curve { stroke-width: 3; }
+:root[data-eink="on"] .sim-picture { border: 1px solid #000; background: #fff; }
+/* Black there, the colours differ in how a shape is filled. */
+:root[data-eink="on"] .sim-picture path[data-fill] { stroke: #000; stroke-width: 1; }
+:root[data-eink="on"] .sim-picture path[data-fill][data-colour="amber"] { fill: #fff; }
+:root[data-eink="on"] .sim-picture path[data-fill][data-colour="green"] { fill: #bbb; }
+:root[data-eink="on"] .sim-picture path[data-fill][data-colour="violet"] { fill: #777; }
+:root[data-eink="on"] .sim-picture path[data-fill][data-colour="grey"] { fill: #ddd; }
+:root[data-eink="on"] .sim-controls { grid-template-columns: minmax(0, 1fr); }
 :root[data-eink="on"] .quiz-answers > .quiz-answer[data-mark="right"] { border-width: 3px; }
 :root[data-eink="on"] .quiz-answers > .quiz-answer:disabled { border-color: #000; color: #000; opacity: 1; }

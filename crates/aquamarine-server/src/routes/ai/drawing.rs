@@ -1,7 +1,8 @@
-//! `draw`: a diagram, a graph, a quiz, a timeline, a comparison or worked
-//! steps under the reply. The model gives the
+//! `draw`: a diagram, a graph, a quiz, a timeline, a comparison, worked
+//! steps or a simulation under the reply. The model gives the
 //! content only, one part a call; the app lays it out and draws it
-//! (`clients/app/src/screens/drawing.tsx`). A run keeps one `drawing` block
+//! (`clients/app/src/screens/drawing.tsx`). Of a simulation it gives the code
+//! too, which only the app runs (`clients/app/src/drawing/interpreter.ts`). A run keeps one `drawing` block
 //! with its parts. Each part has a text version, for what can't draw it.
 use std::collections::HashMap;
 
@@ -27,13 +28,14 @@ pub(super) const STEP: &str = "Drawing";
 pub(super) const TEXT_SQL: &str = "(SELECT string_agg(part #>> '{}', E'\\n\\n') FROM \
      jsonb_path_query(r.blocks, '$[*] ? (@.type == \"drawing\").parts[*].text') drawn(part))";
 
-const KINDS: [&str; 6] = [
+const KINDS: [&str; 7] = [
     "diagram",
     "graph",
     "quiz",
     "timeline",
     "comparison",
     "steps",
+    "simulation",
 ];
 /// The refused calls of one kind before the model is told to use words.
 const TRIES: usize = 2;
@@ -62,6 +64,30 @@ const ANSWERS_LIMIT: usize = 4;
 const FORMS_LIMIT: usize = 5;
 const COLUMNS_LIMIT: usize = 8;
 const ROWS_LIMIT: usize = 30;
+const SWITCHES_LIMIT: usize = 2;
+const READINGS_LIMIT: usize = 3;
+const CODE_LIMIT: usize = 12_000;
+/// How high the frame of a simulation may be for its width, which have one
+/// scale.
+const SHAPE_LIMITS: (f64, f64) = (0.25, 2.0);
+const CODE_TOLD: &str = "simulation: JavaScript that defines \
+start(inputs), which returns the state, plain data that holds all that changes; \
+step(state, inputs, dt), which moves it on by dt = 1/60 s; \
+draw(state, inputs), which returns { shapes, readings }, readings being numbers in the order of readings; \
+and, where a shape can be dragged, drag(state, inputs, x, y, name). \
+inputs has the sliders by name and the switches as 1 or 0, and they can change at any time. \
+Shapes, in the units of x and y, y up, later ones on top: \
+{type:'circle',x,y,r}, {type:'rect',x,y,w,h} from the lower left, {type:'line',x1,y1,x2,y2}, \
+{type:'path',points:[[x,y]],closed}, {type:'text',x,y,text}, \
+each with color (blue, amber, violet, green, ink or grey), fill (true or false), width in pixels and drag (a name). \
+At most 200 shapes, 2000 points and 20 texts of 60 characters. \
+For a swing change the speed first, then the place by the new speed, or it grows. \
+There is no page, network, timer or Date. Example, with x -2 to 2 and y -2.2 to 0.3: \
+const start=()=>({a:0.6,v:0}); \
+const step=(s,i,dt)=>{s.v-=i.g*Math.sin(s.a)*dt;s.a+=s.v*dt}; \
+const at=(s)=>[2*Math.sin(s.a),-2*Math.cos(s.a)]; \
+const draw=(s)=>{const [x,y]=at(s);return {shapes:[{type:'line',x1:0,y1:0,x2:x,y2:y,color:'ink'},{type:'circle',x,y,r:0.15,color:'blue',drag:'Bob'}],readings:[s.a*57.3]}}; \
+const drag=(s,i,x,y)=>{s.a=Math.atan2(x,-y);s.v=0}";
 
 pub(super) fn definition() -> Value {
     let axis = json!({
@@ -80,7 +106,7 @@ pub(super) fn definition() -> Value {
         "input_schema": {
             "type": "object",
             "properties": {
-                "kind": { "type": "string", "enum": KINDS },
+                "kind": { "type": "string", "enum": KINDS, "description": "simulation only when watching it change or trying it is the point; a formula on axes is a graph" },
                 "title": { "type": "string", "maxLength": TITLE_LIMIT },
                 "say": { "type": "string", "description": "One sentence on what it shows" },
                 "notes": { "type": "array", "items": { "type": "string" }, "description": "Ids of the user's notes it is made from" },
@@ -144,7 +170,7 @@ pub(super) fn definition() -> Value {
                 "sliders": {
                     "type": "array",
                     "maxItems": SLIDERS_LIMIT,
-                    "description": "graph: variables of the formulas. One named x reads the curves at x",
+                    "description": "graph: variables of the formulas. One named x reads the curves at x. simulation: numbers that the code gets",
                     "items": {
                         "type": "object",
                         "properties": {
@@ -158,6 +184,34 @@ pub(super) fn definition() -> Value {
                         "required": ["name", "label", "min", "max"],
                     },
                 },
+                "switches": {
+                    "type": "array",
+                    "maxItems": SWITCHES_LIMIT,
+                    "description": "simulation",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string" },
+                            "label": { "type": "string" },
+                            "on": { "type": "boolean", "description": "At the start" },
+                        },
+                        "required": ["name", "label"],
+                    },
+                },
+                "readings": {
+                    "type": "array",
+                    "maxItems": READINGS_LIMIT,
+                    "description": "simulation: the numbers under it",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "label": { "type": "string" },
+                            "unit": { "type": "string" },
+                        },
+                        "required": ["label"],
+                    },
+                },
+                "code": { "type": "string", "maxLength": CODE_LIMIT, "description": CODE_TOLD },
                 "questions": {
                     "type": "array",
                     "maxItems": QUESTIONS_LIMIT,
@@ -205,6 +259,7 @@ pub(super) async fn part(
         Some(&"graph") => graph(input),
         Some(&"quiz") => quiz(input),
         Some(&"comparison") => comparison(input),
+        Some(&"simulation") => simulation(input),
         Some(kind) => entries(input, *kind == "timeline"),
         None => Err(format!("kind must be one of {}", KINDS.join(", "))),
     };
@@ -657,14 +712,12 @@ fn range(value: Option<&Value>, name: &str) -> Result<Range, String> {
     })
 }
 
-pub(super) fn graph(input: &Value) -> Content {
-    let given = array(input.get("curves"));
-    if given.is_empty() {
-        return Err("curves is empty; give each a name and a formula or points".into());
-    }
-    at_most(&given, CURVES_LIMIT, "curves")?;
-    let (x, y) = (range(input.get("x"), "x")?, range(input.get("y"), "y")?);
+/// The sliders, the variables that they and x are, and their lines of the text
+/// version.
+type Sliders = (Vec<Value>, Vec<(String, f64)>, Vec<String>);
 
+/// `axis`: the ends of the x axis of a graph, which a slider x moves along.
+fn sliders(input: &Value, axis: Option<(f64, f64)>) -> Result<Sliders, String> {
     let sent = array(input.get("sliders"));
     at_most(&sent, SLIDERS_LIMIT, "sliders")?;
     let mut sliders: Vec<Value> = Vec::new();
@@ -691,7 +744,7 @@ pub(super) fn graph(input: &Value) -> Content {
             .ends
             .ok_or_else(|| format!("slider {name} needs min and max"))?;
         // Past the axis there is no curve to read.
-        if let (true, Some((from, to))) = (moves_x, x.ends) {
+        if let (true, Some((from, to))) = (moves_x, axis) {
             (min, max) = (min.max(from), max.min(to));
             if min >= max {
                 return Err("slider x lies outside the x axis".into());
@@ -716,6 +769,110 @@ pub(super) fn graph(input: &Value) -> Content {
             "min": min, "max": max, "step": step, "value": value,
         }));
     }
+    Ok((sliders, vars, told))
+}
+
+/// The code is checked for its length and the names of its functions, never
+/// read or run here.
+fn simulation(input: &Value) -> Content {
+    if text(input.get("say"), LINE_LIMIT).is_empty() {
+        return Err("say is missing; say in one sentence what it shows".into());
+    }
+    let ends = |key: &str| {
+        let of = |end: &str| input.get(key)?.get(end).and_then(number);
+        of("min")
+            .zip(of("max"))
+            .filter(|(min, max)| min < max)
+            .ok_or_else(|| format!("{key} needs a min and a max that is greater"))
+    };
+    let (x, y) = (ends("x")?, ends("y")?);
+    let shape = (y.1 - y.0) / (x.1 - x.0);
+    if !(SHAPE_LIMITS.0..=SHAPE_LIMITS.1).contains(&shape) {
+        return Err(format!(
+            "x and y have one scale, so y must span {} to {} times what x does",
+            SHAPE_LIMITS.0, SHAPE_LIMITS.1
+        ));
+    }
+    let (sliders, _, mut lines) = sliders(input, None)?;
+
+    let sent = array(input.get("switches"));
+    at_most(&sent, SWITCHES_LIMIT, "switches")?;
+    let mut switches: Vec<Value> = Vec::new();
+    for switch in &sent {
+        let name = text(switch.get("name"), NAME_LIMIT);
+        let label = text(switch.get("label"), NAME_LIMIT);
+        if !formula::is_variable(&name) {
+            return Err(format!(
+                "switch name \"{name}\" must be a short word of letters, not a function"
+            ));
+        }
+        if sliders
+            .iter()
+            .chain(&switches)
+            .any(|s| s["name"] == json!(name))
+        {
+            return Err(format!("two controls are called {name}"));
+        }
+        if label.is_empty() {
+            return Err(format!("switch {name} has no label"));
+        }
+        let on = switch.get("on").and_then(params::boolean) == Some(true);
+        lines.push(format!(
+            "Switch {label}: {name}, {}",
+            if on { "on" } else { "off" }
+        ));
+        switches.push(json!({ "name": name, "label": label, "on": on }));
+    }
+
+    let sent = array(input.get("readings"));
+    at_most(&sent, READINGS_LIMIT, "readings")?;
+    let mut readings: Vec<Value> = Vec::new();
+    for (n, reading) in sent.iter().enumerate() {
+        let label = text(reading.get("label"), NAME_LIMIT);
+        let unit = text(reading.get("unit"), UNIT_LIMIT);
+        if label.is_empty() {
+            return Err(format!("reading {} has no label", n + 1));
+        }
+        lines.push(format!("Reads {}", with_unit(&label, &unit)));
+        readings.push(json!({ "label": label, "unit": unit }));
+    }
+
+    let code = input
+        .get("code")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    // What can't be seen is left out, and the ends of lines, as a note that
+    // keeps it has none.
+    let code: String = code.chars().filter(|c| !untrusted::invisible(*c)).collect();
+    let code: Vec<&str> = code.lines().map(str::trim_end).collect();
+    let code = code.join("\n");
+    let long = code.chars().count();
+    if long > CODE_LIMIT {
+        return Err(format!("code has {long} characters, at most {CODE_LIMIT}"));
+    }
+    let missing = ["start", "step", "draw"].map(|name| (name, code.contains(name)));
+    if let Some((name, _)) = missing.iter().find(|(_, there)| !there) {
+        return Err(format!("code doesn't define {name}"));
+    }
+    Ok((
+        fields(json!({
+            "x": { "min": x.0, "max": x.1 },
+            "y": { "min": y.0, "max": y.1 },
+            "sliders": sliders, "switches": switches, "readings": readings, "code": code,
+        })),
+        lines,
+    ))
+}
+
+pub(super) fn graph(input: &Value) -> Content {
+    let given = array(input.get("curves"));
+    if given.is_empty() {
+        return Err("curves is empty; give each a name and a formula or points".into());
+    }
+    at_most(&given, CURVES_LIMIT, "curves")?;
+    let (x, y) = (range(input.get("x"), "x")?, range(input.get("y"), "y")?);
+
+    let (sliders, mut vars, told) = sliders(input, x.ends)?;
 
     let mut curves: Vec<Value> = Vec::new();
     let mut lines: Vec<String> = Vec::new();
@@ -911,4 +1068,51 @@ fn quiz(input: &Value) -> Content {
     lines.push("Answers".into());
     lines.extend(rights);
     Ok((fields(json!({ "questions": questions })), lines))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_simulation_past_a_limit_is_refused_and_its_text_has_no_code() {
+        let good = json!({
+            "say": "A lamp",
+            "x": { "min": 0, "max": 10 }, "y": { "min": 0, "max": 5 },
+            "sliders": [{ "name": "volts", "label": "Battery", "min": 0, "max": 9 }],
+            "switches": [{ "name": "closed", "label": "Switch" }],
+            "readings": [{ "label": "Current", "unit": "A" }],
+            "code": "const start=()=>({}),\u{202e} step=()=>{},\r\n draw=()=>({shapes:[]})",
+        });
+        let (part, lines) = simulation(&good).unwrap();
+        assert_eq!(
+            part["code"],
+            "const start=()=>({}), step=()=>{},\n draw=()=>({shapes:[]})"
+        );
+        assert!(!lines.join("\n").contains("=>"), "{lines:?}");
+        let control = |name: &str| json!({ "name": name, "label": "A", "min": 0, "max": 1 });
+        for (key, value) in [
+            ("say", json!("")),
+            ("x", json!({ "min": 0 })),
+            ("y", json!({ "min": 0, "max": 1 })),
+            ("sliders", json!(vec![control("a"); 4])),
+            ("switches", json!([control("volts")])),
+            ("switches", json!([control("__proto__")])),
+            (
+                "switches",
+                json!([control("a"), control("b"), control("c")]),
+            ),
+            ("readings", json!(vec![control("a"); 4])),
+            ("code", json!("start step")),
+            ("code", json!({ "start": "step draw" })),
+            (
+                "code",
+                json!(format!("start step draw {}", "x".repeat(CODE_LIMIT))),
+            ),
+        ] {
+            let mut bad = good.clone();
+            bad[key] = value;
+            assert!(simulation(&bad).is_err(), "{key}: {}", bad[key]);
+        }
+    }
 }

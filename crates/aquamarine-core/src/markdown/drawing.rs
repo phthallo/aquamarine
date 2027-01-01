@@ -19,14 +19,24 @@ const WORD: &str = "drawing";
 /// Starts the line with the ids of the notes a drawing is made from.
 const NOTES: &str = "from your notes:";
 const SAY: &str = "say:";
+/// Starts the first line of a simulation, and each line of its code.
+const SIMULATION: &str = "simulation:";
+const CODE: &str = "code:";
 
-/// `text` without the ids of the notes its drawings are made from, or None
-/// when no drawing names any.
+/// `text` without the ids of the notes its drawings are made from and the code
+/// of its simulations, or None when no drawing has any.
 pub(super) fn without_notes(text: &str) -> Option<String> {
-    if !text.contains(NOTES) {
+    if !text.contains(NOTES) && !text.contains(SIMULATION) {
         return None;
     }
-    let kept = rewritten(text, |_, said| !said.starts_with(NOTES), |_| None);
+    let mut simulation = false;
+    let shown = |n: usize, said: &str| {
+        if n == 0 {
+            simulation = said.starts_with(SIMULATION);
+        }
+        !(said.starts_with(NOTES) || simulation && said.starts_with(CODE))
+    };
+    let kept = rewritten(text, shown, |_| None);
     (kept != text).then_some(kept)
 }
 
@@ -44,7 +54,7 @@ pub fn shortened(text: &str) -> String {
 /// `end` says of the number left out.
 fn rewritten(
     text: &str,
-    keep: impl Fn(usize, &str) -> bool,
+    mut keep: impl FnMut(usize, &str) -> bool,
     end: impl Fn(usize) -> Option<String>,
 ) -> String {
     if !text.contains(WORD) {
@@ -114,5 +124,23 @@ mod tests {
             assert!(!html.contains(id), "{html}");
             assert!(html.contains("1. b"), "{html}");
         }
+    }
+
+    #[test]
+    fn a_published_note_never_has_the_code_of_a_simulation() {
+        let fence = "```drawing\nsimulation: A\nsay: b\ncode: run()\n```\n";
+        let quoted: String = fence.lines().map(|line| format!("> {line}\n")).collect();
+        for text in [fence, &quoted] {
+            let html = crate::markdown::render_html(
+                &crate::markdown::publish::snapshot(text),
+                &Default::default(),
+            );
+            assert!(!html.contains("run()") && html.contains("say: b"), "{html}");
+        }
+        let diagram = "```drawing\ndiagram: A\n- code: a\n- b\ncode: a → b\n```\n";
+        assert_eq!(
+            crate::markdown::publish::snapshot(diagram).trim_end(),
+            diagram.trim_end()
+        );
     }
 }

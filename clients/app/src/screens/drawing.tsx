@@ -17,13 +17,14 @@ import { attempt, notice } from "../notify";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { addToNote } from "./add_to_note";
+import { Simulation } from "./simulation";
 import type { AiBlock, ComparisonPart, DiagramPart, DrawingPart, EntriesPart, GraphPart, GraphSlider, QuizPart, QuizQuestion } from "../types";
 import type { Nav } from "./shell";
 import "../styles/drawing.css";
 
 type DrawingBlock = Extract<AiBlock, { type: "drawing" }>;
 
-const KINDS = new Map([["diagram", "Diagram"], ["graph", "Graph"], ["quiz", "Quiz"], ["timeline", "Timeline"], ["comparison", "Comparison"], ["steps", "Steps"]]);
+const KINDS = new Map([["diagram", "Diagram"], ["graph", "Graph"], ["quiz", "Quiz"], ["timeline", "Timeline"], ["comparison", "Comparison"], ["steps", "Steps"], ["simulation", "Simulation"]]);
 
 // What the AI drew, one part at a time. All words in it are the model's, which
 // may have read outside text, so they are only ever text nodes.
@@ -87,7 +88,7 @@ function Keep(props: { store: Store; route?: (() => string) | undefined; part: D
   );
 }
 
-const Stopped = (props: { again: () => void }) => (
+export const Stopped = (props: { again: () => void }) => (
   <div class="drawing-stopped"><p>This drawing stopped working.</p><Button variant="outline" size="sm" onClick={() => props.again()}>Try again</Button></div>
 );
 
@@ -115,6 +116,7 @@ function Picture(props: { store?: Store | undefined; read: Readable }): JSX.Elem
   const { read } = props;
   if (read.kind === "quiz") return <Quiz store={props.store} part={read.part} />;
   if (read.kind === "comparison") return <Comparison part={read.part} />;
+  if (read.kind === "simulation") return <Simulation store={props.store} part={read.part} />;
   if (read.kind === "timeline" || read.kind === "steps") return <Entries part={read.part} />;
   return (
     <>
@@ -286,7 +288,7 @@ export function Graph(props: { read: Extract<Readable, { kind: "graph" }>; at?: 
 // The number of steps of a slider on e-ink, which can't follow a finger.
 const EINK_STEPS = 10;
 
-function Slider(props: { slider: GraphSlider; value: number; reads: string; set: (value: number) => void; done?: ((value: number) => void) | undefined; disabled?: boolean | undefined }) {
+export function Slider(props: { slider: GraphSlider; value: number; reads: string; set: (value: number) => void; done?: ((value: number) => void) | undefined; disabled?: boolean | undefined }) {
   const id = createUniqueId();
   const { slider } = props;
   const [eink, setEink] = createSignal(einkOn());
