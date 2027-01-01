@@ -28,9 +28,9 @@
   .tag-link:hover { color: var(--ink); text-decoration: underline; }
 }
 
-/* Save stays in view under a long list of names or steps. */
-:is(.project-editor, .routine-editor) form > .form-actions { position: sticky; bottom: -24px; z-index: var(--z-raised); margin-bottom: -24px; padding: 12px 0 24px; background: var(--bg); }
-[data-fullscreen]:is(.project-editor, .routine-editor) form > .form-actions { position: static; margin-bottom: 0; padding: 0; }
+/* Save stays in view under a long list of names. */
+.project-editor form > .form-actions { position: sticky; bottom: -24px; z-index: var(--z-raised); margin-bottom: -24px; padding: 12px 0 24px; background: var(--bg); }
+[data-fullscreen].project-editor form > .form-actions { position: static; margin-bottom: 0; padding: 0; }
 
 /* Colour pickers for projects and tags */
 .field > span.label { font-size: var(--text-sm); font-weight: 500; color: var(--ink-2); }

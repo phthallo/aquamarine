@@ -688,7 +688,7 @@ export function localRoutine(attrs: RoutineAttrs, known: RoutineStep[]): Partial
     const predicted = was && was.estimated_seconds === estimated ? was.predicted_seconds : estimated;
     return {
       ...(s.id !== undefined && { id: s.id }), name: s.name ?? was?.name ?? "", icon: s.icon ?? was?.icon ?? null, estimated_seconds: estimated, optional: s.optional ?? was?.optional ?? false,
-      position, ...(predicted !== undefined && { predicted_seconds: predicted })
+      position, page_id: s.page_id === undefined ? was?.page_id ?? null : s.page_id, ...(predicted !== undefined && { predicted_seconds: predicted })
     };
   });
   return { ...rest, steps, predicted_seconds: steps.reduce((sum, s) => sum + (s.predicted_seconds || 0), 0) };

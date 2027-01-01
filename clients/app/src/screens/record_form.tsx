@@ -1,6 +1,6 @@
-// The layout that the task and the event form share: the text on the left and
-// the rows on the right, or the text first where the form is narrow, and its
-// buttons under both, which never scroll away.
+// The layout that the task, the event and the routine form share: the text on the
+// left and the rows on the right, or the text first where the form is narrow, and
+// its buttons under both, which never scroll away.
 import { onCleanup, Show, type JSX } from "solid-js";
 import { DialogTitle } from "~/ui/dialog";
 import { FormActions, FormMenu } from "~/ui/form-actions";
@@ -15,6 +15,8 @@ export function grow(el: HTMLTextAreaElement) {
 
 export function RecordForm(props: {
   title: string;
+  // The record's name, where the rows come between it and the text on a narrow form.
+  head?: JSX.Element;
   text: JSX.Element;
   rows: JSX.Element;
   // What keeps the record from being saved or sent, above the buttons.
@@ -27,6 +29,8 @@ export function RecordForm(props: {
   quiet?: boolean;
   // There is nothing to save, so it only closes.
   readOnly?: boolean;
+  // Save is off.
+  disabled?: boolean;
   onSave: () => void;
   onFocusOut?: () => void;
 }) {
@@ -40,12 +44,20 @@ export function RecordForm(props: {
       onFocusOut={() => props.onFocusOut?.()}
     >
       <DialogTitle class="sr-only">{props.title}</DialogTitle>
-      <div class="te-body">
-        <div class="te-main">{props.text}</div>
-        <div class="te-props">{props.rows}</div>
-      </div>
+      <Show when={"head" in props} fallback={
+        <div class="te-body">
+          <div class="te-main">{props.text}</div>
+          <div class="te-props">{props.rows}</div>
+        </div>
+      }>
+        <div class="te-body headed">
+          <div class="te-main">{props.head}</div>
+          <div class="te-props">{props.rows}</div>
+          <div class="te-main">{props.text}</div>
+        </div>
+      </Show>
       {props.notes}
-      <FormActions submit={props.readOnly ? undefined : "Save"} cancel={props.readOnly ? "Close" : undefined} variant={props.quiet ? "outline" : "default"} start={<>
+      <FormActions submit={props.readOnly ? undefined : "Save"} cancel={props.readOnly ? "Close" : undefined} variant={props.quiet ? "outline" : "default"} disabled={props.disabled} start={<>
         <Show when={props.menu}>{(menu) => <FormMenu>{menu()()}</FormMenu>}</Show>
         {props.action}
         <span class="muted" role="status">{props.status}</span>

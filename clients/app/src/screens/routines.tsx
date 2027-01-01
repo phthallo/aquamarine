@@ -3,17 +3,20 @@ import { mountScreen, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav, Screen } from "./shell";
 import type { Routine, RoutineAttrs, RoutineStep, RoutineStepAttrs } from "../types";
-import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
+import { Dialog, DialogContent, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { DropdownMenuItem, DropdownMenuSeparator } from "~/ui/dropdown-menu";
-import { FormActions, FormMenu } from "~/ui/form-actions";
+import { Chip } from "~/ui/chip";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { Popover, PopoverContent } from "~/ui/popover";
 import { Progress } from "~/ui/progress";
-import { Archive, Check, ChevronDown, ChevronUp, FileText, Minus, Plus, Trash2, X } from "lucide-solid";
+import { Archive, Check, ChevronDown, ChevronUp, Ellipsis, FileText, Minus, Plus, Smile, Trash2, X } from "lucide-solid";
 import { EmptyState } from "~/ui/empty-state";
 import { LoadState } from "./load_state";
-import { IconButton } from "~/ui/icon-button";
 import { OverflowMenu } from "~/ui/overflow-menu";
-import { Field, NEW_PAGE, PageLinkField, linkedPage } from "./shared_fields";
+import { focusAfterRemove } from "~/ui/repeat_rows";
+import { SearchList } from "~/ui/search-list";
+import { Field, NEW_PAGE, linkablePages, linkedPage } from "./shared_fields";
+import { RecordForm } from "./record_form";
 import { ColorSwatches } from "~/ui/color-swatches";
 import { attempt, deleteNote } from "../notify";
 import { draggable } from "../dnd";
@@ -22,6 +25,7 @@ import { confirm, unsavedGuard } from "./confirm";
 import { PROJECT_COLORS } from "../project_colors";
 import { RoutineIcon } from "./routine_icon";
 import { Facts } from "~/ui/facts";
+import "../styles/later/routine_editor.css";
 
 // The server's Routine::DAYS.
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
@@ -106,11 +110,16 @@ export function routineEditor(store: Store, id: string | null = null): Promise<v
   return openDialog((close) => {
     const there = () => !id || store.routines.has(id);
     const guard = unsavedGuard(close);
+    const focusName = (e: Event) => {
+      const dialog = e.currentTarget as HTMLElement;
+      e.preventDefault();
+      (dialog.querySelector<HTMLElement>("#routine-name") ?? dialog).focus({ preventScroll: true });
+    };
     return (
       <Dialog open onOpenChange={(next) => { if (!next) guard.dismiss(); }}>
-        <DialogContent class="routine-editor max-w-2xl" sheet closeButton={!there()} sheetAction="Save" onInput={guard.touched} onChange={guard.touched}>
+        <DialogContent class="task-editor routine-editor sheet overflow-visible" sheet closeButton={!there()} sheetAction="Save" onOpenAutoFocus={focusName} onInput={guard.touched} onChange={guard.touched}>
           <Show when={there()} fallback={<EmptyState size="line" title="This routine was deleted." />}>
-            <RoutineEditor store={store} routine={id ? store.routines.get(id) : undefined} onClose={close} />
+            <RoutineEditor store={store} routine={id ? store.routines.get(id) : undefined} touched={guard.touched} onClose={close} />
           </Show>
         </DialogContent>
       </Dialog>
@@ -129,47 +138,85 @@ interface StepDraft {
   pageId: string;
 }
 
+// Counts from 1, so that a key is never falsy.
 let stepKey = 0;
 const draftStep = (s?: RoutineStep): StepDraft => ({
-  key: stepKey++, id: s?.id, name: s?.name || "", icon: s?.icon || "", minutes: s ? String(s.estimated_seconds / 60) : "5", optional: s?.optional || false, pageId: s?.page_id || ""
+  key: ++stepKey, id: s?.id, name: s?.name || "", icon: s?.icon || "", minutes: s ? String(s.estimated_seconds / 60) : "5", optional: s?.optional || false, pageId: s?.page_id || ""
 });
 
-function RoutineEditor(props: { store: Store; routine?: Routine | undefined; onClose: () => void }) {
+const dayName = (day: string) => day[0].toUpperCase() + day.slice(1);
+
+// `touched` tells the guard of a change that fires no event of its own.
+function RoutineEditor(props: { store: Store; routine?: Routine | undefined; touched: () => void; onClose: () => void }) {
+  const store = useStore(props.store);
   const r = props.routine;
   const [name, setName] = createSignal(r?.name || "");
   const [icon, setIcon] = createSignal(r?.icon || "");
   const [color, setColor] = createSignal(r?.color || "blue");
   const [days, setDays] = createSignal<string[]>(r?.days || DAYS.slice(0, 5));
   const [steps, setSteps] = createSignal<StepDraft[]>(r ? (r.steps || []).map(draftStep) : [draftStep(), draftStep(), draftStep()]);
+  // A row stays the same one while its step is typed in or moves.
+  const keys = createMemo(() => steps().map((s) => s.key), [], { equals: (a, b) => a.join() === b.join() });
+  // The step whose note is being chosen.
+  const [linking, setLinking] = createSignal<number | null>(null);
   const removed: string[] = [];
+  let list!: HTMLDivElement;
+  let add!: HTMLButtonElement;
 
-  const toggleDay = (day: string) => setDays((list) => (list.includes(day) ? list.filter((d) => d !== day) : DAYS.filter((d) => d === day || list.includes(d))));
-  const patchStep = (key: number, patch: Partial<StepDraft>) => setSteps((list) => list.map((s) => (s.key === key ? { ...s, ...patch } : s)));
-  const moveStep = (index: number, by: number) => setSteps((list) => {
-    const next = [...list];
-    const [step] = next.splice(index, 1);
-    next.splice(index + by, 0, step);
-    return next;
-  });
-  function removeStep(step: StepDraft) {
-    if (step.id) removed.push(step.id);
-    setSteps((list) => list.filter((s) => s !== step));
+  const menuOf = (key: number | null) => list.querySelector<HTMLElement>(`[data-step="${key}"] > button`);
+  const stepAt = (key: number | null) => steps().find((s) => s.key === key);
+  const toggleDay = (day: string) => {
+    setDays((old) => (old.includes(day) ? old.filter((d) => d !== day) : DAYS.filter((d) => d === day || old.includes(d))));
+    props.touched();
+  };
+  const patchStep = (key: number, patch: Partial<StepDraft>) => setSteps((old) => old.map((s) => (s.key === key ? { ...s, ...patch } : s)));
+  function moveStep(key: number, by: number) {
+    setSteps((old) => {
+      const next = [...old];
+      const at = next.findIndex((s) => s.key === key);
+      const [step] = next.splice(at, 1);
+      next.splice(at + by, 0, step);
+      return next;
+    });
+    props.touched();
+    menuOf(key)?.scrollIntoView?.({ block: "nearest" });
+  }
+  function removeStep(key: number) {
+    const at = keys().indexOf(key);
+    const id = stepAt(key)?.id;
+    if (id) removed.push(id);
+    setSteps((old) => old.filter((s) => s.key !== key));
+    props.touched();
+    const left = [...list.querySelectorAll<HTMLElement>("[data-step] > button")];
+    focusAfterRemove(left, Math.min(at, left.length - 1), add);
+  }
+  function addStep() {
+    setSteps((old) => [...old, draftStep()]);
+    list.querySelector<HTMLElement>(".rt-step:last-child > .rt-name")!.focus();
+  }
+  function link(pageId: string) {
+    patchStep(linking()!, { pageId });
+    props.touched();
+    setLinking(null);
   }
 
   // Blank step rows are dropped, as the web form does.
   function attrs(): RoutineAttrs {
     const kept = steps().filter((s) => s.name.trim());
+    // The server refuses a link to a deleted note, so a link that wasn't changed isn't sent.
+    const linkOf = (id?: string) => (id && r?.steps?.find((s) => s.id === id)?.page_id) || "";
     const steps_attributes: RoutineStepAttrs[] = kept.map((s, position) => ({
-      ...(s.id !== undefined && { id: s.id }), name: s.name.trim(), icon: s.icon.trim() || null, estimated_seconds: Math.round((Number(s.minutes) || 5) * 60), optional: s.optional, position, page_id: s.pageId || null
+      ...(s.id !== undefined && { id: s.id }), name: s.name.trim(), icon: s.icon.trim() || null, estimated_seconds: Math.round((Number(s.minutes) || 5) * 60), optional: s.optional, position,
+      ...(s.pageId !== linkOf(s.id) && { page_id: s.pageId || null })
     }));
     for (const id of removed) steps_attributes.push({ id, _destroy: true });
     return { name: name().trim(), icon: icon().trim() || null, color: color(), days: days(), steps_attributes };
   }
 
-  async function save(e: SubmitEvent) {
-    e.preventDefault();
-    if (!name().trim()) return;
-    setSteps((list) => list.map((s) => (s.pageId === NEW_PAGE && s.name.trim() ? { ...s, pageId: linkedPage(props.store, NEW_PAGE, s.name) || "" } : s)));
+  async function save() {
+    // RecordForm turns the browser's own check of the minutes off.
+    if (!name().trim() || !list.closest("form")!.reportValidity()) return;
+    setSteps((old) => old.map((s) => (s.pageId === NEW_PAGE && s.name.trim() ? { ...s, pageId: linkedPage(props.store, NEW_PAGE, s.name) || "" } : s)));
     const ok = await attempt(() => (r ? props.store.updateRoutine(r.id, attrs()) : props.store.createRoutine(attrs())));
     if (ok) props.onClose();
   }
@@ -185,57 +232,147 @@ function RoutineEditor(props: { store: Store; routine?: Routine | undefined; onC
 
   return (
     <>
-      <DialogTitle>{r ? "Routine" : "New routine"}</DialogTitle>
-      <form class="stack tight" onSubmit={save}>
-        <div class="row">
-          <Field id="routine-icon" label="Icon">
-            <input type="text" id="routine-icon" maxlength={8} placeholder="☀" value={icon()} onInput={(e) => setIcon(e.currentTarget.value)} />
-          </Field>
-          <Field id="routine-name" label="Name">
-            <input type="text" id="routine-name" maxlength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} ref={(el) => queueMicrotask(() => el.focus())} />
-          </Field>
-        </div>
-        <div class="field">
-          <span class="label" id="routine-color">Colour</span>
-          <ColorSwatches colors={PROJECT_COLORS} value={color()} labelledBy="routine-color" onChange={setColor} />
-        </div>
-        <div class="field">
-          <span class="label">Days</span>
-          <div class="choices">
-            <For each={DAYS}>{(day) => (
-              <label><input type="checkbox" checked={days().includes(day)} onChange={() => toggleDay(day)} />{day[0].toUpperCase() + day.slice(1, 3)}</label>
-            )}</For>
+      <RecordForm
+        title={r ? "Routine" : "New routine"}
+        status=""
+        disabled={!name().trim()}
+        onSave={save}
+        head={
+          <div class="te-title">
+            <IconField label="Icon" value={icon()} onInput={setIcon} />
+            <Field id="routine-name" label="Name" class="title">
+              <input type="text" id="routine-name" placeholder="Add name" maxlength={80} value={name()} onInput={(e) => setName(e.currentTarget.value)} />
+            </Field>
           </div>
-        </div>
-
-        <h2>Steps</h2>
-        <div class="steps">
-          <For each={steps()}>{(s, i) => (
-            <div class="step">
-              <input type="text" maxlength={8} placeholder="·" aria-label="Step icon" value={s.icon} onInput={(e) => patchStep(s.key, { icon: e.currentTarget.value })} />
-              <input type="text" maxlength={120} placeholder="Step" aria-label="Step name" value={s.name} onInput={(e) => patchStep(s.key, { name: e.currentTarget.value })} />
-              <input type="number" inputMode="decimal" min="0.5" max="480" step="0.5" aria-label="Minutes" value={s.minutes} onInput={(e) => patchStep(s.key, { minutes: e.currentTarget.value })} />
-              <label class="check"><input type="checkbox" checked={s.optional} onChange={(e) => patchStep(s.key, { optional: e.currentTarget.checked })} />Optional</label>
-              <IconButton label="Move up" disabled={i() === 0} onClick={() => moveStep(i(), -1)}><ChevronUp size={16} /></IconButton>
-              <IconButton label="Move down" disabled={i() === steps().length - 1} onClick={() => moveStep(i(), 1)}><ChevronDown size={16} /></IconButton>
-              <IconButton label="Remove step" onClick={() => removeStep(s)}><X size={16} /></IconButton>
-              <PageLinkField store={props.store} id={`step-page-${s.key}`} value={s.pageId} newTitle={() => s.name} onChange={(pageId) => patchStep(s.key, { pageId })} />
+        }
+        rows={<>
+          <div class="field">
+            <span class="label" id="routine-days">Days</span>
+            <div class="rt-days" role="group" aria-labelledby="routine-days">
+              <For each={DAYS}>{(day) => (
+                <Chip size="md" pressed={days().includes(day)} title={dayName(day)} aria-label={dayName(day)} onClick={() => toggleDay(day)}>{dayName(day).slice(0, 2)}<span>{day[2]}</span></Chip>
+              )}</For>
             </div>
-          )}</For>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setSteps((list) => [...list, draftStep()])}>Add step</Button>
-        </div>
-
-        <FormActions submit="Save" disabled={!name().trim()} start={
-          <Show when={r}>
-            <FormMenu>
-              <DropdownMenuItem onSelect={archive}><Archive /> Archive</DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem danger onSelect={remove}><Trash2 /> Delete</DropdownMenuItem>
-            </FormMenu>
-          </Show>
-        } />
-      </form>
+          </div>
+          <div class="field">
+            <span class="label" id="routine-color">Colour</span>
+            <ColorSwatches colors={PROJECT_COLORS} value={color()} labelledBy="routine-color" onChange={setColor} />
+          </div>
+        </>}
+        text={<>
+          <h2 id="routine-steps">Steps</h2>
+          <div class="rt-steps" role="group" aria-labelledby="routine-steps" ref={list}>
+            <For each={keys()}>{(key, i) => {
+              const step = createMemo<StepDraft>((before) => stepAt(key) ?? before!);
+              return (
+                <StepRow
+                  store={props.store} step={step()} n={i() + 1} last={i() === keys().length - 1}
+                  onPatch={(patch) => patchStep(key, patch)}
+                  onOptional={(optional) => { patchStep(key, { optional }); props.touched(); }}
+                  onNote={() => setLinking(key)}
+                  onMove={(by) => moveStep(key, by)}
+                  onRemove={() => removeStep(key)}
+                />
+              );
+            }}</For>
+          </div>
+          <Button type="button" size="sm" variant="ghost" class="self-start" ref={add} onClick={addStep}><Plus aria-hidden="true" />Step</Button>
+        </>}
+        menu={r && (() => <>
+          <DropdownMenuItem onSelect={archive}><Archive /> Archive</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem danger onSelect={remove}><Trash2 /> Delete</DropdownMenuItem>
+        </>)}
+      />
+      <Show when={linking()} keyed>{(key) => {
+        const value = () => stepAt(key)?.pageId ?? "";
+        const title = () => stepAt(key)?.name.trim();
+        // The linked note first, as the list shows only so many.
+        const notes = createMemo(() => {
+          const options = linkablePages(store(), value()).map((p) => ({ value: p.id, label: noteTitle(p) }));
+          const linked = options.filter((o) => o.value === value());
+          return [...(value() ? [{ value: "", label: "No note" }] : []), ...linked, ...options.filter((o) => o.value !== value())];
+        });
+        return (
+          // Over its button where a phone's keyboard leaves no room beside it.
+          <Popover open overlap onOpenChange={(open) => { if (!open) setLinking(null); }} anchorRef={() => menuOf(key) ?? undefined} placement="bottom-end">
+            {/* What is typed in the search is not an edit of the routine. */}
+            <PopoverContent class="tz-picker" trapFocus aria-label="Note" onInput={(e: Event) => e.stopPropagation()} onChange={(e: Event) => e.stopPropagation()}
+              onCloseAutoFocus={(e: Event) => { e.preventDefault(); menuOf(key)?.focus(); }}>
+              <SearchList open label="Notes" placeholder="Search" empty="Nothing matches" options={notes()} value={value()} limit={100}
+                last={title() ? { value: NEW_PAGE, label: `New: ${title()}` } : undefined} onChoose={link} />
+            </PopoverContent>
+          </Popover>
+        );
+      }}</Show>
     </>
+  );
+}
+
+// A short text field for an emoji, with a quiet face while it is empty.
+function IconField(props: { label: string; value: string; onInput: (value: string) => void }) {
+  return (
+    <span class="rt-icon">
+      <input type="text" maxlength={8} aria-label={props.label} value={props.value} onInput={(e) => props.onInput(e.currentTarget.value)} />
+      <Show when={!props.value}><Smile size={16} aria-hidden="true" /></Show>
+    </span>
+  );
+}
+
+// A pointer on Move up as that goes off would leave it, and take the focus along.
+const STILL = "data-[disabled]:pointer-events-auto";
+
+function StepRow(props: {
+  store: Store; step: StepDraft; n: number; last: boolean;
+  onPatch: (patch: Partial<StepDraft>) => void; onOptional: (optional: boolean) => void; onNote: () => void; onMove: (by: 1 | -1) => void; onRemove: () => void;
+}) {
+  const store = useStore(props.store);
+  let up!: HTMLElement;
+  let down!: HTMLElement;
+  let more!: HTMLElement;
+  // Where the button was when the step first moved. The menu stays there, so
+  // that the next press of a still pointer is on the same item.
+  let held: DOMRect | undefined;
+  const move = (by: 1 | -1) => {
+    held ??= more.getBoundingClientRect();
+    props.onMove(by);
+    // An item that is off can't be pressed again.
+    if (by < 0 ? props.n === 1 : props.last) (by < 0 ? down : up).focus();
+  };
+  const note = () => {
+    const id = props.step.pageId;
+    if (!id) return "";
+    if (id === NEW_PAGE) return `New: ${props.step.name.trim() || "Untitled"}`;
+    const page = store().pages.get(id);
+    return page ? noteTitle(page) : "Unavailable";
+  };
+  return (
+    <div class="rt-step" data-step={props.step.key}>
+      <IconField label={`Icon of step ${props.n}`} value={props.step.icon} onInput={(icon) => props.onPatch({ icon })} />
+      <input type="text" class="rt-name" maxlength={120} placeholder="Step" aria-label={`Step ${props.n}`} value={props.step.name} onInput={(e) => props.onPatch({ name: e.currentTarget.value })} />
+      <label class="rt-min">
+        <input type="number" inputMode="decimal" min="0.5" max="480" step="0.5" aria-label={`Minutes for step ${props.n}`} value={props.step.minutes} onInput={(e) => props.onPatch({ minutes: e.currentTarget.value })} />
+        <span aria-hidden="true">min</span>
+      </label>
+      <DropdownMenu placement="bottom-end" onOpenChange={(open) => { if (open) held = undefined; }} getAnchorRect={(anchor) => held ?? anchor?.getBoundingClientRect()}>
+        <DropdownMenuTrigger ref={more} as={Button} size="icon" variant="ghost" aria-label={`More for step ${props.n}`} title="More actions"><Ellipsis /></DropdownMenuTrigger>
+        <DropdownMenuContent class="[&_svg]:size-4">
+          <DropdownMenuCheckboxItem closeOnSelect checked={props.step.optional} onChange={props.onOptional}>Optional</DropdownMenuCheckboxItem>
+          <DropdownMenuItem onSelect={props.onNote}><FileText /> Note</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem ref={up} class={STILL} closeOnSelect={false} disabled={props.n === 1} onSelect={() => move(-1)}><ChevronUp /> Move up</DropdownMenuItem>
+          <DropdownMenuItem ref={down} class={STILL} closeOnSelect={false} disabled={props.last} onSelect={() => move(1)}><ChevronDown /> Move down</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem danger onSelect={props.onRemove}><X /> Remove</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Show when={props.step.optional || note()}>
+        <div class="rt-meta">
+          <Show when={props.step.optional}><span>Optional</span></Show>
+          <Show when={note()}><span class="name" title={note()} dir="auto"><FileText size={12} aria-hidden="true" /> {note()}</span></Show>
+        </div>
+      </Show>
+    </div>
   );
 }
 
