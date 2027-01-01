@@ -40,6 +40,8 @@ import { NAME_MAX, createView, deleteView, duplicateView, feedable, type ViewPat
 import { defaultsFor } from "./defaults";
 import { sameSource, type Layout, type SavedView, type ViewKind, type ViewSource } from "./types";
 import { Facts } from "~/ui/facts";
+import { RecordRow } from "~/ui/record-row";
+import { KIND_ICONS } from "./kinds";
 
 // A saved view's tab (`view/<id>`) and the list of them (`view`). The
 // heading holds one Display menu with the kind and its settings (option C
@@ -53,7 +55,7 @@ export function savedViewScreen(store: Store, nav: Nav, id: string) {
 }
 
 export function savedViewsScreen(store: Store, nav: Nav) {
-  return mountScreen(() => <SavedViewsIndex store={store} nav={nav} />, "page saved-views-page");
+  return mountScreen(() => <SavedViewsIndex store={store} nav={nav} />, "page wide");
 }
 
 function SavedViewPage(props: { store: Store; nav: Nav; id: string }) {
@@ -460,12 +462,9 @@ export function SavedViewWidget(props: WidgetProps) {
         <Show when={views().length} fallback={
           <Show when={props.config.view_id} fallback={empty("No saved views")}><NoView store={props.store}>{empty}</NoView></Show>
         }>
-          <ul class="gview-index" aria-label="Show a saved view">
-            <For each={views()}>{(v) => {
-              const kind = KIND_OPTIONS.find((k) => k.id === v.kind)!;
-              return <li><button type="button" onClick={() => pick(v.id)}><kind.icon size={16} aria-hidden="true" /><span class="name">{v.name}</span></button></li>;
-            }}</For>
-          </ul>
+          <div role="group" aria-label="Show a saved view">
+            <For each={views()}>{(v) => <RecordRow icon={KIND_ICONS[v.kind]} title={v.name} onClick={() => pick(v.id)} />}</For>
+          </div>
         </Show>
       }>
         {(v) => <ViewBody store={props.store} nav={props.nav} view={v()} compact headSlot={props.head} size={size} local={{ patch, set: change }} />}
@@ -488,20 +487,12 @@ function SavedViewsIndex(props: { store: Store; nav: Nav }) {
         <div class="actions"><OverflowMenu actions={[{ label: "New view", icon: Plus, primary: true, run: () => void add() }]} /></div>
       </header>
       <Show when={views().length} fallback={<EmptyState size="line" title="No saved views" />}>
-        <ul class="gview-index">
-          <For each={views()}>{(v) => {
-            const kind = KIND_OPTIONS.find((k) => k.id === v.kind)!;
-            return (
-              <li>
-                <button type="button" onClick={() => props.nav.open(`view/${v.id}`)}>
-                  <kind.icon size={16} aria-hidden="true" />
-                  <span class="name">{v.name}</span>
-                  <span class="muted"><Facts of={[sourceName(props.store, v.source), kind.name]} /></span>
-                </button>
-              </li>
-            );
-          }}</For>
-        </ul>
+        <div role="group" aria-label="Saved views">
+          <For each={views()}>{(v) => (
+            <RecordRow icon={KIND_ICONS[v.kind]} title={v.name} when={<Facts of={[sourceName(props.store, v.source), KIND_OPTIONS.find((k) => k.id === v.kind)!.name]} />}
+              onClick={() => props.nav.open(`view/${v.id}`)} />
+          )}</For>
+        </div>
       </Show>
     </>
   );

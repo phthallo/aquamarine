@@ -37,7 +37,7 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 .gview-table tbody tr { cursor: pointer; }
 @media (hover: hover) { .gview-table tbody tr:hover { background: var(--state-hover); } }
 .gview-table tr.done .gview-open { color: var(--ink-3); text-decoration: line-through; }
-.gview-open { all: unset; cursor: pointer; color: var(--ink); font-weight: 500; overflow-wrap: anywhere; }
+.gview-open { all: unset; cursor: pointer; color: var(--ink); font-size: var(--text-base); font-weight: 400; overflow-wrap: anywhere; }
 .gview-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 .gview-table td .chip { margin: 0 4px 2px 0; }
 .gview-widget .gview[data-size="compact"] .gview-table :is(th, td) { padding-inline: 4px; }
@@ -73,7 +73,7 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 .gview-card-open { all: unset; position: absolute; inset: 0; border-radius: inherit; cursor: pointer; }
 .gview-card-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .gview-card.done :is(.gview-card-title, .gview-picture) { color: var(--ink-3); text-decoration: line-through; }
-.gview-card-title { font-weight: 500; overflow-wrap: anywhere; }
+.gview-card-title { font-weight: 600; overflow-wrap: anywhere; }
 .gview-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 /* What is under the title is quiet. */
 .gview-field { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; font-size: var(--text-sm); color: var(--ink-2); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
@@ -94,7 +94,7 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 .gview-picture[data-shape="square"] { aspect-ratio: 1; }
 .gview-picture[data-shape="tall"] { aspect-ratio: 2 / 3; }
 /* Without a picture its surface has the title, so the line under it goes. */
-.gview-picture.no-picture { display: grid; place-items: center; padding: var(--space); font-weight: 500; text-align: center; overflow-wrap: anywhere; }
+.gview-picture.no-picture { display: grid; place-items: center; padding: var(--space); font-weight: 600; text-align: center; overflow-wrap: anywhere; }
 :root[data-eink="on"] .gview-picture.no-picture { border: 1px solid var(--line); }
 .gview-card:not(.picture-side):has(> .gview-picture.no-picture) > .gview-card-title { display: none; }
 .gview-card:has(.gview-card-title) .gview-row > .no-picture { padding: 0; }
@@ -112,6 +112,9 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 .gview[data-size="compact"] .gview-rows[data-item="large"] { --thumb: 72px; }
 .gview-rows > .vmore { align-self: flex-start; margin-top: 6px; }
 .gview-rows > .gview-card { gap: 4px; justify-content: center; padding: 10px 0; border: 0; border-radius: 0; background: none; }
+/* Rows, not cards: a quiet title over quieter facts. */
+.gview-rows .gview-card-title { font-weight: 400; }
+.gview-rows .gview-field { font-size: var(--text-xs); color: var(--ink-3); }
 .gview-rows > .gview-card + .gview-card { border-top: 1px solid var(--line); }
 .gview-rows[data-item="small"] > .gview-card { padding-block: 5px; }
 .gview-rows[data-item="large"] > .gview-card { padding-block: 14px; }
@@ -169,14 +172,6 @@ button.gview-part-name:focus-visible { outline: 2px solid var(--focus); outline-
 :root[data-eink="on"] .gview-track { box-shadow: inset 0 0 0 1px var(--line); }
 .gview-track-bar { display: block; height: 100%; background: var(--accent); border-radius: var(--radius-sm); }
 .gview-chart-value { font-variant-numeric: tabular-nums; color: var(--ink); }
-
-/* The list of saved views, on its page and in an unset widget */
-.gview-index { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.gview-index button { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 8px; border-radius: var(--radius); cursor: pointer; color: var(--ink-2); }
-.gview-index button:hover { background: var(--surface); }
-.gview-index button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.gview-index .name { color: var(--ink); font-weight: 500; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gview-index .muted { font-size: var(--text-sm); }
 
 .gview-dialog .gview-feed-status { font-size: var(--text-sm); }
 
