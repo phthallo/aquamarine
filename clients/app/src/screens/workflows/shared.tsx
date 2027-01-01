@@ -1,7 +1,8 @@
 // What the tabs of Workflows and agents share: how a run reads, and the
 // level and filter menus.
 import { createEffect, For, onCleanup, type JSX } from "solid-js";
-import { ArrowLeft, ChevronDown, X } from "lucide-solid";
+import { ChevronDown, X } from "lucide-solid";
+import { BackButton } from "~/ui/back-button";
 import { IconButton } from "~/ui/icon-button";
 import type { Store } from "../../store";
 import type { AiAction, AiRun, Workflow } from "../../types";
@@ -142,7 +143,7 @@ export function Pane(props: { id: string; title: string; record?: string | undef
     // `settings`: the forms in it are drawn by styles/app/settings.css.
     <aside ref={pane} class="workflow-pane settings" aria-labelledby={props.id} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); props.onClose(); } }}>
       <header class="workflow-pane-head">
-        <IconButton label="Back" size="sm" class="workflow-pane-back" onClick={() => props.onBack()}><ArrowLeft size={16} aria-hidden="true" /></IconButton>
+        <BackButton class="workflow-pane-back" onClick={() => props.onBack()} />
         <h2 id={props.id} tabIndex={-1}>{props.title}</h2>
         {props.actions}
         <IconButton label="Close" size="sm" class="workflow-pane-close" onClick={() => props.onClose()}><X size={16} aria-hidden="true" /></IconButton>
