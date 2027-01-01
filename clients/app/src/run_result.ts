@@ -5,12 +5,13 @@ import type { AiAction, AiRun, FailureCause, RunFailure } from "./types";
 
 const MODELS = { label: "Models", href: "#/settings/models-and-tools/models" };
 const LIMITS = { label: "Models and tools", href: "#/settings/models-and-tools" };
+const SERVERS = { label: "MCP servers", href: "#/settings/models-and-tools/mcp-servers" };
 const USE_AI = { label: "Behaviour", href: "#/settings/behaviour" };
 
 // Causes that the same request meets again: the page that fixes each, or none.
 const FIXES: Partial<Record<FailureCause, { label: string; href: string } | null>> = {
   key: MODELS, model: MODELS, balance: MODELS, limit: LIMITS, ai_off: USE_AI, access: null, gone: null, too_long: null, refused: null,
-  sign_in: { label: "MCP servers", href: "#/settings/models-and-tools/mcp-servers" }
+  sign_in: SERVERS, service: SERVERS, step: null
 };
 // The server's refusal of an ask or an add that needs a setting first ("Add an
 // AI provider in Settings > Models and tools first."), as its words without the
@@ -20,9 +21,13 @@ export function settingFirst(error: string) {
   const fix = page && (page === USE_AI.label ? USE_AI : MODELS);
   return fix ? { text: `${words} first.`, label: `Settings, ${fix.label}`, href: fix.href } : null;
 }
-export const fixOf = (run: { failure?: RunFailure | null }) => {
+// Whether the run fails again until its workflow is changed.
+export const needsEdit = (run: { failure?: RunFailure | null }) => run.failure?.cause === "step";
+// `workflow`: the id of the run's workflow, where it can be opened.
+export const fixOf = (run: { failure?: RunFailure | null }, workflow?: string) => {
   const { cause, service } = run.failure ?? {};
-  if (cause === "sign_in" && service) return { label: "Reconnect", href: `#/settings/integrations/${service}` };
+  if (workflow && needsEdit(run)) return { label: "Edit workflow", href: `#/workflows?workflow=${workflow}&edit=1` };
+  if (service && (cause === "sign_in" || cause === "service")) return { label: cause === "service" ? "Integrations" : "Reconnect", href: `#/settings/integrations/${service}` };
   return cause && FIXES[cause];
 };
 // An error that stands beside a link to the page in Settings that it names.
@@ -37,7 +42,7 @@ export const withoutPage = (error: string) => error.replace(/ in Settings (?:> (
 // beside the Models link too, because the message would have to be typed again.
 export const mayRetry = (run: AiRun, actions: AiAction[], chat = false) =>
   run.status === "failed" && !run.retrying && !run.tried_again
-  && (fixOf(run) === undefined || run.failure?.cause === "sign_in" || (chat && fixOf(run) === MODELS))
+  && (fixOf(run) === undefined || run.failure?.cause === "sign_in" || run.failure?.cause === "service" || (chat && fixOf(run) === MODELS))
   && !actions.some((a) => a.status === "applied" || a.unconfirmed_at || (a.status === "proposed" && a.auto_apply));
 
 // A run's error without the outputs of the steps before the one that stopped,

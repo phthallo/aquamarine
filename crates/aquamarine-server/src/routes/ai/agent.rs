@@ -821,9 +821,9 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
             let by = (run.id, run.user_id, run.account_id);
             match boxed(|| fixed_step::run(pool, by, step)).await {
                 Ok(Ok(reply)) => Ok((reply, None)),
-                Ok(Err(message)) => {
-                    boxed(|| blame_sign_in(pool, run.user_id, &tool, &message, &mut at)).await;
-                    Err(Stop::Provider(message))
+                Ok(Err(failed)) => {
+                    boxed(|| blame(pool, run.user_id, &tool, &failed, &mut at)).await;
+                    Err(Stop::Provider(failed.message))
                 }
                 Err(error) => {
                     let error = error.body();
@@ -834,9 +834,7 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
         }
         None => {
             let done = boxed(|| drive(pool, &run, &mut transcript, &mut shown, &mut at.tool)).await;
-            if let Err(Stop::Provider(message)) = &done {
-                at.cause = Cause::said(message);
-            }
+            at.cause = cause_of(&done);
             done
         }
     };
@@ -845,22 +843,44 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-/// Sets the cause in `at` when the `error` of a step that ran `tool` says that
-/// `user` has to sign in to the tool's service, and which service that is.
-/// When the services can't be read, the run still ends with `error`.
-async fn blame_sign_in(pool: &PgPool, user: Uuid, tool: &str, error: &str, at: &mut RunFailure) {
+/// The cause of an AI step that ended as `done`, when no provider's error
+/// says it.
+fn cause_of<T>(done: &Result<T, Stop>) -> Option<Cause> {
+    match done {
+        Err(Stop::Provider(message)) => Cause::said(message),
+        _ => None,
+    }
+}
+
+/// Sets the cause in `at` of a step that ran `tool` and `failed`: that `user`
+/// has to sign in to the tool's service or turn it on, and which service that
+/// is, or else the step's own cause. When the services can't be read, the run
+/// has only that one.
+async fn blame(
+    pool: &PgPool,
+    user: Uuid,
+    tool: &str,
+    failed: &fixed_step::Failed,
+    at: &mut RunFailure,
+) {
+    at.cause = failed.cause;
     let Ok(mut conn) = pool.acquire().await else {
         return;
     };
-    let servers = servers::of_user(&mut conn, user).await.unwrap_or_default();
-    let blamed = servers.iter().find(|server| {
-        tool.starts_with(&format!("{}__", server.slug()))
-            && (server.signed_out(error)
-                || error == mail::no_permission(server.name())
-                || error == server.denied())
+    let error = &failed.message;
+    let mut servers = servers::of_user(&mut conn, user).await.unwrap_or_default();
+    servers.retain(|server| tool.starts_with(&format!("{}__", server.slug())));
+    let signed_out = servers.iter().find(|server| {
+        server.signed_out(error)
+            || *error == mail::no_permission(server.name())
+            || *error == server.denied()
     });
-    if let Some(server) = blamed {
-        at.cause = Some(Cause::SignIn);
+    let off = || servers.iter().find(|server| !server.enabled);
+    let blamed = signed_out
+        .map(|server| (Cause::SignIn, server))
+        .or_else(|| Some((Cause::Service, off()?)));
+    if let Some((cause, server)) = blamed {
+        at.cause = Some(cause);
         at.service = server.service().map(|service| service.key.to_string());
     }
 }
@@ -934,9 +954,9 @@ async fn run_steps(
                 match boxed(|| whats_new::read(pool, by, workflow, arguments)).await? {
                     whats_new::Read::New(read) => news.insert(read).said.clone(),
                     whats_new::Read::Ended(reply) => return Ok((reply, None)),
-                    whats_new::Read::Failed { message, sign_in } => {
-                        if let Some(service) = sign_in {
-                            at.cause = Some(Cause::SignIn);
+                    whats_new::Read::Failed { message, cause } => {
+                        if let Some((cause, service)) = cause {
+                            at.cause = Some(cause);
                             at.service = Some(service.to_string());
                         }
                         return Err(Stop::Provider(failed(&outputs, &message)));
@@ -959,9 +979,9 @@ async fn run_steps(
                 step.filled = filled;
                 match boxed(|| fixed_step::run(pool, by, step)).await {
                     Ok(Ok(reply)) => reply,
-                    Ok(Err(message)) => {
-                        boxed(|| blame_sign_in(pool, run.user_id, tool, &message, at)).await;
-                        return Err(Stop::Provider(failed(&outputs, &message)));
+                    Ok(Err(stopped)) => {
+                        boxed(|| blame(pool, run.user_id, tool, &stopped, at)).await;
+                        return Err(Stop::Provider(failed(&outputs, &stopped.message)));
                     }
                     Err(error) => {
                         let error = error.body();
@@ -996,12 +1016,12 @@ async fn run_steps(
                         done.map(|(reply, _)| Some(reply))
                     }
                 };
+                at.cause = cause_of(&done);
                 match done {
                     Ok(Some(reply)) => reply,
                     // Nothing is left for the steps after it.
                     Ok(None) => break,
                     Err(Stop::Provider(message)) => {
-                        at.cause = Cause::said(&message);
                         return Err(Stop::Provider(failed(&outputs, &message)));
                     }
                     Err(Stop::Model(error)) => {

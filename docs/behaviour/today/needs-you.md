@@ -116,7 +116,7 @@ The tab chosen, or the page being open, is remembered for the session on this de
 
 **3. Status.** One line for each agent, and for each plain workflow, that only needs knowing about, in small grey text with quiet links, 44 px high on a touch screen, and the web watches that fail.
 
-- "Stopped at the AI limit" has "Limits", which opens Settings, AI. "Paused after 3 failed runs" has "Resume" and "Runs". Both have a quiet "Why?", which opens the last run's error on a line of its own. The link that a [failed run](../workflows.md#why-a-run-failed) has to a page in Settings stands after the error, such as "Reconnect".
+- "Stopped at the AI limit" has "Limits", which opens Settings, AI. "Paused after 3 failed runs" has "Resume" and "Runs". Both have a quiet "Why?", which opens the last run's error on a line of its own. The link that a [failed run](../workflows.md#why-a-run-failed) has to a page in Settings stands after the error, such as "Reconnect", and so does "Edit workflow".
 - "2 held back" has "Show", which lists the sets the Reviewer held back as rows. Each opens like a card: its title, its changes, "Held back: <reason>" and "Restore", which makes it a card that waits. Held sets are left out of the count and the notification.
 
 **A change-set card**, top to bottom: the title, the rows (a new task's has [what it came from](../tasks/task-views.md) under it), one row of actions, then the Reviewer's line ([proposed actions](../ai/proposed-actions.md)).
