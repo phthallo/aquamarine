@@ -117,6 +117,20 @@ describe("several deadlines in one line", () => {
     expect(read.eventParts).toEqual(parts);
   });
 
+  // A new event from either line was a second rehearsal, or one named by the
+  // whole line.
+  it.each([
+    ["the choir rehearsal moved to thu 12 nov 5pm", "ask", "event"],
+    ["dentist fri 3pm. need milk", "journal", "event"],
+    ["lunch with @ben moved to friday 1pm", "ask", "event"],
+    ["- [ ] choir rehearsal moved to thu 5pm", "task", "task"]
+  ])("picks %j as %s with the AI on, and as %s without", async (line, on, off) => {
+    await wasmReady;
+    const read = (ai: boolean) => composerReadings(store, line, { ai, day: null });
+    expect([read(true).fallback, read(false).fallback]).toEqual([on, off]);
+    expect(read(true).list.map((r) => r.id)).toEqual(["task", "event", "journal", "ask"]);
+  });
+
   it("offers one task beside several, and only then", async () => {
     await wasmReady;
     const chips = (text: string) => composerReadings(store, text, { ai: false, day: null }).list.map((r) => r.label);

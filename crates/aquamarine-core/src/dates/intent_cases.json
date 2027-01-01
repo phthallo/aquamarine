@@ -141,6 +141,7 @@
     {
       "text": "yesterday sam moved our meeting to 3pm",
       "readings": [
+        {"score": 90, "kind": "ask"},
         {"score": 75, "kind": "event", "title": "yesterday sam moved our meeting", "date": "2026-11-03", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
         {"score": 60, "kind": "task", "tasks": [{"title": "yesterday sam moved our meeting", "due_on": null, "scheduled_at": "2026-11-03T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
       ]
@@ -155,6 +156,7 @@
     {
       "text": "meeting 3pm with sam rescheduled yesterday",
       "readings": [
+        {"score": 90, "kind": "ask"},
         {"score": 75, "kind": "event", "title": "meeting with sam rescheduled yesterday", "date": "2026-11-03", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
         {"score": 60, "kind": "task", "tasks": [{"title": "meeting with sam rescheduled yesterday", "due_on": null, "scheduled_at": "2026-11-03T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
       ]
@@ -560,6 +562,7 @@
     {
       "text": "moved the plumber to friday 3pm",
       "readings": [
+        {"score": 90, "kind": "ask"},
         {"score": 75, "kind": "event", "title": "moved the plumber", "date": "2026-11-06", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
         {"score": 60, "kind": "task", "tasks": [{"title": "moved the plumber", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
       ]
@@ -1274,6 +1277,188 @@
       "text": "résume ma semaine",
       "readings": [
         {"score": 60, "kind": "task", "tasks": [{"title": "résume ma semaine", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "the choir rehearsal moved to thu 12 nov 5pm",
+      "readings": [
+        {"score": 90, "kind": "ask"},
+        {"score": 75, "kind": "event", "title": "the choir rehearsal moved", "date": "2026-11-12", "time": "17:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "the choir rehearsal moved", "due_on": "2026-11-12", "scheduled_at": "2026-11-12T17:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "choir rehearsal on thu 12 nov is cancelled",
+      "readings": [
+        {"score": 90, "kind": "ask"},
+        {"score": 70, "kind": "task", "tasks": [{"title": "choir rehearsal is cancelled", "due_on": "2026-11-12", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "choir rehearsal is cancelled", "date": "2026-11-12", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "choir rehersal resched to fri 5pm",
+      "readings": [
+        {"score": 90, "kind": "ask"},
+        {"score": 70, "kind": "task", "tasks": [{"title": "choir rehersal resched to fri 5pm", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T17:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 55, "kind": "event", "title": "choir rehersal resched to fri 5pm", "date": "2026-11-06", "time": "17:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "dentist fri 3pm cxl",
+      "readings": [
+        {"score": 90, "kind": "ask"},
+        {"score": 75, "kind": "event", "title": "dentist cxl", "date": "2026-11-06", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "dentist cxl", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "sams party isnt on fri, its moved to sat",
+      "readings": [
+        {"score": 90, "kind": "ask"},
+        {"score": 75, "kind": "event", "title": "sams party isnt, its moved to sat", "date": "2026-11-06", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "sams party isnt, its moved to sat", "due_on": "2026-11-06", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "exam pushed back a week",
+      "readings": [
+        {"score": 90, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "exam pushed back a week", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 45, "kind": "event", "title": "exam pushed back a week", "date": null, "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "meeting brought forward to 2pm",
+      "readings": [
+        {"score": 90, "kind": "ask"},
+        {"score": 75, "kind": "event", "title": "meeting brought forward to 2pm", "date": "2026-11-03", "time": "14:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "meeting brought forward to 2pm", "due_on": null, "scheduled_at": "2026-11-03T14:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "gym class called off fri",
+      "readings": [
+        {"score": 90, "kind": "ask"},
+        {"score": 75, "kind": "event", "title": "gym class called off", "date": "2026-11-06", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "gym class called off", "due_on": "2026-11-06", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "meeting now at 5",
+      "readings": [
+        {"score": 90, "kind": "ask"},
+        {"score": 75, "kind": "event", "title": "meeting now", "date": "2026-11-03", "time": "17:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "meeting now", "due_on": null, "scheduled_at": "2026-11-03T17:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "choir rehearsal thu 5pm instead of wed",
+      "readings": [
+        {"score": 90, "kind": "ask"},
+        {"score": 70, "kind": "task", "tasks": [{"title": "choir rehearsal instead of wed", "due_on": "2026-11-05", "scheduled_at": "2026-11-05T17:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 55, "kind": "event", "title": "choir rehearsal instead of wed", "date": "2026-11-05", "time": "17:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "CANCELLED: choir rehearsal thu 12 nov",
+      "readings": [
+        {"score": 90, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "CANCELLED: choir rehearsal", "due_on": "2026-11-12", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "CANCELLED: choir rehearsal", "date": "2026-11-12", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "choir committee wed 11 nov 4pm school hall. nora owes me the forms, piet said hed bring the keys",
+      "readings": [
+        {"score": 90, "kind": "journal"},
+        {"score": 55, "kind": "event", "title": "choir committee school hall. nora owes me the forms, piet said hed bring the keys", "date": "2026-11-11", "time": "16:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 45, "kind": "task", "tasks": [{"title": "choir committee school hall. nora owes me the forms, piet said hed bring the keys", "due_on": "2026-11-11", "scheduled_at": "2026-11-11T16:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "choir fri 4pm nora owes me the forms",
+      "readings": [
+        {"score": 90, "kind": "journal"},
+        {"score": 70, "kind": "task", "tasks": [{"title": "choir nora owes me the forms", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T16:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 55, "kind": "event", "title": "choir nora owes me the forms", "date": "2026-11-06", "time": "16:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "dentist fri 3pm. need milk",
+      "readings": [
+        {"score": 90, "kind": "journal"},
+        {"score": 75, "kind": "event", "title": "dentist. need milk", "date": "2026-11-06", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "dentist. need milk", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "Move house sat 9am",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "Move house", "due_on": "2026-11-07", "scheduled_at": "2026-11-07T09:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 55, "kind": "event", "title": "Move house", "date": "2026-11-07", "time": "09:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "moving day friday",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "moving day", "due_on": "2026-11-06", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "moving day", "date": "2026-11-06", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "cancel gym membership friday",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "cancel gym membership", "due_on": "2026-11-06", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 35, "kind": "event", "title": "cancel gym membership", "date": "2026-11-06", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "postponed exam thu 9am",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "postponed exam", "date": "2026-11-05", "time": "09:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "postponed exam", "due_on": "2026-11-05", "scheduled_at": "2026-11-05T09:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "instead of gym: swim fri 6pm",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "instead of gym: swim", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T18:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 55, "kind": "event", "title": "instead of gym: swim", "date": "2026-11-06", "time": "18:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "The Cancelled Show fri 8pm",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "The Cancelled Show", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T20:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]},
+        {"score": 55, "kind": "event", "title": "The Cancelled Show", "date": "2026-11-06", "time": "20:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null}
+      ]
+    },
+    {
+      "text": "refund for cancelled flight fri",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "refund for cancelled flight", "date": "2026-11-06", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "refund for cancelled flight", "due_on": "2026-11-06", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "dentist fri 3pm. 12 mill st",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "dentist. 12 mill st", "date": "2026-11-06", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "dentist. 12 mill st", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "lunch w. sam fri 1pm",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "lunch w. sam", "date": "2026-11-06", "time": "13:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "lunch w. sam", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T13:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
+      "text": "dinner fri 7pm, sam said hell be late",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "dinner, sam said hell be late", "date": "2026-11-06", "time": "19:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
+        {"score": 60, "kind": "task", "tasks": [{"title": "dinner, sam said hell be late", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T19:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
       ]
     }
   ]

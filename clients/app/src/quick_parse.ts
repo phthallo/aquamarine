@@ -65,8 +65,11 @@ export type Intent =
   | { kind: "workflow"; start: WorkflowStart; instructions: string }
   | ({ kind: "filter" } & TaskFilterReading)
   | { kind: "bulk_move"; filter: TaskFilterReading; to_due_on: string | null; to_project_id: string | null; shift_days: number | null }
-  // A request to the assistant without a question mark.
-  | { kind: "ask" };
+  // A request to the assistant without a question mark, or a line that says
+  // something existing changed.
+  | { kind: "ask" }
+  // An event with something else written after it.
+  | { kind: "journal" };
 
 export type Reading = Intent & { score: number };
 
