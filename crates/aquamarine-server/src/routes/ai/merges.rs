@@ -3,7 +3,7 @@
 //! records, so each leaves an undo that names them all (`Writes::undo`):
 //! one Undo puts every record back. The executor reverts the kinds made
 //! here with [`revert`].
-use chrono::{NaiveDate, NaiveDateTime, TimeZone};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeZone};
 use chrono_tz::Tz;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -26,7 +26,7 @@ use crate::routes::pages::{archive_page, save_page};
 use crate::routes::settings_tags::retag_logged;
 use crate::routes::tasks::{self, Ws};
 use crate::routes::workflow_starts;
-use crate::{ApiError, reminders, tags, time};
+use crate::{ApiError, preferences, reminders, tags, time};
 
 pub(crate) const NOTES_MERGE: &str = "notes_merge";
 pub(crate) const TASKS_MERGE: &str = "tasks_merge";
@@ -320,14 +320,21 @@ async fn merge_notes(
 }
 
 /// Gives `into` what `from` has and it lacks, and answers `from`'s values
-/// that it has other ones for, by field. Only fields that `task_attrs`
-/// stores are given, since Undo puts back no others.
-async fn fill_task(
+/// that go, by field. Only fields that `task_attrs` stores are given, since
+/// Undo puts back no others.
+async fn take(
     conn: &mut PgConnection,
     ws: &Ws,
-    (into_id, into): (Uuid, &mut tasks::Fields),
-    from: &tasks::Fields,
+    into: &mut tasks::Stored,
+    from: &tasks::Stored,
 ) -> Result<Map<String, Value>, sqlx::Error> {
+    into.f.blocked_by.retain(|b| *b != from.id);
+    fill_task(&mut into.f, &from.f);
+    let left = into.merge_times(from);
+    lost(conn, ws, into, from, &left).await
+}
+
+fn fill_task(into: &mut tasks::Fields, from: &tasks::Fields) {
     into.due_on = into.due_on.or(from.due_on);
     into.scheduled_at = into.scheduled_at.or(from.scheduled_at);
     into.duration_minutes = into.duration_minutes.or(from.duration_minutes);
@@ -352,42 +359,114 @@ async fn fill_task(
             into.record_refs.push(link.clone());
         }
     }
+}
 
-    let mut not_kept = Map::new();
-    if from.due_on.is_some() && from.due_on != into.due_on {
-        not_kept.insert("due_on".into(), json!(from.due_on));
+/// A task's repeat, with the weekday that a weekly one without named days
+/// falls on.
+fn repeat_of(f: &tasks::Fields, zone: Tz) -> Option<Rule> {
+    let mut rule = f.recurrence.as_deref().and_then(Rule::parse)?;
+    if rule.freq == Freq::Weekly && rule.days.is_empty() && !f.repeat_from_completion {
+        let day = f
+            .due_on
+            .or(f.scheduled_at.map(|at| time::date_in(at, zone)));
+        rule.days.extend(day.map(|day| day.weekday()));
     }
-    if let Some(at) = from.scheduled_at
-        && into.scheduled_at != Some(at)
+    Some(rule)
+}
+
+/// The values of `from` that `kept`, which took what it could, doesn't have.
+/// `left`: the times of `from` that it couldn't take.
+async fn lost(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    kept: &tasks::Stored,
+    from: &tasks::Stored,
+    left: &[NaiveDateTime],
+) -> Result<Map<String, Value>, sqlx::Error> {
+    let (kept_id, kept, from) = (kept.id, &kept.f, &from.f);
+    let mut out = Map::new();
+    if from.due_on.is_some() && from.due_on != kept.due_on {
+        out.insert("due_on".into(), json!(from.due_on));
+    }
+    // One that moved among the other times took its length along.
+    let moved = |at| kept.other_times.iter().any(|t| t.starts() == at);
+    let next = from.scheduled_at.filter(|at| !moved(*at));
+    if let Some(at) = next
+        && kept.scheduled_at != Some(at)
     {
-        not_kept.insert("scheduled_at".into(), json!(time::json(at, ws.zone)));
+        out.insert("scheduled_at".into(), json!(time::json(at, ws.zone)));
     }
-    if from.recurrence.as_deref().is_some_and(|r| !r.is_empty())
-        && from.recurrence != into.recurrence
-    {
-        not_kept.insert("recurrence".into(), json!(from.recurrence));
+    let others: Vec<String> = left
+        .iter()
+        .filter(|at| Some(**at) != next)
+        .map(|at| time::json(*at, ws.zone))
+        .collect();
+    if !others.is_empty() {
+        out.insert("other_times".into(), json!(others));
     }
-    for (field, value, kept) in [
-        ("priority", from.priority.filter(|p| *p != 0), into.priority),
-        (
-            "duration_minutes",
-            from.duration_minutes,
-            into.duration_minutes,
-        ),
+    if let Some(stored) = from.recurrence.as_deref().filter(|r| !r.is_empty()) {
+        let (rule, stays) = (repeat_of(from, ws.zone), repeat_of(kept, ws.zone));
+        if rule != stays || rule.is_none() && kept.recurrence.as_deref() != Some(stored) {
+            // A weekly one names its weekday, which its date alone can hold.
+            let weekly = rule.filter(|rule| rule.freq == Freq::Weekly);
+            let shown = weekly.map_or_else(|| stored.to_string(), |rule| rule.to_string());
+            out.insert("recurrence".into(), json!(shown));
+        }
+    }
+    let length = from
+        .duration_minutes
+        .filter(|_| from.scheduled_at.is_none() || next.is_some());
+    for (field, value, stays) in [
+        ("priority", from.priority.filter(|p| *p != 0), kept.priority),
+        ("duration_minutes", length, kept.duration_minutes),
         (
             "reminder_minutes",
             from.reminder_minutes,
-            into.reminder_minutes,
+            kept.reminder_minutes,
         ),
+        ("actual_minutes", from.actual_minutes, kept.actual_minutes),
     ] {
-        if value.is_some() && value != kept {
-            not_kept.insert(field.into(), json!(value));
+        if value.is_some() && value != stays {
+            out.insert(field.into(), json!(value));
         }
+    }
+    for (field, value, stays) in [
+        ("location", &from.location, &kept.location),
+        ("category", &from.category, &kept.category),
+    ] {
+        if value != stays && value.as_ref().is_some_and(|v| !params::blank(v)) {
+            out.insert(field.into(), json!(value));
+        }
+    }
+    if let Some(at) = from.snoozed_until.filter(|at| *at > time::now())
+        && kept.snoozed_until != Some(at)
+    {
+        out.insert("snoozed_until".into(), json!(time::json(at, ws.zone)));
+    }
+    if from.paused_at.is_some() && kept.paused_at.is_none() {
+        out.insert("paused".into(), json!(true));
+    }
+    if let Some(source) = from.source.as_ref().filter(|_| from.source != kept.source) {
+        out.insert("source".into(), json!(source.name));
+    }
+    if from.page_id == kept.page_id
+        && let Some(entry) = from.source_anchor.as_ref()
+        && kept.source_anchor.as_ref() != Some(entry)
+    {
+        out.insert("source_anchor".into(), json!(entry));
+    }
+    let links: Vec<&String> = from
+        .record_refs
+        .iter()
+        .filter(|link| !kept.record_refs.contains(link))
+        .collect();
+    if !links.is_empty() {
+        out.insert("record_refs".into(), json!(links));
     }
     let blockers: Vec<Uuid> = from
         .blocked_by
         .iter()
-        .filter(|b| **b != into_id && !into.blocked_by.contains(b))
+        .filter(|b| **b != kept_id && !kept.blocked_by.contains(b))
         .copied()
         .collect();
     if !blockers.is_empty() {
@@ -398,31 +477,159 @@ async fn fill_task(
         .bind(blockers)
         .fetch_all(&mut *conn)
         .await?;
-        not_kept.insert("blocked_by".into(), json!(titles));
+        if !titles.is_empty() {
+            out.insert("blocked_by".into(), json!(titles));
+        }
     }
-    for (field, id, kept, sql) in [
+    let parent = from.parent_id.filter(|parent| *parent != kept_id);
+    for (field, id, stays, sql) in [
         (
             "project",
             from.project_id,
-            into.project_id,
+            kept.project_id,
             "SELECT name FROM projects WHERE id = $1",
         ),
         (
             "assignee",
             from.assignee_id,
-            into.assignee_id,
+            kept.assignee_id,
             "SELECT name FROM users WHERE id = $1",
         ),
+        (
+            "parent",
+            parent,
+            kept.parent_id,
+            "SELECT title FROM tasks WHERE id = $1",
+        ),
     ] {
-        if id.is_some() && id != kept {
+        if id.is_some() && id != stays {
             let name: Option<String> = sqlx::query_scalar(sql)
                 .bind(id)
                 .fetch_optional(&mut *conn)
                 .await?;
-            not_kept.insert(field.into(), json!(name));
+            out.insert(field.into(), json!(name));
         }
     }
-    Ok(not_kept)
+    // Without its title, which would stay readable in the summary after the
+    // notes become end-to-end encrypted.
+    if from.page_id.is_some() && from.page_id != kept.page_id {
+        out.insert("linked_note".into(), json!(true));
+    }
+    Ok(out)
+}
+
+/// Stands before what a merge drops, in its summary.
+pub(super) const DROPS: &str = ". Drops: ";
+
+/// What [`lost`] answered, in words: "priority high", "reminder 1 hour before".
+fn in_words(lost: &Map<String, Value>, zone: Tz, clock: &str) -> Vec<String> {
+    let day = |value: &Value| {
+        let day = value.as_str().and_then(time::parse_date);
+        day.map(|day| day.format("%a %-d %b").to_string())
+    };
+    let moment = |value: &Value| {
+        let at = time::parse_time(value.as_str()?, zone)?;
+        let at = zone.from_utc_datetime(&at);
+        Some(at.format(&format!("%a %-d %b {clock}")).to_string())
+    };
+    let name = |value: &Value| value.as_str().map(quoted);
+    // The first two and a count.
+    let several = |value: &Value, word: &dyn Fn(&Value) -> Option<String>| {
+        let all = value.as_array()?;
+        let first: Vec<String> = all.iter().take(2).filter_map(word).collect();
+        Some(match all.len() {
+            0..=2 => first.join(" and "),
+            n => format!("{} and {} more", first.join(", "), n - 2),
+        })
+    };
+    let word = |field: &str, value: &Value| -> Option<String> {
+        Some(match field {
+            "due_on" => format!("due date {}", day(value)?),
+            "scheduled_at" => format!("scheduled time {}", moment(value)?),
+            "other_times" => {
+                let one = value.as_array()?.len() == 1;
+                let word = if one { "time" } else { "times" };
+                format!("{word} {}", several(value, &moment)?)
+            }
+            "recurrence" => match value.as_str().and_then(Rule::parse) {
+                Some(rule) => format!("repeat {}", rule.describe()),
+                None => "repeat".into(),
+            },
+            "priority" => match value.as_i64()? {
+                1 => "priority low".into(),
+                2 => "priority medium".into(),
+                3 => "priority high".into(),
+                n => format!("priority {n}"),
+            },
+            "duration_minutes" => format!("duration {}", length(value.as_i64()?)),
+            "reminder_minutes" => format!("reminder {}", ahead(value.as_i64()?)),
+            "snoozed_until" => format!("snooze until {}", moment(value)?),
+            "paused" => "pause".into(),
+            "assignee" => format!("assignee {}", value.as_str()?),
+            "project" => format!("project {}", name(value)?),
+            "parent" => format!("parent task {}", name(value)?),
+            "blocked_by" => format!("blocked by {}", several(value, &name)?),
+            "linked_note" => "the linked note".into(),
+            "source_anchor" => {
+                let at = chrono::NaiveTime::parse_from_str(value.as_str()?.get(..5)?, "%H:%M");
+                format!("journal entry {}", at.ok()?.format(clock))
+            }
+            "source" => format!("source {}", name(value)?),
+            "record_refs" => match value.as_array()?.len() {
+                1 => "1 link".into(),
+                n => format!("{n} links"),
+            },
+            "location" => format!("location {}", name(value)?),
+            "category" => format!("category {}", name(value)?),
+            "actual_minutes" => format!("time taken {}", length(value.as_i64()?)),
+            _ => return None,
+        })
+    };
+    [
+        "due_on",
+        "scheduled_at",
+        "other_times",
+        "recurrence",
+        "priority",
+        "duration_minutes",
+        "reminder_minutes",
+        "snoozed_until",
+        "paused",
+        "assignee",
+        "project",
+        "parent",
+        "blocked_by",
+        "linked_note",
+        "source_anchor",
+        "source",
+        "record_refs",
+        "location",
+        "category",
+        "actual_minutes",
+    ]
+    .into_iter()
+    .filter_map(|field| word(field, lost.get(field)?))
+    .collect()
+}
+
+/// "45 min", "1 h 30 min", as `fmtMinutes` in clients/app/src/format.ts.
+fn length(minutes: i64) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+/// How long before a task's time its reminder comes: "1 hour before".
+fn ahead(minutes: i64) -> String {
+    let some = |n: i64, unit: &str| format!("{n} {unit}{} before", if n == 1 { "" } else { "s" });
+    match minutes {
+        0 => "at the time".into(),
+        m if m % 1440 == 0 => some(m / 1440, "day"),
+        m if m % 60 == 0 => some(m / 60, "hour"),
+        m => format!("{} before", length(m)),
+    }
 }
 
 /// What a merge's summary can say of a task besides its title.
@@ -440,7 +647,7 @@ impl Described {
     /// Whether it is closed, and its date, repeat, project and assignee,
     /// each where it differs from `other`'s, in brackets after a space, or
     /// nothing.
-    fn beside(&self, other: &Self, zone: Tz) -> String {
+    fn beside(&self, other: &Self, zone: Tz, clock: &str) -> String {
         let mut parts = Vec::new();
         if self.status != other.status {
             match self.status.as_str() {
@@ -452,7 +659,7 @@ impl Described {
         if (self.scheduled_at, self.due_on) != (other.scheduled_at, other.due_on) {
             if let Some(at) = self.scheduled_at {
                 let at = zone.from_utc_datetime(&at);
-                parts.push(format!("at {}", at.format("%a %-d %b %H:%M")));
+                parts.push(format!("at {}", at.format(&format!("%a %-d %b {clock}"))));
             }
             if let Some(day) = self.due_on {
                 parts.push(format!("due {}", day.format("%a %-d %b")));
@@ -503,14 +710,15 @@ fn repeats(rule: &Rule) -> String {
 }
 
 /// What sets the tasks `from` and `into` apart ([`Described::beside`]), for
-/// a merge's summary: two tasks to merge often have the same title.
+/// a merge's summary: two tasks to merge often have the same title. Then what
+/// the merge drops, after [`DROPS`], or nothing.
 pub(super) async fn task_differences(
     conn: &mut PgConnection,
     account: Uuid,
     zone: Tz,
     from: &str,
     into: &str,
-) -> Result<(String, String), sqlx::Error> {
+) -> Result<(String, String, String), ApiError> {
     let mut found: Vec<Described> = Vec::new();
     for id in [from, into].map(Uuid::parse_str).into_iter().flatten() {
         found.extend(
@@ -527,10 +735,30 @@ pub(super) async fn task_differences(
             .await?,
         );
     }
-    let [from, into] = found.as_slice() else {
+    let [gone, stays] = found.as_slice() else {
         return Ok(Default::default());
     };
-    Ok((from.beside(into, zone), into.beside(from, zone)))
+    let preferences = preferences::of_account(conn, account).await?;
+    let clock = match preferences::get(&preferences, "time_format") == json!("12h") {
+        true => "%-I:%M %P",
+        false => "%H:%M",
+    };
+    let ws = Ws {
+        zone,
+        ..Ws::of_account(account, &preferences)
+    };
+    let from = tasks::find(conn, &ws, from).await?;
+    let mut into = tasks::find(conn, &ws, into).await?;
+    let lost = take(conn, &ws, &mut into, &from).await?;
+    let mut drops = in_words(&lost, zone, clock).join(", ");
+    if !drops.is_empty() {
+        drops.insert_str(0, DROPS);
+    }
+    Ok((
+        gone.beside(stays, zone, clock),
+        stays.beside(gone, zone, clock),
+        drops,
+    ))
 }
 
 /// Why `from` can't be merged into `into`: its subtasks would go under a
@@ -704,13 +932,7 @@ async fn merge_tasks(
         .execute(&mut *conn)
         .await?;
     }
-    task.f.blocked_by.retain(|b| *b != from.id);
-    let mut not_kept = fill_task(conn, ws, (into.id, &mut task.f), &from.f).await?;
-    let left = task.merge_times(&from);
-    if !left.is_empty() {
-        let left: Vec<String> = left.iter().map(|at| time::json(*at, ws.zone)).collect();
-        not_kept.insert("other_times".into(), json!(left));
-    }
+    let not_kept = take(conn, ws, &mut task, &from).await?;
     let names = tags::split(&union(
         steps[0]["attrs"]["tag_names"].as_str().unwrap_or_default(),
         from_attrs["tag_names"].as_str().unwrap_or_default(),

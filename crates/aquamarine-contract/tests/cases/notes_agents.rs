@@ -42,6 +42,10 @@ pub const CASES: &[Case] = &[
         merge_reminders,
     ),
     case(
+        "notes-agents/a-task-merge-names-every-value-it-drops",
+        merge_names_drops,
+    ),
+    case(
         "notes-agents/a-merge-in-an-auto-workflow-waits-and-names-the-repeat-it-ends",
         workflow_merge_waits,
     ),
@@ -518,12 +522,76 @@ fn workflow_merge_waits(env: &Env) -> Outcome {
     let waiting = waiting_with(&ws, "tasks_merge")?;
     let summaries: Vec<&Value> = waiting.iter().map(|a| &a["summary"]).collect();
     let want = json!(
-        "Merge task “Water plants” (due Mon 28 Dec, repeats weekly) into “Water plants” (already done, no date, doesn't repeat)"
+        "Merge task “Water plants” (due Mon 28 Dec, repeats weekly) into “Water plants” (already done, no date, doesn't repeat). Drops: repeat every week on Mon"
     );
     if summaries != [&want] {
         return Err(format!("waiting: {summaries:?}, not {want}: {done}"));
     }
     ws.get(&format!("/tasks/{gone}"))?.ok()
+}
+
+/// The change of a task merge names each value that goes, times in the
+/// workspace's format, and nothing where both tasks have the same. So does the
+/// reply of a run that saves the merge itself.
+fn merge_names_drops(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    ws.patch("/me", json!({ "preferences": { "time_format": "12h" } }))?
+        .ok()?;
+    let note = |title: &str| ws.create("/pages", json!({ "title": title, "body": "x" }));
+    let (lease, flat) = (note("Lease")?, note("Flat")?);
+    let mut blockers = Vec::new();
+    for title in ["Ask the bank", "Find the key", "Get paid"] {
+        blockers.push(ws.create("/tasks", json!({ "title": title }))?);
+    }
+    let links: Vec<String> = (0..20).map(|n| format!("people/p{n}")).collect();
+    let kept = json!({ "title": "Pay rent", "due_on": "2027-03-03", "scheduled_at": "2027-03-03T09:00:00Z",
+        "recurrence": "weekly", "priority": 1, "duration_minutes": 45, "reminder_minutes": 30,
+        "page_id": flat, "record_refs": links });
+    let gone = json!({ "title": "Pay rent", "due_on": "2027-03-01", "scheduled_at": "2027-03-01T14:30:00Z",
+        "recurrence": "weekly", "priority": 3, "duration_minutes": 90, "reminder_minutes": 60,
+        "page_id": lease, "record_refs": ["people/p1", "people/p20"], "blocked_by": blockers,
+        "location": "Bank" });
+    for (from, want) in [
+        (
+            &gone,
+            "Merge task “Pay rent” (at Mon 1 Mar 2:30 pm, due Mon 1 Mar) into “Pay rent” \
+             (at Wed 3 Mar 9:00 am, due Wed 3 Mar). Drops: due date Mon 1 Mar, scheduled time Mon 1 Mar 2:30 pm, \
+             repeat every week on Mon, priority high, duration 1 h 30 min, reminder 1 hour before, \
+             blocked by “Ask the bank”, “Find the key” and 1 more, the linked note, 1 link, location “Bank”",
+        ),
+        (&kept, "Merge task “Pay rent” into “Pay rent”"),
+    ] {
+        let into = ws.create("/tasks", kept.clone())?;
+        let from = ws.create("/tasks", from.clone())?;
+        let workflow = ws.create(
+            "/workflows",
+            json!({ "name": "Tidy", "instructions": null, "level": "ask", "tool": "tasks_merge",
+                "tool_arguments": { "id": into, "from": from } }),
+        )?;
+        run(&ws, &workflow, 1)?;
+        let waiting = waiting_with(&ws, "tasks_merge")?;
+        let summary = waiting
+            .iter()
+            .find(|a| a["arguments"]["from"] == json!(from))
+            .map(|a| &a["summary"]);
+        if summary != Some(&json!(want)) {
+            return Err(format!("the change says {summary:?}, not {want}"));
+        }
+        for task in [into, from] {
+            ws.delete(&format!("/tasks/{task}"))?.ok()?;
+        }
+    }
+
+    ws.create("/tasks", json!({ "title": "Book venue", "priority": 1 }))?;
+    ws.create("/tasks", json!({ "title": "Book venue", "priority": 3 }))?;
+    age_edits(env, &ws)?;
+    let finder = workflow(&ws, "notes_find_merges", true)?;
+    let done = run(&ws, &finder, 1)?;
+    let want = "1 saved. Merged task “Book venue” into “Book venue”. Drops: priority high.";
+    done.get("reply")
+        .filter(|reply| **reply == json!(want))
+        .map(|_| ())
+        .ok_or_else(|| format!("the run says {}, not {want}", done["reply"]))
 }
 
 /// A capture saves its other changes at once, but a merge deletes a task, so
