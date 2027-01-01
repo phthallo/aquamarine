@@ -1,6 +1,7 @@
 import { createEffect, createSignal, createUniqueId, onMount, For, Show, type JSX } from "solid-js";
 import { ChevronLeft, ChevronRight, Ellipsis } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
 import { IconButton } from "~/ui/icon-button";
 import { Switch as Toggle, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
@@ -197,7 +198,7 @@ export function SettingsList<T>(props: { items: T[] | null | undefined; error: s
   });
   return (
     <Show when={props.items} fallback={<LoadState error={props.error} retry={props.retry} />}>
-      <For each={paging.shown()} fallback={<div class="row empty">{props.empty}</div>}>{(item) => props.children(item)}</For>
+      <For each={paging.shown()} fallback={<EmptyState size="line" title={props.empty} />}>{(item) => props.children(item)}</For>
       {paging.pager(props.label)}
     </Show>
   );

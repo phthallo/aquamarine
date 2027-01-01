@@ -83,7 +83,7 @@ export function openWorkflowHistory(store: Store, workflow: Workflow, saved: (w:
           <Show when={!versions.error} fallback={<p class="error">{errorText(versions.error)}</p>}>
             <Show when={versions()}>{(list) => <Show when={list().length !== 0} fallback={
               <>
-                <EmptyState title="No earlier versions yet">The settings a save replaces are kept here.</EmptyState>
+                <EmptyState size="line" title="No earlier versions yet" />
                 <div class="form-actions"><Button variant="outline" onClick={() => close()}>Close</Button></div>
               </>
             }>

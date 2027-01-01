@@ -3,6 +3,7 @@ import type { Store } from "../../store";
 import type { AccessEdit, AgentAccess, AiAction, Device } from "../../types";
 import { AddRow } from "~/ui/add-row";
 import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
 import { Facts } from "~/ui/facts";
 import { Switch, SwitchControl, SwitchLabel, SwitchThumb } from "~/ui/switch";
 import { ApiError } from "../../api";
@@ -427,7 +428,7 @@ export function McpAccess(props: { store: Store }) {
       </div>
       <div class="group">
         <h2>Changes they made</h2>
-        <For each={paging.shown()} fallback={<div class="row empty">No changes yet</div>}>{(c) => (
+        <For each={paging.shown()} fallback={<EmptyState size="line" title="No changes yet" />}>{(c) => (
           <Row label={shownSummary(c.summary)} detail={<Facts of={[c.client, fmtRelative(c.created_at)]} />}>
             <Show when={c.undoable} fallback={<span class="hint">{c.status === "undone" ? "Undone" : ""}</span>}>
               <Button size="sm" variant="outline" onClick={() => undo(c)}>Undo</Button>

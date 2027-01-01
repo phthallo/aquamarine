@@ -260,7 +260,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .workspace-list :is(button, [role="option"]):focus-visible .hint { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
 .workspace-list :is(button, [role="option"]):hover .hint { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
 .workspace-list svg { flex: none; color: var(--accent-text); }
-.workspace-none { margin: 0; padding: 6px var(--space); font-size: var(--text-sm); color: var(--ink-3); }
+.workspace-none { padding-inline: var(--space); }
 @media (pointer: coarse) { .workspace-list :is(button, [role="option"]) { min-height: 44px; } }
 .workspace-menu .workspace-invitation { margin: 4px 0; padding: 8px; }
 .workspace-actions { display: flex; flex-direction: column; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }

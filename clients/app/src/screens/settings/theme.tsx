@@ -3,6 +3,7 @@ import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import { X } from "lucide-solid";
 import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
 import { Segmented } from "~/ui/segmented";
 import { IconButton } from "~/ui/icon-button";
 import { ThemeSwatch } from "~/ui/theme-swatch";
@@ -254,7 +255,7 @@ export function ThemeEditor(props: { store: Store; part: "presets" | "colours" |
             <input ref={picker} type="file" accept=".json,application/json" hidden aria-label="Theme file" onChange={(e) => importFile(e.currentTarget.files?.[0])} />
           </div>
         </Row>
-        <For each={Object.keys(saved())} fallback={<div class="row empty">No saved themes</div>}>{(n) => (
+        <For each={Object.keys(saved())} fallback={<EmptyState size="line" title="No saved themes" />}>{(n) => (
           <Row label={n} hint={describe(saved()[n])}>
             <div class="row">
               <Button size="sm" variant="outline" onClick={() => apply(n)}>Apply</Button>
