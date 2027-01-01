@@ -6,6 +6,11 @@ aquamarine.ui.style(`
 .people-star { color: var(--accent-text); vertical-align: -2px; }
 .people-star svg { fill: currentColor; }
 .people-row .ext-item-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* "Talked" goes above its date, which leaves the name more room. */
+@container ext-view (width < 420px) {
+  .people-row > .ext-aside:has(> time) { width: min-content; text-align: right; white-space: normal; }
+  .people-row > .ext-aside > time { white-space: nowrap; }
+}
 .people-next { margin: 0 0 24px; }
 .people-next-add > summary { display: inline-block; }
 .people-next-add > summary::before { content: none; }
