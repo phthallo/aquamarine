@@ -397,7 +397,7 @@ fieldset.plain:disabled ::placeholder { color: transparent; }
 .page-tree:not(.detail) .tree-row { content-visibility: auto; contain-intrinsic-size: auto 0px; }
 .page-tree .chevron { flex: none; color: var(--ink-3); transition: transform 150ms var(--ease-out); }
 .page-tree [aria-expanded="true"] > .chevron { transform: rotate(90deg); }
-.page-tree .rename { flex: 1; min-width: 0; font: inherit; padding: 0 4px; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); }
+.page-tree .rename { flex: 1; min-width: 0; font: inherit; min-height: 0; padding: 0 4px; color: var(--ink); }
 .page-tree .tree-menu {
   display: inline-flex;
   align-items: center;
