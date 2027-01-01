@@ -9,7 +9,7 @@
 .ask-reason, .ask-standing { color: var(--ink-2); }
 .ask-done { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: var(--text-sm); color: var(--ink-3); }
 .ask-done > .ask-refused { flex-basis: 100%; }
-.ask-done > p:not(.ask-refused) { max-width: calc(100% - 52px); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.ask-done > p:not(.ask-refused) { max-width: calc(100% - 52px); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: pre-line; }
 .ask-done > .link { flex: none; }
 .ask-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .ask-actions > button { max-width: 100%; height: auto; min-height: var(--btn-h-sm); padding-block: 4px; white-space: normal; overflow-wrap: anywhere; text-align: start; }

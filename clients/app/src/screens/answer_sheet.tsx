@@ -5,7 +5,7 @@
 // they are only ever text nodes.
 import { batch, createEffect, createMemo, createResource, createSignal, createUniqueId, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { Button } from "~/ui/button";
-import { addTasks, axisOf, busyOn, chosen, CHOICE, fits, follow, followReply, isAdded, openQuestions, passed, pickedName, press, readSheet, refetch, SLIDER, sheetNow, sliderAt, spanOf, takeBackTasks, toAdd, whoIs, whoOf, wordsOf, type Named, type ReadSheet } from "../answer_sheet";
+import { addTasks, axisOf, busyOn, chosen, CHOICE, fits, follow, followReply, held, isAdded, openQuestions, passed, pickedName, press, readSheet, refetch, SLIDER, sheetNow, sliderAt, spanOf, takeBackTasks, toAdd, whoIs, whoOf, wordsOf, type Named, type ReadSheet } from "../answer_sheet";
 import { fmtDate, fmtTimeOfDay, localDay } from "../format";
 import { change, type SheetNeed } from "../needs";
 import { attempt } from "../notify";
@@ -60,7 +60,7 @@ export function Sheet(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; 
   const send = (to: Store, run: AiRun, part: string, value: string | number, filled?: (undo: () => void) => void) => {
     const before = sheetNow(to, run);
     if (!before || !fits(before, part, value) || before.picks?.[part]?.value === value) return;
-    const id = press(to, run.id, { part, value }), now = sheetNow(to, run), plan = now && readSheet(now);
+    const id = press(to, run, { part, value }), now = sheetNow(to, run), plan = now && readSheet(now);
     if (plan && !openQuestions(to, now, plan).length) filled?.(() => undo(id));
     void attempt(() => follow(to, run, before));
   };
@@ -78,16 +78,16 @@ export function Sheet(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; 
   const left = () => settle(props.filled);
   const undo = (id: string) => {
     const { store: to, run } = props, before = sheetNow(to, run)!;
-    press(to, run.id, { undo: id });
+    press(to, run, { undo: id });
     void attempt(() => follow(to, run, before));
   };
-  if (untrack(can)) {
+  onCleanup(() => settle());
+  if (untrack(() => can() && !held(props.run))) {
     createPlace(PAST, el, () => [sheetKey(props.run.id)]);
     const again = () => void refetch(props.store, props.run.id);
     props.store.sheetWatch.add(again);
     onCleanup(() => props.store.sheetWatch.delete(again));
     onMount(() => { if (props.store.sheets.has(props.run.id)) again(); });
-    onCleanup(() => settle());
     createEffect(on(() => store() && props.run, (run) => void attempt(() => followReply(props.store, run))));
     const now = useNow();
     // The run's own question comes first in Needs you.

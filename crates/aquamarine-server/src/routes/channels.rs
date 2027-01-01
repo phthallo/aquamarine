@@ -314,6 +314,8 @@ struct Message {
     /// The question it answers, and whether the words are one of its choices.
     answers: Option<Uuid>,
     picked: bool,
+    /// What the member picked on its sheet, and left open.
+    picks: Option<Value>,
     /// Whether it approves the plan that it answers.
     approved: Option<bool>,
     /// Whether the session that asked has this answer.
@@ -332,10 +334,11 @@ fn select(rest: &str) -> String {
            AS mentions, \
          NOT ({OWN}) AND {CONCERNS} AS concerns, \
          CASE WHEN asks.message_id IS NOT NULL THEN jsonb_build_object('text', asks.question, \
-           'reason', asks.reason, 'choices', asks.choices, 'facts', asks.facts, \
+           'reason', asks.reason, 'choices', asks.choices, 'facts', asks.facts, 'sheet', asks.sheet, \
            'suggested', asks.choices[asks.suggested + 1], 'standing', asks.standing) END \
            AS question, \
          answered.message_id AS answers, COALESCE(answered.picked, false) AS picked, \
+         answered.picks, \
          CASE WHEN answered.kind = 'plan' THEN COALESCE(answered.picked, false) END AS approved, \
          answered.given_at IS NOT NULL AND answered.read_at IS NOT NULL AS settled, \
          CASE WHEN sub.message_id IS NOT NULL THEN jsonb_build_object('waiter', sub.waiter_id, \
@@ -375,6 +378,10 @@ impl Message {
         });
         if let Some(question) = &self.question {
             message["question"] = question.clone();
+            message["question"]["sheet"] = match &question["sheet"] {
+                Value::Null => Value::Null,
+                sheet => super::ai::sheet::plain(sheet),
+            };
         }
         if let Some(question) = self.answers {
             message["answers"] = json!(question);
@@ -393,6 +400,10 @@ impl Message {
             // An orchestrator can answer too, signed in for the same member.
             let member = self.author_kind == "member";
             message["by_your_member"] = json!(member && self.author_id == Some(who.member));
+        }
+        if let Some(picks) = &self.picks {
+            message["picks"] = picks["picks"].clone();
+            message["open"] = picks["open"].clone();
         }
         if let Some(approved) = self.approved {
             message["approved"] = json!(approved);

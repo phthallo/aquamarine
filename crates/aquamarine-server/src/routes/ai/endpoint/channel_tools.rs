@@ -12,7 +12,9 @@ use super::{Caller, waits};
 use crate::ApiError;
 use crate::auth::{self, Account, Grant, Session};
 use crate::changes::Changes;
+use crate::queue::boxed;
 use crate::routes::agent_access;
+use crate::routes::ai::sheet;
 use crate::routes::ai::workspace::{self, Reply, Tool};
 use crate::routes::channels::briefs::{self, Give};
 use crate::routes::channels::checks::{self, Verdict};
@@ -59,6 +61,16 @@ const BURST: &str = "Nothing was changed. You made many changes in a short time.
      ten minutes.";
 
 pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
+    // Made first, as both lists take much of the stack.
+    let mut sheet = sheet::schema();
+    sheet["description"] = json!(
+        "Days, people or a number for the person to pick, when one answer isn't enough. Ask each \
+         thing once, here or in `choices`"
+    );
+    tools_with(sheet)
+}
+
+fn tools_with(ask_sheet: Value) -> Vec<Tool> {
     let session = json!({ "type": "string", "maxLength": MAX_SESSION, "description": "A name for this session, the same in every call. Always send it: two sessions with the same name share their claims and their unread messages. Without it, the answer has a new `session` to send from then on." });
     let channel = json!({ "type": "string", "description": "A project's id, or \"general\" for the workspace" });
     let request_id = json!({ "type": "string", "maxLength": 100, "description": "Any text. Sent again with the same `session`, it answers the first message and posts nothing" });
@@ -102,7 +114,7 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
         tool(
             ASK,
             "write:tasks",
-            "Ask the person one question that you need answered to go on, with 2 to 4 answers to choose from. They can also type another. Add `facts` when the answers differ in something the person would compare, such as a price or a day. `ask` posts it in a channel, in the task's thread when it is about one; while it waits, for at most 7 days, your claim on that task holds. Go on with other work: the answer comes with your next channel or claim call, or with channel_wait. `withdraw` takes back a question that you no longer need answered. One question for each thread and 3 for each session can wait.",
+            "Ask the person one question that you need answered to go on, with 2 to 4 answers to choose from. They can also type another. Add `facts` when the answers differ in something the person would compare, such as a price or a day. `ask` posts it in a channel, in the task's thread when it is about one; while it waits, for at most 7 days, your claim on that task holds. Go on with other work: the answer comes with your next channel or claim call, or with channel_wait. With `sheet`, one answer can have several parts, which the person fills with a press and sends at once: the answer has them in `picks`, and in `open` those not picked. `withdraw` takes back a question that you no longer need answered. One question for each thread and 3 for each session can wait.",
             json!({
                 "action": { "type": "string", "enum": ["ask", "withdraw"] },
                 "channel": channel,
@@ -110,9 +122,10 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
                 "thread": { "type": "string", "description": "The message or task whose thread it goes in, by id" },
                 "question": { "type": "string", "description": "One question, on one line of at most 300 characters" },
                 "reason": { "type": "string", "description": "Why you need the answer, in one or two sentences, at most 500 characters" },
-                "choices": { "type": "array", "items": { "type": "string" }, "description": "2 to 4 different answers, each complete and at most 80 characters" },
+                "choices": { "type": "array", "items": { "type": "string" }, "description": "2 to 4 different answers, each complete and at most 80 characters. With `sheet`, one is enough, such as \"Use this plan\"" },
                 "facts": { "type": "array", "items": { "type": "string" }, "description": "A short fact for each of `choices`, in the same order, such as \"$84, arrives tomorrow\", at most 80 characters; \"\" for a choice without one" },
                 "suggested": { "type": "string", "description": "The one of `choices` that you would take, word for word" },
+                "sheet": ask_sheet,
                 "standing": {
                     "type": "object",
                     "description": "Where the work stands: `text` of at most 300 characters, and what is `done` and `left`, at most 10 lines of 120 characters each",
@@ -124,7 +137,7 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
                 },
                 "blocked": { "type": "boolean", "description": "true when you can't go on without the answer" },
                 "to_person": { "type": "boolean", "description": "true when only the person may decide. Else a question about a task that an orchestrator gave you goes to it first" },
-                "id": { "type": "string", "description": "With `withdraw`: the question's id" },
+                "id": { "type": "string", "description": "With `withdraw`: the question's id. With `ask`: your waiting question, whose sheet `sheet` replaces. What the person picked and is still there stays" },
                 "session": session,
                 "request_id": request_id,
             }),
@@ -151,6 +164,7 @@ pub(in crate::routes::ai) fn tools() -> Vec<Tool> {
                 "claim": { "type": "string", "description": "With the other actions: the claim's id" },
                 "text": { "type": "string", "description": "With the other actions: a message to post in the task's thread" },
                 "needs_ok": { "type": "string", "maxLength": 300, "description": "With `plan`: the one step you leave out until the person approves it. An answer with `approved` false refuses it: post a new plan or ask before you do that work" },
+                "sheet": { "type": "object", "description": "With `needs_ok`: parts of the plan for the person to pick, as `sheet` of channel_ask. The same plan with a new sheet replaces it" },
                 "ok": { "type": "boolean" },
                 "recommend": { "type": "string", "maxLength": 500 },
                 "task_version": { "type": "string" },
@@ -441,6 +455,23 @@ fn no_channel(on: Value, sent: &str) -> ApiError {
     })
 }
 
+/// `ask` with the `id` of a question that waits.
+async fn change_sheet(
+    by: &By<'_>,
+    who: &Who,
+    id: Uuid,
+    args: &Map<String, Value>,
+) -> Result<Value, ApiError> {
+    let (account, zone) = (by.account.id, by.zone);
+    let mut tx = by.pool.begin().await?;
+    channels::lock(&mut tx, account, who).await?;
+    let mut answer = questions::change_sheet(&mut tx, account, who, id, args, zone).await?;
+    let answers = questions::went_on(&mut tx, account, who, Some(id), zone).await?;
+    tx.commit().await?;
+    with_answers(&mut answer, answers);
+    Ok(answer)
+}
+
 async fn ask(by: &By<'_>, who: &Who, args: &Map<String, Value>) -> Result<Value, ApiError> {
     may_write(by)?;
     let account = by.account.id;
@@ -454,7 +485,10 @@ async fn ask(by: &By<'_>, who: &Who, args: &Map<String, Value>) -> Result<Value,
         tx.commit().await?;
         return withdrawn;
     }
-    let question = Ask::new(args)?;
+    if let Some(id) = channels::id_in(args.get("id"), "id")? {
+        return boxed(|| change_sheet(by, who, id, args)).await;
+    }
+    let question = Ask::new(args, zone)?;
     let channel = args.get("channel").map(params::to_s).unwrap_or_default();
     let mut tx = by.pool.begin().await?;
     channels::lock(&mut tx, account, who).await?;
@@ -627,7 +661,7 @@ async fn plan(by: &By<'_>, who: &Who, args: &Map<String, Value>) -> Result<Value
     let account = by.account.id;
     let claim = channels::id_in(args.get("claim"), "claim")?;
     let claim = claim.ok_or_else(|| refused("Give `claim`."))?;
-    let plan = Plan::new(args)?;
+    let plan = Plan::new(args, by.zone)?;
     let mut tx = by.pool.begin().await?;
     channels::lock(&mut tx, account, who).await?;
     let sign_in = by.session.id;

@@ -48,6 +48,22 @@ const PARTS: [&str; 4] = [CHOICE, "list", "graph", "tasks"];
 /// The keys that hold what the member did.
 const PRESSED: [&str; 5] = ["picks", "added", "rounds", "last", "dismissed"];
 
+/// The parts that an agent can send with a question in a channel: those of
+/// [`definition`] that the member fills.
+pub(crate) fn schema() -> Value {
+    let all = &definition()["input_schema"]["properties"];
+    let mut parts = json!({});
+    for key in ["title", CHOICE, "list", "graph"] {
+        parts[key] = all[key].clone();
+    }
+    // Its things are known again by their text.
+    if let Some(item) = parts["list"]["properties"]["items"]["items"]["properties"].as_object_mut()
+    {
+        item.remove("id");
+    }
+    json!({ "type": "object", "properties": parts, "required": ["title"] })
+}
+
 pub(super) fn definition() -> Value {
     let axis = json!({
         "type": "object",
@@ -300,6 +316,126 @@ fn content(input: &Value, today: NaiveDate) -> (Value, Vec<(&'static str, String
     add(&mut out, "list", sent("list").map(|l| list(l, range)));
     tasks(input, &mut out);
     (out, wrong)
+}
+
+/// The sheet that an agent sends with a question in a channel, checked as the
+/// assistant's, or all that is wrong with it: the agent can send it again. It has
+/// no button for tasks, as the agent makes those itself after the answer.
+pub(crate) fn sent(input: &Value, zone: Tz) -> Result<Value, String> {
+    let (mut sheet, mut wrong) = content(input, time::today(zone));
+    let parts = [CHOICE, "list", "graph"];
+    for key in parts {
+        if input
+            .get(key)
+            .is_some_and(|p| !p.is_null() && !p.is_object())
+        {
+            wrong.push((key, format!("{key} is not an object")));
+        }
+    }
+    if sheet["title"] == json!("") || !parts.iter().any(|key| sheet.get(*key).is_some()) {
+        let why = "a sheet needs a title and a choice, a list or a graph";
+        wrong.push(("title", why.into()));
+    }
+    if !wrong.is_empty() {
+        return Err(why(&wrong));
+    }
+    if let Some(sheet) = sheet.as_object_mut() {
+        sheet.remove("tasks");
+    }
+    for item in all_mut(sheet.get_mut("list"), "items") {
+        item["id"] = json!("");
+    }
+    sheet["type"] = json!(BLOCK);
+    Ok(sheet)
+}
+
+/// `new` of [`sent`] in place of `old`, or as the first one: what is still there
+/// keeps its id, so that a pick of it still fits.
+pub(crate) fn in_place_of(old: &Value, mut new: Value) -> Value {
+    with_ids(old, &mut new);
+    new["v"] = json!(old["v"].as_i64().unwrap_or_default() + 1);
+    new
+}
+
+/// The names that a member can pick from, for each thing.
+pub(crate) fn names(sheet: &Value) -> Vec<Vec<&str>> {
+    let of_item = |item| of(item, "names").filter_map(|n| n["name"].as_str());
+    let items = of(&sheet["list"], "items");
+    items.map(|item| of_item(item).collect()).collect()
+}
+
+/// What a member sends with their answer to a question with `sheet`: each of
+/// `picks`, a value by its part, in the sheet's words, and the questions that they
+/// left open. The slider counts where it stands, also when nobody moved it.
+pub(crate) fn picked(sheet: &Value, picks: &Value, zone: Tz) -> Result<Value, &'static str> {
+    let today = time::today(zone);
+    let mut sheet = sheet.clone();
+    for (part, value) in picks.as_object().into_iter().flatten() {
+        if !fits(&sheet, part, value) {
+            return Err("This is no longer on the sheet");
+        }
+        sheet["picks"][part] = json!({ "value": value });
+    }
+    let pick = |part: &str| &sheet["picks"][part]["value"];
+    let mut all = Vec::new();
+    if let Some(option) = of(&sheet[CHOICE], "options").find(|o| o["id"] == *pick(CHOICE)) {
+        if option["date"].as_str() < Some(today.to_string().as_str()) {
+            return Err("This day has passed");
+        }
+        let mut one = json!({ "question": sheet[CHOICE]["question"], "answer": when(option) });
+        for key in ["date", "from", "to"] {
+            if let Some(value) = option.get(key) {
+                one[key] = value.clone();
+            }
+        }
+        all.push(one);
+    }
+    for item in of(&sheet["list"], "items") {
+        let id = item["id"].as_str().unwrap_or_default();
+        if let Some(name) = of(item, "names").find(|n| n["id"] == *pick(id)) {
+            all.push(json!({
+                "thing": item["text"], "question": item["question"], "answer": name["name"],
+            }));
+        }
+    }
+    let slider = &sheet["graph"]["sliders"][0];
+    if slider.is_object() {
+        let at = Some(pick(SLIDER)).filter(|at| !at.is_null());
+        let at = at.or(Some(&slider["value"])).and_then(Value::as_f64);
+        let at = at.unwrap_or_default();
+        // A whole number without ".0".
+        let at = match at.fract() == 0.0 {
+            true => json!(at as i64),
+            false => json!(at),
+        };
+        all.push(json!({ "question": slider["label"], "answer": at }));
+    }
+    Ok(json!({ "picks": all, "open": questions(&sheet, today) }))
+}
+
+/// What [`picked`] answered, a line for each.
+pub(crate) fn picked_words(picked: &Value) -> String {
+    let said = |v: &Value| v.as_str().map_or_else(|| v.to_string(), String::from);
+    let asks = |question: String| match question.ends_with(['?', ':']) {
+        true => question,
+        false => format!("{question}:"),
+    };
+    let line = |p: &Value| format!("{} {}", asks(said(&p["question"])), said(&p["answer"]));
+    let open = of(picked, "open").map(|q| format!("{} Not picked", asks(said(q))));
+    let lines: Vec<String> = of(picked, "picks").map(line).chain(open).collect();
+    lines.join("\n")
+}
+
+/// `sheet` as an agent reads it: as a call gives one.
+pub(crate) fn plain(sheet: &Value) -> Value {
+    let mut out = told(sheet);
+    if let Some(out) = out.as_object_mut() {
+        out.remove("picked");
+    }
+    for item in all_mut(out.get_mut("list"), "items") {
+        item.as_object_mut().map(|item| item.remove("id"));
+    }
+    out
 }
 
 /// Puts when the tasks are due on `out`, if it has the list they are made from.
@@ -1020,14 +1156,14 @@ pub(super) fn of_answer(stored: &[Value]) -> impl Iterator<Item = Value> {
     sheet.into_iter().chain(change)
 }
 
-fn shown(mut sheet: Value) -> Value {
+pub(crate) fn shown(mut sheet: Value) -> Value {
     sheet["text"] = json!(words(&sheet));
     sheet
 }
 
 /// The sheet in words, for an app that doesn't know it, which shows them as
 /// Markdown: nothing in them is a link, a picture or a tag there.
-fn words(sheet: &Value) -> String {
+pub(crate) fn words(sheet: &Value) -> String {
     let said = |v: &Value| v.as_str().unwrap_or_default().to_string();
     let pick = |part: &str| sheet["picks"][part]["value"].clone();
     let x = pick(SLIDER).as_f64();

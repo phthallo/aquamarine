@@ -14,7 +14,7 @@ import { WorkLead } from "../one_place_links";
 import { useStore } from "../solid";
 import type { Store } from "../store";
 import { MOVED_MS } from "../views/task_day";
-import { changeWords } from "./channel_question";
+import { changeWords, leaveSheet, SheetOn } from "./channel_question";
 import type { Go } from "./receipts";
 import "../styles/change-set.css";
 import "../styles/channel_cards.css";
@@ -22,8 +22,9 @@ import "../styles/channel_cards.css";
 // Loads with the first work that has records.
 const Changed = lazy(() => import("./channel_records"));
 
-// What differs in Needs you, which has its own line for what was decided.
-export interface InNeeds { ref: (card: HTMLElement) => void; where: string; primary: boolean; done: (done: Done) => void }
+// What differs in Needs you, which has its own line for what was decided. Where it
+// isn't `primary` there is no room for a sheet, and `show` opens the card where there is.
+export interface InNeeds { ref: (card: HTMLElement) => void; where: string; primary: boolean; show: () => void; done: (done: Done) => void }
 
 export const cardIds = (items: readonly Item[]) => items.map((i) => (i.plan ? questionKey(i.id) : `check:${i.id}`));
 
@@ -96,6 +97,7 @@ export function WaitingCard(props: Props) {
   // before the answer to the first.
   let ended = 0;
   const press = (items: Item[], anyway: boolean) => {
+    leaveSheet(card);
     if (Math.abs(Date.now() - ended) < MOVED_MS) ended = Date.now();
     else void decide(items, { anyway });
   };
@@ -121,6 +123,8 @@ export function WaitingCard(props: Props) {
   const under = () => (need ? need.where : elsewhere() && !props.inThread ? workBy(works(about())) : null);
   const open = (item: Item) => (props.onThread ? () => props.onThread!(item.thread) : undefined);
   const filled = () => (need && !need.primary ? "outline" : "default");
+  const parts = () => ticked().some((item) => item.plan?.sheet && deck.mark(item).open[0]());
+  const small = () => !!need && !need.primary && live().some((item) => item.plan?.sheet);
   const reply = (variant: "default" | "ghost") => (
     <Show when={!many() && live()[0]}>{(item) => {
       const [replying, setReplying] = deck.mark(item()).replying;
@@ -139,7 +143,7 @@ export function WaitingCard(props: Props) {
           <For each={ids()}>{(id) => {
             const row = createMemo((was: Row) => rows().find((r) => r.item.id === id) ?? was, untrack(rows).find((r) => r.item.id === id)!);
             const mark = markOf(untrack(row));
-            return <CardRow store={props.store} nav={props.nav} channels={props.channels} item={row().item} gone={row().gone} away={!!elsewhere()} many={many()} ticked={mark.ticked} refused={mark.refused[0]} replying={mark.replying} off={off()}
+            return <CardRow store={props.store} nav={props.nav} channels={props.channels} item={row().item} gone={row().gone} away={!!elsewhere()} many={many()} ticked={mark.ticked} refused={mark.refused[0]} replying={mark.replying} off={off()} sheet={small() ? undefined : mark.open[1]}
               open={props.inThread ? undefined : open(row().item)} anyway={() => press([row().item], true)} reply={(text) => decide([row().item], { text })} />;
           }}</For>
         </ul>
@@ -149,7 +153,9 @@ export function WaitingCard(props: Props) {
         <Show when={live().length}>
           <div class="needs-actions">
             <Show when={stopped()}>{reply("default")}</Show>
-            <Button variant={!stopped() ? filled() : many() ? "outline" : "ghost"} size="sm" data-key="a" {...off()} disabled={store().offline || !ticked().length} onClick={() => press(ticked(), !!changed())}>{label()}</Button>
+            <Show when={!small()} fallback={<Button variant="outline" size="sm" data-key="a" onClick={() => need!.show()}>Answer</Button>}>
+            <Button variant={!stopped() ? (parts() ? "outline" : filled()) : many() ? "outline" : "ghost"} size="sm" data-key="a" {...off()} disabled={store().offline || !ticked().length} onClick={() => press(ticked(), !!changed())}>{label()}</Button>
+            </Show>
             <Show when={!stopped()}>{reply("ghost")}</Show>
           </div>
         </Show>
@@ -169,7 +175,7 @@ function checkLine({ work }: Item) {
 
 function CardRow(props: {
   store: Store; nav: Go | undefined; channels: Channels; item: Item; gone: boolean; away: boolean; many: boolean; ticked: ReturnType<typeof createSignal<boolean>>; refused: Accessor<NotSent | null>; replying: ReturnType<typeof createSignal<boolean>>;
-  off: { disabled: boolean; title?: string }; open: (() => void) | undefined; anyway: () => void; reply: (text: string) => Promise<boolean>;
+  off: { disabled: boolean; title?: string }; open: (() => void) | undefined; sheet: ((open: boolean) => void) | undefined; anyway: () => void; reply: (text: string) => Promise<boolean>;
 }) {
   const store = useStore(props.store);
   const id = createUniqueId();
@@ -197,6 +203,7 @@ function CardRow(props: {
           <p class="card-main" id={id}>{props.item.plan!.reason}</p>
           <p>{props.item.plan!.text}</p>
           <p>{title(props.many ? `${props.item.agent} in ` : "")}</p>
+          <Show when={!props.gone && !props.away && props.sheet}>{(open) => <SheetOn store={props.store} channels={props.channels} question={props.item.plan!} open={open()} />}</Show>
         </>}>{(work) => <>
           <p class="card-main" id={id} hidden={!props.many}>{title()}</p>
           <Show when={work().said}><Said text={work().said} /></Show>
