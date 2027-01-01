@@ -47,11 +47,11 @@ use crate::changes::Changes;
 use crate::key_ring::{KeySource, Keys};
 use crate::meaning::Asked;
 use crate::params::{self, Params, Patch};
-use crate::queue::boxed;
+use crate::queue::{Boxed, boxed};
 use crate::reminders::{self, Choice};
 use crate::routes::pages::publications::{self, DISPLAY, Publisher};
 use crate::routes::pages::vault::file_name;
-use crate::routes::pages::{archive_page, canvas, lock, restore_page, save_page, system_folder};
+use crate::routes::pages::{self, archive_page, canvas, lock, restore_page, system_folder};
 use crate::routes::tasks::{self, Ws};
 use crate::routes::{
     ROLES, about, calendar, deleted_items, identity, notifications, projects, records, routines,
@@ -2399,6 +2399,20 @@ fn searched(query: &str) -> String {
     params::strip(query).chars().take(QUERY_CHARS).collect()
 }
 
+/// [`pages::save_page`], boxed.
+fn save_page<'a>(
+    conn: &'a mut PgConnection,
+    account: Uuid,
+    changes: &'a mut Changes,
+    keys: Option<&'a Keys>,
+    id: Option<&'a str>,
+    params: &'a Params,
+) -> Boxed<'a, Result<Uuid, ApiError>> {
+    boxed(|| pages::save_page(conn, account, changes, keys, id, params))
+}
+
+/// Every call of a large function in here is [`boxed`]: a debug build's stack
+/// frame has room for all of them at once, whichever tool runs.
 async fn result(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -2505,7 +2519,8 @@ async fn result(
                 && matches!(writes.author, Some(tasks::Creator::Workflow(_)))
                 && !matches!(text(args, "kind").as_str(), "folder" | "section")
             {
-                let folder = system_folder(conn, account, keys, &mut writes.changes).await?;
+                let changes = &mut writes.changes;
+                let folder = boxed(|| system_folder(conn, account, keys, changes)).await?;
                 attrs.insert("parent_id".into(), json!(folder.to_string()));
             }
             if args.contains_key("tags") {
@@ -2682,13 +2697,13 @@ async fn result(
             opened_page(conn, ws, keys, page).await?
         }
         super::merges::NOTES_MERGE | super::merges::TASKS_MERGE | super::merges::TAGS_MERGE => {
-            super::merges::apply(conn, ws, keys, writes, name, args).await?
+            boxed(|| super::merges::apply(conn, ws, keys, writes, name, args)).await?
         }
         super::own_collections::CREATE | super::own_collections::CHANGE => {
             boxed(|| super::own_collections::apply(conn, ws, writes, name, args)).await?
         }
         super::self_tuning::TOOL => {
-            let (reply, undo) = super::self_tuning::apply(conn, ws, args).await?;
+            let (reply, undo) = boxed(|| super::self_tuning::apply(conn, ws, args)).await?;
             writes.undo = Some(undo);
             reply
         }
@@ -2715,7 +2730,7 @@ async fn result(
         super::fact_tidy::MERGE | super::fact_tidy::RETIRE => {
             let merge = name == super::fact_tidy::MERGE;
             let (reply, undo) =
-                super::fact_tidy::apply(conn, account, writes.user, merge, args).await?;
+                boxed(|| super::fact_tidy::apply(conn, account, writes.user, merge, args)).await?;
             writes.undo = Some(undo);
             reply
         }
@@ -2757,16 +2772,18 @@ async fn result(
             without_body(opened_page(conn, ws, keys, page).await?)
         }
         "notes_archive" => {
+            let changes = &mut writes.changes;
             let (page, taken_down) =
-                archive_page(conn, account, &mut writes.changes, keys, &id, false).await?;
+                boxed(|| archive_page(conn, account, changes, keys, &id, false)).await?;
             if taken_down {
                 writes.announce.push(page);
             }
             without_body(opened_page(conn, ws, keys, page).await?)
         }
         "notes_restore" => {
+            let changes = &mut writes.changes;
             let (page, back_online) =
-                restore_page(conn, account, &mut writes.changes, keys, &id, None).await?;
+                boxed(|| restore_page(conn, account, changes, keys, &id, None)).await?;
             if back_online {
                 writes.announce.push(page);
             }
@@ -2920,9 +2937,15 @@ async fn result(
             let reminder = Choice::sent(&params)?;
             let changes = &mut writes.changes;
             let mut event = if name == "events_create" {
-                calendar::create_event(conn, changes, account, ws.zone, &params, None, keys).await?
+                boxed(|| {
+                    calendar::create_event(conn, changes, account, ws.zone, &params, None, keys)
+                })
+                .await?
             } else {
-                calendar::update_event(conn, changes, account, ws.zone, &id, &params, keys).await?
+                boxed(|| {
+                    calendar::update_event(conn, changes, account, ws.zone, &id, &params, keys)
+                })
+                .await?
             };
             keep_reminder(conn, ws, writes.user, reminder, &mut event).await?;
             recurrence::name_days(&mut event, ws.home);
@@ -3055,9 +3078,10 @@ async fn result(
                 let before = tasks::find_for_update(conn, ws, &id).await?;
                 let mut task = before.clone();
                 let tag_names = task.assign(&params, conn, ws).await?;
+                let changes = &mut writes.changes;
                 let task =
-                    tasks::save(conn, &mut writes.changes, ws, &before, task, tag_names).await?;
-                tasks::close_if_sent(conn, &mut writes.changes, ws, &params, task).await?
+                    boxed(|| tasks::save(conn, changes, ws, &before, task, tag_names)).await?;
+                boxed(|| tasks::close_if_sent(conn, changes, ws, &params, task)).await?
             };
             with_when(one(conn, ws, "Task", task.id).await?, ws.zone)
         }
@@ -3067,9 +3091,9 @@ async fn result(
                 if !before.done() && !flag(args, "anyway") {
                     tasks::refuse_blocked(conn, account, &before).await?;
                 }
-                tasks::complete_task(conn, &mut writes.changes, ws, &before).await?
+                boxed(|| tasks::complete_task(conn, &mut writes.changes, ws, &before)).await?
             } else {
-                tasks::reopen_task(conn, &mut writes.changes, ws, &before).await?
+                boxed(|| tasks::reopen_task(conn, &mut writes.changes, ws, &before)).await?
             };
             one(conn, ws, "Task", task.id).await?
         }
@@ -3119,7 +3143,8 @@ async fn result(
                     task.f.status = Status::Inbox;
                 }
             }
-            let task = tasks::save(conn, &mut writes.changes, ws, &before, task, None).await?;
+            let changes = &mut writes.changes;
+            let task = boxed(|| tasks::save(conn, changes, ws, &before, task, None)).await?;
             one(conn, ws, "Task", task.id).await?
         }
         "routines_list" => {
@@ -3171,9 +3196,14 @@ async fn result(
             let report = crate::reports::time(conn, ws, from, to).await?;
             crate::routes::reports::json(&report)
         }
-        "meetings_tasks" => meetings_tasks(conn, ws, keys, writes, &text(args, "page_id")).await?,
+        "meetings_tasks" => {
+            let page = text(args, "page_id");
+            boxed(|| meetings_tasks(conn, ws, keys, writes, &page)).await?
+        }
         "notes_questions" => research::notes_questions(conn, ws).await?,
-        "notes_draft_answer" => research::notes_draft_answer(conn, ws, keys, writes, args).await?,
+        "notes_draft_answer" => {
+            boxed(|| research::notes_draft_answer(conn, ws, keys, writes, args)).await?
+        }
         "notes_check_watches" => research::notes_check_watches(conn, ws, keys, writes).await?,
         handoff::TOOL => handoff::hand_off(conn, ws, writes, args).await?,
         "notes_reading_digest" => research::notes_reading_digest(conn, ws, keys, writes).await?,
