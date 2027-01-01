@@ -39,10 +39,11 @@
 :root[data-phone="on"] .app > .bottom-nav { position: relative; z-index: var(--z-raised); }
 .bottom-nav > .capture[aria-expanded="true"] > span { background: var(--case-ink); color: var(--case); }
 /* A page a capture run read: title over site, one quiet card. */
-.ai-link-card { display: grid; gap: 2px; max-width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); color: var(--ink); text-decoration: none; }
+.ai-link-card { display: grid; gap: 2px; max-width: 100%; padding: var(--card-pad); border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); color: var(--ink); text-decoration: none; }
+:root[data-eink="on"] .ai-link-card { border-color: var(--line); }
 @media (hover: hover) and (pointer: fine) { .ai-link-card:hover { background: var(--state-hover); text-decoration: none; } }
 .ai-link-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.ai-link-card .title { font-size: var(--text-sm); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-link-card .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-link-card .site { font-size: var(--text-xs); color: var(--ink-3); }
 /* The Notes screen's heading; the gallery's own styles load with it
    (styles/note_gallery.css). */
