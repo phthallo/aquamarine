@@ -140,12 +140,21 @@ export async function makeRecord(store: Store, kind: AiSuggestion["kind"], f: Fi
 }
 
 // Takes back a record made by Auto. A task that has subtasks stays, which the
-// store says.
-export async function removeMade(store: Store, made: Made) {
+// store says. Returns what makes a task or event again, as it was.
+export async function removeMade(store: Store, made: Made): Promise<(() => Promise<Made>) | undefined> {
   const id = store.serverId(made.id);
-  if (made.type === "task") await store.deleteTaskAlone(id);
-  else if (made.type === "event") store.deleteEvent(id);
-  else if (made.type === "note") await store.archivePage(id);
+  if (made.type === "task") {
+    const task = store.tasks.get(id);
+    let kept = false;
+    const gone = await store.deleteTaskAlone(id, () => { kept = true; });
+    return async () => (task && gone && !kept ? { type: "task", id: (await store.remakeTask(task)).id } : made);
+  }
+  if (made.type === "event") {
+    const event = store.eventNow(id);
+    store.deleteEvent(id);
+    return async () => (event ? { type: "event", id: (await import("../convert")).remakeSeries(store, event, [])[0] } : made);
+  }
+  if (made.type === "note") await store.archivePage(id);
   else {
     const claim = peopleClaim(store);
     if (claim) await hostFor(store)!.deleteReference(claim, made.id);

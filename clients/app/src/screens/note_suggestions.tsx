@@ -131,7 +131,8 @@ export interface SuggestSource {
   // link that comes after its editor closed. False when the words are not
   // there exactly once.
   linkSaved: (pageId: string, words: string, markdown: string) => boolean;
-  remove: (made: Made) => Promise<void>;
+  // Returns what makes a task or event again.
+  remove: (made: Made) => Promise<(() => Promise<Made>) | undefined>;
   // remove, returning what makes a task again; null for other records.
   takeBack: (made: Made, written: Fields | null) => Promise<(() => Promise<Made>) | null>;
   // The server's id of a task or event made here, once its create is sent,
@@ -185,9 +186,9 @@ export interface SuggestEdit {
   // such link from `near` on, else the first in the note. `was`: the same
   // words as `link` answered them, with their marks.
   unlink: (markdown: string, text: string, near: number, was?: Replaced) => void;
-  // Points the link written as `markdown` at `link` instead, outside the
-  // editor's undo history so a redo still waiting stays.
-  relink: (markdown: string, link: Link) => void;
+  // Points the link written as `markdown` at `link`, which has the same words,
+  // outside the editor's undo history so a redo still waiting stays.
+  relink: (markdown: string, link: { markdown: string; href: string }) => void;
   text: (from: number, to: number) => string;
   // `text` answers Markdown, as in Source, and not plain words.
   markdown?: boolean;
@@ -2384,14 +2385,19 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     for (const kind of new Set(undone.map((a) => a.kind))) if (kind) s.trust?.drop(kind);
     // With the words back, the paragraph reads as before Auto.
     for (const a of undone) if (a.kind && blocks[a.block]) declined.add(blocks[a.block].text);
-    await removeAll(s, undone.flatMap((a) => (a.made ? [a.made] : [])));
+    const gone = undone.flatMap((a) => (a.made ? [{ a, made: a.made, done: s.remove(a.made) }] : []));
+    // The editor's own undo may bring a link back, each on its own.
+    for (const { a, made, done } of gone) if (a.link && (made.type === "task" || made.type === "event")) unlinked.push({ entries: [a], remake: [() => done.then((again) => again?.() ?? made, () => made)], quiet: true });
+    await removeAll(s, gone.map((g) => g.made), gone.map((g) => g.done));
     edit.refresh();
   }
 
   // Auto's tasks whose links an editor undo took out. They are removed
   // then, as the margin's Undo does, and made again when a redo writes the
-  // links back or the notice's Undo is used.
-  let unlinked: { entries: Auto[]; remake: ((() => Promise<Made>) | null)[] }[] = [];
+  // links back or the notice's Undo is used. `quiet`: removed by the margin's
+  // Undo, which has no notice, and made again when an editor undo writes the
+  // link back.
+  let unlinked: { entries: Auto[]; remake: ((() => Promise<Made>) | null)[]; quiet?: boolean }[] = [];
 
   // Read from the frame: while it is made, the editor's state is still the
   // one before the change.
@@ -2418,8 +2424,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     if (!entries.length) return;
     unlinked.push({ entries, remake: remake.filter((r) => r) });
     // One notice for undos in a row; its Undo makes all of them again.
-    const removed = unlinked.reduce((n, g) => n + g.entries.length, 0);
-    undoNote(`Removed ${removed} ${removed === 1 ? "task" : "tasks"}`, () => Promise.all(unlinked.map((g) => remakeUnlinked(s, g, false))));
+    const told = () => unlinked.filter((g) => !g.quiet);
+    const removed = told().reduce((n, g) => n + g.entries.length, 0);
+    undoNote(`Removed ${removed} ${removed === 1 ? "task" : "tasks"}`, () => Promise.all(told().map((g) => remakeUnlinked(s, g, false))));
   }
 
   // With `written`, a redo put the old links back: they point at the
@@ -2436,15 +2443,17 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       if (!written) { await linkMade(s, made, words, { from: -1, to: -1, text: words }, entry); return; }
       const id = await s.settled(made);
       if (!id) return;
-      const link = recordLink({ kind: "task", id, title: words }, !!edit.markdown);
-      edit.relink(a.link!.markdown, link);
-      entry.link = { markdown: link.markdown, text: words, was: a.link!.was };
+      const href = referenceHref(CORE, `${made.type}-${id}`);
+      const markdown = a.link!.markdown.replace(/[^(]*(?=\)$)/, href);
+      writing = true;
+      try { edit.relink(a.link!.markdown, { markdown, href }); } finally { writing = false; }
+      entry.link = { ...a.link!, markdown };
     }));
   }
 
   // Removes records an undo made; the ones still there get a note with Retry.
-  async function removeAll(s: SuggestSource, made: Made[]) {
-    const left = (await Promise.all(made.map((m) => s.remove(m).then(() => null, () => m)))).filter((m): m is Made => m != null);
+  async function removeAll(s: SuggestSource, made: Made[], done = made.map((m) => s.remove(m))) {
+    const left = (await Promise.all(made.map((m, i) => done[i].then(() => null, () => m)))).filter((m): m is Made => m != null);
     if (!left.length) return;
     const first = left[0];
     // Only tasks and events have a title to read here.
