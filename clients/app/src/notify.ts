@@ -738,13 +738,24 @@ export function undoIn(dialog: Element) {
 export async function undoLast(here?: Here) {
   const wait = waits.at(-1);
   if (wait) { wait.cancel(); return true; }
+  while (redoing) await redoing;
   for (const c of undos.filter((c) => c.stale?.())) undos.splice(undos.indexOf(c), 1)[0].dropped?.();
   const change = undos.filter((c, i) => (c.newest ? i === undos.length - 1 : !here || c === noteChange || here(c.route!))).at(-1);
   if (!change) { notice({ text: here ? "Nothing to undo in this note outside its text" : "Nothing to undo" }); return false; }
   return undoChange(change);
 }
 
-async function undoChange(change: Change) {
+// The undo and the redo under way. A change is in neither list until its turn
+// ends, so a key pressed meanwhile would pass over it.
+let undoing: Promise<boolean> | null = null;
+let redoing: Promise<boolean> | null = null;
+
+function undoChange(change: Change) {
+  const mine = undoNow(change).finally(() => { if (undoing === mine) undoing = null; });
+  return undoing = mine;
+}
+
+async function undoNow(change: Change) {
   const at = undos.indexOf(change);
   if (at < 0) { notice({ text: change.gone }); return false; }
   undos.splice(at, 1);
@@ -763,12 +774,18 @@ async function undoChange(change: Change) {
 }
 
 export async function redoLast(here?: Here) {
+  while (undoing) await undoing;
   const change = redos.filter((c, i) => (c.newest ? i === redos.length - 1 && !c.stale!() : !here || here(c.route!))).at(-1);
   if (!change) { notice({ text: here ? "Nothing to redo in this note outside its text" : "Nothing to redo" }); return false; }
   return redoChange(change);
 }
 
-async function redoChange(change: Change) {
+function redoChange(change: Change) {
+  const mine = redoNow(change).finally(() => { if (redoing === mine) redoing = null; });
+  return redoing = mine;
+}
+
+async function redoNow(change: Change) {
   const at = redos.indexOf(change);
   if (at < 0) { notice({ text: "Nothing to redo" }); return false; }
   redos.splice(at, 1);
