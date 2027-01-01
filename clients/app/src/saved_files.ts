@@ -4,8 +4,9 @@ import { ApiError } from "./api";
 import type { Attachment } from "./attachments";
 import { kindOf } from "./capture_kinds";
 import type { ExtensionHost } from "./extensions/host";
-import { undoNote } from "./notify";
-import { ITEMS, change, dataOf, find, finishRead, inOrder, noteArchived, noteOf, opens, putPicture, savedHost, savedNote, sealIfNeeded, toRead, undo, type Changes, type ItemData, type Open, type Wait } from "./saved";
+import { EditedSince, undoNote } from "./notify";
+import { pageEditedSince } from "./page_edits";
+import { ITEMS, change, dataOf, find, finishRead, inOrder, noteArchived, noteOf, opens, putPicture, savedHost, savedNote, sealIfNeeded, TITLE_MAX, toRead, undo, type Changes, type ItemData, type Open, type Wait } from "./saved";
 import { SAVED } from "./saved_address";
 import type { Store } from "./store";
 
@@ -13,6 +14,8 @@ import type { Store } from "./store";
 const PICTURE_SIZE = 200;
 // The host answers with the whole file where it can't draw a smaller one.
 const PICTURE_MAX = 300_000;
+
+const embed = (name: string) => `![[${name}]]\n`;
 
 async function smallPicture(host: ExtensionHost, item: string, file: Attachment): Promise<string | null> {
   if (kindOf(file.content_type, file.name) !== "photo") return null;
@@ -38,13 +41,29 @@ export async function keepFile(store: Store, host: ExtensionHost, wait: Wait) {
     const file = item.attachment ? attachments.get(item.attachment) : null;
     if (!file) return change(host, id, { wanted: null, problem: "error" });
     const picture = item.picture ? null : await smallPicture(host, id, file);
-    const data: Changes = { wanted: null, problem: null, note: await savedNote(store, wait, item.title, `![[${file.name}]]\n`), ...(picture && { picture }) };
+    const data: Changes = { wanted: null, problem: null, note: await savedNote(store, wait, item.title, embed(file.name)), ...(picture && { picture }) };
     await finishRead(host, id, data);
     const open = opens(store).find((o) => o.item === id);
     if (!open) return;
     for (const key of Object.keys(data)) open.changed.add(key);
     open.note = data.note!;
   });
+}
+
+// What the app keeps of an item by itself, and whether it was read.
+const KEPT = ["keys", "wanted", "problem", "note", "picture", "status", "archived", "saved_at"];
+
+// Whether Undo would delete an item, or archive a note, that was edited since.
+async function editedSince(store: Store, { item, before }: Open, made: ItemData | null, back: () => boolean) {
+  if (before || !made) return back();
+  const row = await (await savedHost(store, false))?.record(SAVED, ITEMS, item);
+  if (!row) return false;
+  const data = dataOf(row);
+  if (row.tags?.length || Object.keys({ ...made, ...data }).some((k) => !KEPT.includes(k) && data[k] !== made[k])) return true;
+  const note = noteOf(store, data.note);
+  if (!note || noteArchived(store, note)) return false;
+  const { title, body } = note.body == null && !note.locked ? await store.loadPage(note.id) : note;
+  return title !== made.title.slice(0, TITLE_MAX) || body !== embed(store.attachments.get(made.attachment!)?.name ?? made.title);
 }
 
 // "Add to Saved" on a file of an entry and in the file viewer.
@@ -55,6 +74,7 @@ export async function saveFile(store: Store, name: string) {
   const host = await savedHost(store, true);
   if (store.stale(generation)) return;
   if (!host) throw new Error("Turn on Saved in Settings to save files.");
+  let made: ItemData | null = null;
   const open = await inOrder(store, async () => {
     await sealIfNeeded(store);
     const known = await find(host, { attachment: file.id });
@@ -74,11 +94,16 @@ export async function saveFile(store: Store, name: string) {
       }
     } else {
       const data: ItemData = { attachment: file.id, title: file.name.slice(0, 300), kind: kindOf(file.content_type, file.name), status: "unread", saved_at, wanted };
+      made = data;
       if (!(await host.createRecord(SAVED, ITEMS, data, open.item))) throw new Error("Saved was turned off.");
     }
     opens(store).push(open);
     if (wanted) void toRead(store, { item: open.item });
     return open;
   });
-  undoNote(`Saved ${file.name}`, () => undo(store, open));
+  const back = open.note ? pageEditedSince(store, open.note) : () => false;
+  undoNote(`Saved ${file.name}`, async () => {
+    if (await editedSince(store, open, made, back)) throw new EditedSince("undo");
+    await undo(store, open);
+  });
 }
