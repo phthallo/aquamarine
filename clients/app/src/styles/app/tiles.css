@@ -46,7 +46,7 @@
 .calendar-page .week > .head:first-child { border-left: 0; }
 /* A day with a daily note: a small link in the head's corner, quiet until pointed at. */
 :where(.week .head) { position: relative; }
-.week .head .day-note { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; background: none; border-radius: var(--radius); color: var(--ink-3); }
+.week .head .day-note { position: absolute; top: 2px; right: 2px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: none; border-radius: 50%; color: var(--ink-3); }
 .week .head .day-note:focus-visible { color: var(--ink); }
 @media (hover: hover) and (pointer: fine) { .week .head .day-note:hover { color: var(--ink); background: var(--state-hover); } }
 /* Fit day: the grid takes exactly the scroll area's height. */
