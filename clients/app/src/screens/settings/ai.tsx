@@ -438,7 +438,8 @@ function Providers(props: { store: Store; providers: AiProvider[]; enabled: bool
       props.reload();
       const ask = () => void props.store.askQuestions().catch(() => {});
       ask();
-      undoAdd(`Added ${attrs.name}`, async () => { await api().deleteAiProvider(made.id); props.reload(); ask(); });
+      undoAdd(`Added ${attrs.name}`, async () => { await api().deleteAiProvider(made.id); props.reload(); ask(); },
+        { made, keys: ["name", "kind", "base_url", "model", "key_hint", "local"], read: async () => (await api().aiSettings()).providers });
     } catch (e) {
       return errorText(e);
     }
@@ -760,7 +761,7 @@ function Servers(props: { store: Store; servers: AiServer[]; enabled: boolean; o
     undoAdd(`Added ${server.name}`, async () => {
       await api().deleteAiServer(server.id);
       props.onChange(props.servers.filter((s) => s.id !== server.id));
-    });
+    }, { made: server, keys: ["name", "url", "enabled", "auth_kind", "header_name"], read: async () => (await api().aiSettings()).servers });
     if (!props.enabled) return;
     if (server.auth_kind === "oauth") await signIn(server);
     else await refresh(server);

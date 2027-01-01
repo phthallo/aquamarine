@@ -61,7 +61,7 @@ export function CalendarFeeds(props: { store: Store; onChange?: () => void; setu
         await api().deleteCalendarFeed(feed.id);
         setList((list() || []).filter((x) => x.id !== feed.id));
         changed();
-      });
+      }, { made: feed, keys: ["name", "colour", "visible"], read: () => api().calendarFeeds() });
     } catch (e) {
       return errorText(e);
     }
