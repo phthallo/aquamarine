@@ -457,11 +457,13 @@ if (typeof window !== "undefined") {
 // Answers the frame's messages, after checking each one's shape.
 export function connectFrame(frame: Frame, handlers: FrameHandlers) {
   let keys: string[] = [];
+  let told = 0;
   let asked: number[] = [];
   // Of the field with the focus, just before the frame's last redraw.
   let hiddenBefore = 0;
   frame.onMessage((m: any) => {
     if (!m || typeof m !== "object") return;
+    if (Number.isSafeInteger(m.told)) told = m.told;
     switch (m.t) {
       case "go": { const path = str(m.path); if (path != null && activated()) handlers.go?.(path, confirmOf(m.confirm), m.replace === true); break; }
       case "note": { const id = str(m.id, 200); if (id && activated()) handlers.note(id); break; }
@@ -574,6 +576,8 @@ export function connectFrame(frame: Frame, handlers: FrameHandlers) {
     }
   });
   return {
+    // The number of the frame's last message that a render has to follow.
+    told: () => told,
     // The key a bare key press outside the frame stands for, if the frame
     // has an element marked with it.
     shortcut(e: KeyboardEvent) {
