@@ -2,6 +2,7 @@
 //! fixtures in `markdown/` were written from `markdown/corpus.json` by
 //! `make_client_fixtures.mjs` (the client's `markdown.ts`) and by the former
 //! Rails server's `publication.rb` (`publication.json`).
+#![cfg(feature = "dates")]
 
 use aquamarine_core::markdown::publish::{self, Target};
 use aquamarine_core::markdown::{
