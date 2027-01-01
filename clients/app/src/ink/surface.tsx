@@ -170,6 +170,8 @@ export default function InkSurface(props: InkSurfaceProps) {
   const [pending, setPending] = createSignal<Sample[][]>([]);
   let pendingPen = false;
   let pendingTarget: Target | null = null;
+  // The workspace visit they were written in (Store.generation).
+  let pendingIn = 0;
   let groupTimer: ReturnType<typeof setTimeout> | undefined;
   const pendingPath = createMemo(() => {
     const fh = freehand();
@@ -185,8 +187,8 @@ export default function InkSurface(props: InkSurfaceProps) {
     const strokes = pending();
     const target = props.target;
     if (!strokes.length || !target || !wasm()) return;
-    // Another note or task now shows here: the strokes' words are gone.
-    if (target.kind !== pendingTarget?.kind || target.id !== pendingTarget.id) {
+    // Another note, task or workspace now shows here: the strokes' words are gone.
+    if (props.store.stale(pendingIn) || target.kind !== pendingTarget?.kind || target.id !== pendingTarget.id) {
       setPending([]);
       return;
     }
@@ -261,7 +263,10 @@ export default function InkSurface(props: InkSurfaceProps) {
       // A group is drawn with one kind of pointer.
       if (pending().length && pendingPen !== (e.pointerType === "pen")) finishGroup();
       pendingPen = e.pointerType === "pen";
-      if (!pending().length) pendingTarget = props.target;
+      if (!pending().length) {
+        pendingTarget = props.target;
+        pendingIn = props.store.generation;
+      }
       inking = true;
       live ??= new LiveInk(liveEl);
       live.begin(sofar[0], { color: "var(--ink)", width: SIZE });
@@ -336,6 +341,8 @@ export default function InkSurface(props: InkSurfaceProps) {
     // A group still being written when the surface goes is saved.
     const hidden = () => { if (document.visibilityState === "hidden") finishGroup(); };
     document.addEventListener("visibilitychange", hidden);
+    // Before the workspace changes, so the group is saved in its own.
+    props.store.addEventListener("save-drafts", finishGroup);
     onCleanup(() => {
       detach();
       capture.drop();
@@ -347,6 +354,7 @@ export default function InkSurface(props: InkSurfaceProps) {
       document.removeEventListener("pointercancel", penLifted, true);
       document.removeEventListener("scroll", scrolled, true);
       document.removeEventListener("visibilitychange", hidden);
+      props.store.removeEventListener("save-drafts", finishGroup);
       root.removeEventListener("load", schedule, true);
       field?.removeEventListener("input", schedule);
       resized.disconnect();

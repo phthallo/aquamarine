@@ -10,7 +10,7 @@
 // - A group whose box is not laid out is not drawn. A group whose key is
 //   gone is drawn on a box of the same target whose text starts as the
 //   group's box did, so ink on a recipe step follows the step.
-import { createMemo, createSignal, type Accessor } from "solid-js";
+import { createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
 import type { Store } from "../store";
 import { encodeBox, placeBox, type Rect } from "./box";
 import { inkCache, type InkGroup, type Scope, type Target } from "./cache";
@@ -76,6 +76,8 @@ export class BoxInk {
   private pendingPen = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private lastErase: Sample | null = null;
+  // The workspace visit the group being written began in (Store.generation).
+  private writtenIn = 0;
 
   constructor(private host: BoxInkHost, private boxes: Accessor<Map<string, KeyedBox>>) {
     this.cache = inkCache(host.store);
@@ -92,6 +94,11 @@ export class BoxInk {
     this.erasing = erasing;
     this.setErasing = setErasing;
     this.undoing = inkUndo(host.store, pending, () => setPending((s) => s.slice(0, -1)));
+
+    // Before the workspace changes, so the group is saved in its own.
+    const finish = () => this.finish();
+    host.store.addEventListener("save-drafts", finish);
+    onCleanup(() => host.store.removeEventListener("save-drafts", finish));
 
     this.placed = createMemo(() => {
       const out = new Map<string, Placed>();
@@ -154,7 +161,10 @@ export class BoxInk {
   }
 
   // A stroke started, so the group waits for it.
-  hold() { clearTimeout(this.timer); }
+  hold() {
+    clearTimeout(this.timer);
+    if (!this.pending().length) this.writtenIn = this.host.store.generation;
+  }
 
   // Saves the group being written on the box under its middle.
   finish() {
@@ -163,6 +173,8 @@ export class BoxInk {
     const strokes = this.pending();
     if (!strokes.length) return;
     this.setPending(() => []);
+    // Written in a workspace that was left meanwhile.
+    if (this.host.store.stale(this.writtenIn)) return;
     const points = strokes.flat();
     const xs = points.map((p) => p.x), ys = points.map((p) => p.y);
     const box = boxAt(this.boxes().values(), (Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2);

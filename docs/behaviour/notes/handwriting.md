@@ -102,7 +102,7 @@ On the calendar and in extension views, ink is tied to a box rather than to word
 | Escape | Nothing; the stroke being drawn goes on. |
 | Click outside | Ends the stroke being drawn when the pointer lifts, as usual. |
 | Navigate away | A group not yet saved is saved first. When another note opens in the same tab within the 600 ms, the group is dropped, since its words are no longer on screen. |
-| Switch workspace | As navigate away. |
+| Switch workspace | A group not yet saved is saved first, in the workspace it was written in. A stroke that ends after the switch is dropped. Ctrl+Z in the next workspace takes back neither. |
 | Window hidden or closed | A group not yet saved is saved when the page is hidden. |
 | Server unreachable | Groups and erases are kept on the device. They are sent in order at the next sync, or when the app next opens, even if the note stays closed. The device copy is shown meanwhile. |
 | Signed out | Unsent groups and erases stay on the device and are sent when the person who made them next opens that workspace. Anyone else who signs in on the device doesn't see them. If the session ends before the app learns who is signed in, those made in it are deleted ([signing in](../start/sign-in.md#finishing)). |

@@ -346,6 +346,35 @@ describe("ink", () => {
       expect(ids(server.state.ink)).toEqual(["x"]);
     });
 
+    it("keeps a stroke still being written at a switch in its own workspace, out of the next one's undo list", async () => {
+      const server = fakeServer();
+      const { store } = tab(server);
+      await store.refresh();
+      const frame = { el: document.createElement("div"), post: () => {}, onMessage: () => {}, destroy: () => {} };
+      const link = linkFrameInk(frame, store, "people", ["people"], () => "pen");
+      const write = () => {
+        link.message({ t: "ink-down" });
+        link.message({ t: "ink-stroke", points: [10, 20, -1, 150, 20, -1], pen: false });
+      };
+      link.message({ t: "ink-boxes", boxes: [{ key: "people/p1/name", x: 0, y: 0, w: 200, h: 40, em: 16, text: "Ada" }] });
+      write();
+      const accounts: (string | null)[] = [];
+      const fetch = store.api.fetch;
+      const heard: typeof fetch = (url, init) => {
+        if (init?.method === "POST" && String(url).endsWith("/ink")) accounts.push(new Headers(init.headers).get("X-Aquamarine-Account"));
+        return fetch(url, init);
+      };
+      store.api.fetch = heard;
+      await store.switchWorkspace("a2");
+      store.api.fetch = heard;
+      link.dispose();
+      await settled();
+      expect(await undoLast()).toBe(false);
+      expect(accounts).not.toContain("a2");
+      await store.switchWorkspace("a1");
+      await vi.waitFor(() => expect(server.state.ink).toMatchObject([{ target_id: "p1" }]));
+    });
+
     // Holds back the sealing of the next stroke until the returned call.
     function slowSealing(store: Store) {
       let go!: (encrypted: boolean) => void;
