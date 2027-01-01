@@ -21,7 +21,7 @@ const { html } = aquamarine.ui;
 aquamarine.ui.style(`
 .saved-mark { flex: none; align-self: center; width: 8px; height: 8px; border-radius: 50%; }
 .saved-unread .saved-mark { background: var(--accent); }
-.ext-rows .saved-unread strong { font-weight: 650; }
+.ext-rows .saved-unread strong { font-weight: 600; }
 .saved-picture { flex: none; margin-left: auto; }
 .saved-picture img { width: 40px; height: 40px; object-fit: cover; }
 .ext-tags + .saved-picture { margin-left: 8px; }
