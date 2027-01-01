@@ -28,6 +28,7 @@
       "onboarded": true,
       "role": "owner",
       "setup_pending": false,
+      "channels": false,
       "preferences": {
         "theme": "dark",
         "accent": "blue",

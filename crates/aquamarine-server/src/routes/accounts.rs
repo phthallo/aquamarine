@@ -401,6 +401,11 @@ async fn add_member(
         > 0;
     if joined && role == MEMBER {
         tell_managers(conn, account, user).await?;
+        // Open apps ask for `/me` again, which has the other members. No
+        // webhook or provider hears of it.
+        let mut changes = Changes::new(account);
+        changes.updated("Account", account);
+        let _ = changes.save(conn).await?;
     }
     Ok(())
 }

@@ -139,6 +139,11 @@ rule cases `auth/no-workspace`, `auth/one-workspace-needs-no-header`,
 `auth/scoped-token-stays-in-its-workspace`,
 `auth/key-token-reaches-only-records`.
 
+`account.channels` of `GET /me` is true when the workspace has another member, a
+message in a channel or a project's channel that is on, or when the caller has an
+agent for them. A member who joins and a new token of an outside agent log an
+`Account` change, so that open apps ask for `/me` again.
+
 - [x] GET /up
 - [x] GET /api/v1/server
 - [x] GET /api/v1/me

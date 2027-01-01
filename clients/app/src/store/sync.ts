@@ -50,7 +50,14 @@ export abstract class StoreSync extends StoreSession {
     },
     working: () => this.workWatch?.changed(),
     needs: () => this.needsChanged(),
-    channel: (id) => this.tellChannels(id),
+    channel: (id) => {
+      this.tellChannels(id);
+      // A first message or a first project channel has Channels shown.
+      if (this.me?.account.channels === false) {
+        this.meBehind = true;
+        this.syncSoon();
+      }
+    },
     changes: (cursor) => {
       if (cursor > this.cursor) this.syncSoon();
     },
@@ -112,6 +119,8 @@ export abstract class StoreSync extends StoreSession {
     if (this.stale(generation)) return;
     if (!feed || feed.reset || feed.more || feed.changes.some((change) => change.type === "LeftOffItem")) this.needsChanged();
   }
+  // `/me` changed without a change in the feed.
+  private meBehind = false;
   // A notice came during a sync, which may have read the feed before it.
   private _syncAgain = false;
   private todayAt = 0;
@@ -390,7 +399,8 @@ export abstract class StoreSync extends StoreSession {
       if (this.stale(generation)) return;
       let touched = false;
       // Preferences, onboarding and tag colours come from /me, not the feed.
-      let meChanged = false;
+      let meChanged = this.meBehind;
+      this.meBehind = false;
       let more = true;
       let active: ScreenReport | false = usedSinceReport() && screenReport(reportedRoute(), (id) => this.serverId(id));
       while (more) {

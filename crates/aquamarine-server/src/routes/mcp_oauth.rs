@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 use crate::access::{AREAS, Access, Area, Level};
 use crate::browser::{Browser, esc, html, redirect};
+use crate::changes::Changes;
 use crate::params::Params;
 use crate::verifier::Verifier;
 use crate::{ApiError, AppState, auth, site, time, token};
@@ -804,6 +805,7 @@ async fn exchange(State(state): State<AppState>, params: Result<Params, ApiError
 async fn create_token(state: &AppState, grant: &Grant) -> Result<Option<String>, ApiError> {
     let token = token::secure_token(TOKEN_LENGTH)?;
     let now = time::now();
+    let mut tx = state.pool.begin().await?;
     let made = sqlx::query(
         "INSERT INTO sessions (identity_id, token, kind, name, user_agent, ip_address, scopes, \
          account_id, created_at, updated_at, share_context, idle_days, client) \
@@ -822,9 +824,19 @@ async fn create_token(state: &AppState, grant: &Grant) -> Result<Option<String>,
     .bind(grant.scopes.iter().any(|s| s == CONTEXT_SCOPE))
     .bind(auth::IDLE_DAYS)
     .bind(&grant.client)
-    .execute(&state.pool)
-    .await?;
-    Ok((made.rows_affected() > 0).then_some(token))
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        > 0;
+    let mut changes = Changes::new(grant.account_id);
+    if made {
+        // Open apps ask for `/me` again, whose `channels` may have changed.
+        changes.updated("Account", grant.account_id);
+    }
+    let events = changes.save(&mut tx).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(made.then_some(token))
 }
 
 #[cfg(test)]

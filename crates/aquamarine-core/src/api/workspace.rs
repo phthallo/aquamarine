@@ -74,6 +74,10 @@ pub struct Account {
     /// there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<OtherMember>,
+    /// Whether its channels have someone to talk to or are in use, so that
+    /// the app shows Channels.
+    #[serde(default)]
+    pub channels: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

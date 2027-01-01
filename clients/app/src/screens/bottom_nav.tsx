@@ -49,7 +49,7 @@ export function BottomNav(props: {
   // What waits in Needs you, in words (needsWords); "" for none. Today's
   // link shows a dot for it.
   needs?: string;
-  // The workspace can have no channels, as its notes are encrypted.
+  // Channels is left out, as in the sidebar (channelsShown).
   noChannels?: boolean;
 }) {
   const keyboard = keyboardUp();

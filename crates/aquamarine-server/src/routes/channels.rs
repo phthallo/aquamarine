@@ -31,7 +31,7 @@ use uuid::Uuid;
 
 use super::identity::{self, PROJECT_SHOWN};
 use super::{client_ids, live, sealed, tasks};
-use crate::auth::{Controller, Ctx, Rule};
+use crate::auth::{self, Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, time};
 
@@ -1430,6 +1430,33 @@ async fn index(ctx: ChannelsCtx, State(state): State<AppState>) -> Result<Json<V
     let mut conn = state.pool.acquire().await?;
     refuse_encrypted(&mut conn, ctx.account.id).await?;
     Ok(Json(json!(list(&mut conn, &ctx, None).await?)))
+}
+
+/// Whether a channel of `account` holds a message, a project's channel is on,
+/// or `user` has an agent to talk to there: an outside one that is connected and
+/// can work on tasks, or their own one on Auto.
+pub(crate) async fn in_use(
+    conn: &mut PgConnection,
+    account: Uuid,
+    user: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let used: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM channels c LEFT JOIN projects p ON p.id = c.project_id \
+         WHERE c.account_id = $1 AND (c.last_number > 0 \
+           OR (c.enabled AND p.id IS NOT NULL AND p.archived_at IS NULL)))",
+    )
+    .bind(account)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(used
+        || auth::agents_of(conn, account, user)
+            .await?
+            .iter()
+            .any(orchestrator::works)
+        || own::of_member(conn, account, user)
+            .await?
+            .iter()
+            .any(|own| own.why().is_none()))
 }
 
 /// The channels of `GET /channels`, or only the one `key` names.
