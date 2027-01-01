@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::agent::data_text;
 use super::browser::suggest;
 use super::workspace::{array, of_workspace, task_agents};
-use super::{drawing, relied, reply_check, settled, sign_in_offer, workflow_draft};
+use super::{drawing, relied, reply_check, settled, sheet, sign_in_offer, workflow_draft};
 use crate::routes::extensions::CORE;
 use crate::routes::identity::{kept_id, standing};
 use crate::routes::tasks::{self, Ws};
@@ -365,6 +365,7 @@ pub(super) fn is_display(name: &str) -> bool {
         || name == sign_in_offer::OFFER_SIGN_IN
         || name == workflow_draft::DRAFT_WORKFLOW
         || name == drawing::DRAW
+        || name == sheet::TOOL
         || name == settled::TOOL
 }
 
@@ -849,7 +850,7 @@ pub(crate) async fn forget_collection(
 
 /// Removes from the stored answer of `run`, which has ended, the titles of
 /// records that are end-to-end encrypted by now, and the reasons and quotes
-/// beside them, and its drawing when a collection was encrypted while it
+/// beside them, and its drawing and sheet when a collection was encrypted while it
 /// went on.
 pub(super) async fn forget_sealed_titles(
     conn: &mut PgConnection,
@@ -875,7 +876,8 @@ pub(super) async fn forget_sealed_titles(
         }
     }
     if meanwhile && let Some(blocks) = left[0].1.as_array_mut() {
-        blocks.retain(|b| b["type"] != json!(drawing::BLOCK));
+        let drawn = [drawing::BLOCK, sheet::BLOCK, sheet::CHANGE];
+        blocks.retain(|b| !drawn.iter().any(|kind| b["type"] == *kind));
     }
     store(conn, &stored, &left).await
 }
@@ -999,7 +1001,7 @@ async fn store(
     Ok(())
 }
 
-/// The answer in order: the reply, its drawing, the follow-up buttons, so that a long list
+/// The answer in order: the reply, its drawing, its sheet, the follow-up buttons, so that a long list
 /// doesn't push them out of view, a search-first answer's sources, the record
 /// lists, a capture run's journal, covered tasks, workflow, filing and link blocks, the
 /// proposed changes (shown from the run's actions) and a suggested browser
@@ -1039,6 +1041,7 @@ pub(super) fn answer(
     }
     out.extend(of(sign_in_offer::BLOCK));
     out.extend(of(drawing::BLOCK).map(drawing::shown));
+    out.extend(sheet::of_answer(stored));
     let drawn = of(drawing::BLOCK).next().is_some();
     let decide_first = proposed || asked.is_some();
     if !decide_first {

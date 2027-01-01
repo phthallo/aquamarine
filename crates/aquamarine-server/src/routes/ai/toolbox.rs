@@ -31,7 +31,6 @@ use super::pictures::Reach;
 use super::relied::{self, Relied};
 use super::saved_views;
 use super::servers::Stored;
-use super::settled;
 use super::sign_in_offer::{self, OFFER_SIGN_IN, Offer};
 use super::workflow_draft::{self, DRAFT_WORKFLOW};
 use super::workspace::found::conversations;
@@ -41,6 +40,7 @@ use super::{
     changes_since, drawing, existing_records, github, internal, mail, meeting_notes, near_tasks,
     origins, own_collections, pictures, servers, service_jobs, sources, web_fetch, web_search,
 };
+use super::{settled, sheet};
 use crate::auth::{self, Session};
 use crate::changes::Maker;
 use crate::json_schema::TOO_MANY_STEPS;
@@ -1513,6 +1513,7 @@ impl Toolbox {
             }
             if self.draws {
                 out.push(drawing::definition());
+                out.push(sheet::definition());
             }
             if !self.unanswered.is_empty() {
                 out.push(settled::definition());
@@ -1936,7 +1937,7 @@ impl Toolbox {
         self.draws = true;
     }
 
-    /// Whether `draw` is offered.
+    /// Whether `draw` and `show_sheet` are offered.
     pub(super) fn draws(&self) -> bool {
         self.draws && !self.bare
     }

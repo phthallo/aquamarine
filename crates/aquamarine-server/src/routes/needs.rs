@@ -1,7 +1,8 @@
 //! `GET /needs`: what waits for the member, newest first: each AI run's or
 //! workflow's proposed changes as one set, as those of an outside client over
 //! its limit, each message to a person in another service, the questions the
-//! AI asked that nobody has answered or dismissed, those that the member's
+//! AI asked that nobody has answered or dismissed, the sheets with a part that
+//! is still open, those that the member's
 //! outside agents asked in a channel and that wait, their plans with a step to
 //! approve and their finished work, one item for each channel, what those agents ask
 //! more access for, one for each agent and one for each deletion, the workflows
@@ -37,7 +38,7 @@ use super::agent_access;
 use super::ai::change_titles::{self, Change};
 use super::ai::moved_dates::SHOWN;
 use super::ai::reviewer::HELD_SQL;
-use super::ai::{actions, browser, catalog, left_off, line_changes, member_questions};
+use super::ai::{actions, browser, catalog, left_off, line_changes, member_questions, sheet};
 use super::channels::{checks, questions};
 use super::{asks, live, workflow_notices, workflows};
 use crate::auth::{Controller, Ctx, Rule};
@@ -151,6 +152,11 @@ pub(super) fn question_sql() -> String {
     )
 }
 
+/// A run with a sheet to fill, by `ai_runs` row `r`. Its question comes first.
+fn sheet_sql(today: NaiveDate) -> String {
+    format!("{} AND NOT ({})", sheet::waits_sql(today), question_sql())
+}
+
 /// A workflow its failures paused waits for Resume, by `workflows` row `w`.
 const PAUSED_SQL: &str = "w.account_id = $1 AND w.user_id = $2 AND NOT w.enabled \
      AND w.proposed_by IS NULL AND w.failures >= 3";
@@ -207,6 +213,7 @@ pub(crate) async fn count(
     sqlx::query_scalar(&format!(
         "SELECT (SELECT count(DISTINCT {card}) FROM ai_actions a WHERE {} AND {}) \
          + (SELECT count(*) FROM ai_runs r WHERE {} AND {}) \
+         + (SELECT count(*) FROM ai_runs r WHERE {} AND {}) \
          + (SELECT count(*) FROM asks k WHERE {} AND {}) \
          + (SELECT count(*) FROM {} AND {}) \
          + (SELECT count(DISTINCT m.channel_id) FROM {} AND {}) \
@@ -221,6 +228,8 @@ pub(crate) async fn count(
         awake("changes", &card),
         question_sql(),
         awake("question", "r.id"),
+        sheet_sql(today),
+        awake("sheet", "r.id"),
         asks::waiting_sql(today),
         awake("question", "k.id"),
         questions::needs_sql(),
@@ -265,6 +274,8 @@ async fn tidy(
              OR EXISTS (SELECT 1 FROM channel_questions q WHERE q.account_id = $1 AND q.for_id = $2 \
                AND q.answer_id IS NULL AND q.ended_at IS NULL \
                AND q.message_id::text = split_part(z.key, ':', 2)) \
+           WHEN 'sheet' THEN EXISTS (SELECT 1 FROM ai_runs r \
+             WHERE r.id::text = split_part(z.key, ':', 2) AND {}) \
            WHEN 'plans' THEN EXISTS (SELECT 1 FROM {} \
              AND m.channel_id::text = split_part(z.key, ':', 2)) \
            WHEN 'check' THEN EXISTS (SELECT 1 FROM {} \
@@ -285,6 +296,7 @@ async fn tidy(
              AND f.id::text = split_part(z.key, ':', 2)) \
            ELSE true END)",
         question_sql(),
+        sheet::waits_sql(time::today(zone)),
         questions::plans_sql(),
         checks::needs_sql(),
         agent_access::needs_sql(),
@@ -327,7 +339,7 @@ fn is_key(key: &str) -> bool {
     match key.split_once(':') {
         Some((
             "changes" | "question" | "plans" | "check" | "start" | "browser" | "stuck"
-            | "follow_up" | "access",
+            | "follow_up" | "access" | "sheet",
             id,
         )) => Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id),
         Some(("ask", hash)) => {
@@ -449,6 +461,8 @@ async fn index(
     let today = time::today(ctx.zone);
     let changes_awake = awake_sql("changes", &card, today);
     let question_awake = awake_sql("question", "r.id", today);
+    let sheets = sheet_sql(today);
+    let sheets_awake = awake_sql("sheet", "r.id", today);
     let moment = asks::waiting_sql(today);
     let moment_awake = awake_sql("question", "k.id", today);
     let asked = questions::needs_sql();
@@ -477,6 +491,10 @@ async fn index(
              r.question || jsonb_build_object('capture', \
                COALESCE(r.context -> 'capture' = 'true'::jsonb, false)), r.conversation_id, NULL \
            FROM ai_runs r LEFT JOIN workflows w ON w.id = r.workflow_id WHERE {question} AND {question_awake} \
+           UNION ALL \
+           SELECT 'sheet', r.id, r.created_at, 1, NULL, NULL, \
+             jsonb_path_query_first(r.blocks, '$[*] ? (@.type == \"sheet\")'), r.conversation_id, NULL \
+           FROM ai_runs r WHERE {sheets} AND {sheets_awake} \
            UNION ALL \
            SELECT 'moment', k.id, k.created_at, 1, NULL, NULL, \
              k.card || jsonb_build_object('kind', k.kind, 'until', k.until), NULL, NULL \
@@ -627,6 +645,14 @@ async fn index(
         } else if kind == "moment" {
             // `id` is the `asks` row's.
             item["card"] = json!(row.try_get::<Option<Value>, _>("question")?);
+        } else if kind == "sheet" {
+            // `id` is the run's that it stands under.
+            let of_run: Value = row
+                .try_get::<Option<Value>, _>("question")?
+                .unwrap_or_default();
+            item["title"] = of_run["title"].clone();
+            item["questions"] = json!(sheet::questions(&of_run, today));
+            item["project_id"] = of_run["project_id"].clone();
         } else if kind == "browser" {
             // `id` is the run's.
             item["browser"] = json!(browser::infos(&mut conn, &[id]).await?.remove(&id));

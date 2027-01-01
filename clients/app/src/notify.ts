@@ -837,6 +837,14 @@ export function sameValue(store: Store, key: string, a: unknown, b: unknown) {
 
 const subtasksOf = (store: Store, id: string) => store.subtasks.get(store.serverId(id)) ?? [];
 
+// `taskEditedSince` for a task that was made in an earlier visit, with `attrs`
+// and no subtasks.
+export function differsFrom(store: Store, task: Task, attrs: Fields) {
+  const made = { ...madeFields(attrs as Task), ...("assignee_id" in attrs && { assignee_id: attrs.assignee_id ?? null }) };
+  return isClosed(task) || !!task.subtasks_total || !!subtasksOf(store, task.id).length
+    || Object.entries(pick(task, made)).some(([k, v]) => !sameValue(store, k, made[k as keyof Task], v));
+}
+
 // Called right after a task was made, with its subtasks: answers whether it
 // or one of them was edited or finished since, which undoing the add would
 // lose.

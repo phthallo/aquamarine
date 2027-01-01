@@ -1,5 +1,5 @@
 import { Api, Superseded } from "../api";
-import type { Account, Calendar, CalendarEvent, FocusSession, Me, Member, Notification, Page, PageKind, Project, Routine, Task, Today } from "../types";
+import type { AnswerSheet, Account, Calendar, CalendarEvent, FocusSession, Me, Member, Notification, Page, PageKind, Project, Routine, Task, Today } from "../types";
 import type { Store } from "../store";
 import { fmtTime, setDateFormat, setWorkspaceClock } from "../format";
 import { setLinkStyle } from "../note_links";
@@ -177,6 +177,8 @@ export abstract class StoreState extends EventTarget {
   // The last request failed to reach the server.
   offline = false;
   outbox: Entry[] = [];
+  // The AI's sheets by run, as the server last answered a press on each.
+  readonly sheets = new Map<string, AnswerSheet>();
   // Local id to the server id it became once its create flushed.
   adopted = new Map<string, string>();
   // The id of a deleted task to that of the task made again from it. Apart

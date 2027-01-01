@@ -54,6 +54,17 @@ pub(super) fn ask(
     context: Value,
     answers: &[Value],
 ) -> Result<(Value, Vec<Value>), String> {
+    ask_in(ws, &Value::Null, prompt, context, answers)
+}
+
+/// [`ask`] as a reply in `conversation`, or without one in a new one.
+pub(super) fn ask_in(
+    ws: &Workspace,
+    conversation: &Value,
+    prompt: &str,
+    context: Value,
+    answers: &[Value],
+) -> Result<(Value, Vec<Value>), String> {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
     let answers: Vec<&'static str> = answers
@@ -72,7 +83,10 @@ pub(super) fn ask(
             "/ai/providers",
             json!({ "name": "Local", "kind": "openai", "base_url": format!("http://127.0.0.1:{port}/v1"), "model": "llama3" }),
         )?;
-        let started = ws.post("/ai/runs", json!({ "prompt": prompt, "context": context }))?;
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": prompt, "context": context, "conversation_id": conversation }),
+        )?;
         let done = super::ai::finished(ws, &id_of(&started.body)?)?;
         done.same("/status", json!("done"))?;
         ws.delete(&format!("/ai/providers/{provider}"))?.ok()?;

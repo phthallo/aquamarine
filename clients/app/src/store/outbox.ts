@@ -969,6 +969,10 @@ export abstract class StoreOutbox extends StoreSync {
         this.takeMe(await api.updateExtensionApprovals(entry.approvals));
         this.prefsAnswered++;
         break;
+      case "sheet":
+        // With its conversation deleted, nothing is left to do.
+        try { this.sheets.set(entry.run, await api.pressSheet(entry.run, entry.press, Date.now() - entry.at!)); } catch (e) { if (!(e instanceof ApiError && e.status === 404)) throw e; }
+        break;
       case "need.snooze":
         await api.snoozeNeed(entry.key, entry.back_on);
         // The lists read meanwhile are without a card taken back, or may

@@ -1,4 +1,4 @@
-import type { Calendar, CalendarEvent, FocusThen, JournalSource, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, Task, TaskTime } from "../types";
+import type { Calendar, CalendarEvent, FocusThen, JournalSource, Notification, Page, PageKind, Project, Routine, RoutineAttrs, RoutineStep, SheetPress, Task, TaskTime } from "../types";
 import { clockNow, isoDate, parseTime } from "../format";
 import type { OutboxDb } from "../outbox_db";
 import { EVENT_FIELDS, PAGE_FIELDS } from "../sealing";
@@ -317,6 +317,8 @@ export type Entry = { sealed?: SavedSeal; tried?: boolean; refused?: string; at?
   | { kind: "views"; changes: ViewChanges }
   // A card of Needs you, by key, put off until the day `back_on`; null takes that back.
   | { kind: "need.snooze"; key: string; back_on: string | null }
+  // A press on a sheet of the AI. It holds ids and numbers, and no words.
+  | { kind: "sheet"; run: string; press: SheetPress }
   | ({ kind: "ext_record" } & ExtensionRecordWrite));
 
 // What a change of a task's notes is merged on. `base_notes`: the notes the

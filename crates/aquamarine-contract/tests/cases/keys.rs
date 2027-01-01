@@ -1147,8 +1147,17 @@ fn encryption_clears_titles(env: &Env) -> Outcome {
             .as_array_mut()
             .ok_or("no blocks")?
             .push(drawing.clone());
+        let sheet = json!({
+            "type": "sheet", "v": 1, "title": "Ideas", "waits": "9999-12-31",
+            "list": { "title": "Bring", "items": [{ "id": "p1", "text": "Beans", "who": "Lee" }] },
+        });
+        quoting
+            .as_array_mut()
+            .ok_or("no blocks")?
+            .push(sheet.clone());
         // One that doesn't name the record it was made from.
         let mut written = plain.clone();
+        written.as_array_mut().ok_or("no blocks")?.push(sheet);
         drawing["parts"][0]["notes"] = json!([]);
         written.as_array_mut().ok_or("no blocks")?.push(drawing);
         let run = |status: &str, tool: &str, blocks: &Value| -> Result<Uuid, String> {

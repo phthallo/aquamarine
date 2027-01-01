@@ -7,7 +7,7 @@ import { addDays } from "../calendar";
 import { instant } from "../zone";
 import { eventTimes } from "../event_times";
 import { onlyHere } from "../ask_later";
-import { cardKey, laterKey, openQuestions, proposalSets, remoteQuestions, todayOf, workflowsToStart } from "../needs";
+import { cardKey, laterKey, openQuestions, proposalSets, remoteQuestions, sheetNeeds, todayOf, workflowsToStart } from "../needs";
 import { PAST } from "../ai_session";
 import { flowOf } from "../reply_send";
 import { Button } from "~/ui/button";
@@ -89,6 +89,7 @@ export function canPutOff(store: Store, key: string): boolean {
     case "start": return lasts(workflowsToStart(store).find((w) => laterKey.start(w) === key)?.at);
     case "ask": return !onlyHere(store);
     case "stuck": case "follow_up": case "browser": case "plans": case "check": case "access": return true;
+    case "sheet": return lasts(sheetNeeds(store).find((s) => cardKey.sheet(s) === key)?.at);
     default: return false;
   }
 }
@@ -100,7 +101,7 @@ export function acceptedText(title: string) {
   return past ? `${past.charAt(0).toUpperCase()}${past.slice(1)} ${rest.join(" ")}` : `Accepted “${title}”`;
 }
 
-const TITLES = ".uc-label, .needs-question, .reply-title, .stuck-title, .pp-title, .needs-text";
+const TITLES = ".uc-label, .needs-question, .reply-title, .stuck-title, .pp-title, .asheet-title, .needs-text";
 export const titleIn = (card: Element) => card.querySelector<HTMLElement>(TITLES);
 // Without the detail that a row has beside its title.
 export const titleText = (card: Element) => {

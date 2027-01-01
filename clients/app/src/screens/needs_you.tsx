@@ -29,7 +29,7 @@ import { openTwin } from "../task_twin";
 import { listShortcut } from "../shortcuts";
 import { askText, resultCards, stateLine } from "../browser_task";
 import { acceptedLast } from "../notification_rows";
-import { accessNeeds, asksToAnswer, browserNeeds, cardKey, cardToShow, change, channelNeeds, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, laterDismissed, laterKey, leftOffItems, lists, offersOf, openQuestions, proposalSets, putBack, putOff, putOffCount, quoteTitle, rankedCards, refreshNeeds, PEOPLE, remoteQuestions, setCardToShow, showCard, setTrayAnswering, takeBack, todayOf, trayAnswering, unlessGone, workflowsToStart, type AccessNeed, type AskedAbout, type BrowserNeed, type ChannelNeed, type Decided, type PausedWorkflow, type RankedCard, type RemoteQuestion, type Saved, type ToStart } from "../needs";
+import { accessNeeds, asksToAnswer, browserNeeds, cardKey, cardToShow, change, channelNeeds, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, laterDismissed, laterKey, leftOffItems, lists, offersOf, openQuestions, proposalSets, putBack, putOff, putOffCount, quoteTitle, rankedCards, refreshNeeds, PEOPLE, remoteQuestions, setCardToShow, showCard, setTrayAnswering, sheetNeeds, takeBack, todayOf, trayAnswering, unlessGone, workflowsToStart, type AccessNeed, type AskedAbout, type BrowserNeed, type ChannelNeed, type Decided, type PausedWorkflow, type RankedCard, type RemoteQuestion, type Saved, type SheetNeed, type ToStart } from "../needs";
 import { overdueWords } from "../views/slipped";
 import { addLeftOff, TITLE_OPEN, undoLeftOff } from "../left_off";
 import { agentStatus, askedOn, askerOf, heldKey, needRows, noteName, projectOfSet, projectOfTask, setLabel, sourceOf, type AgentStatus, type Mark, type NeedRow } from "../needs_rows";
@@ -760,6 +760,7 @@ function Waiting(props: NeedsProps) {
       case "question": return questionCard(id);
       case "plans": case "check": return <OfChannel store={props.store} nav={props.nav} id={key} />;
       case "access": return <OfAgent store={props.store} nav={props.nav} id={key} />;
+      case "sheet": return <SheetAsk store={props.store} nav={props.nav} id={id} />;
       case "browser": return <BrowserAsk store={props.store} nav={props.nav} id={id} />;
       case "offer": return <Offer store={props.store} id={key} />;
       case "start": return small(key, () => workflowsToStart(props.store).find((w) => laterKey.start(w) === key), "Workflow to run", {
@@ -1385,6 +1386,45 @@ function BrowserAsk(props: { store: Store; nav: Nav; id: string }) {
       <p class="needs-why">{stateLine(item().browser)}</p>
       <div class="needs-actions">
         <Button variant={needs.compact() ? "outline" : "default"} size="sm" data-key="a" onClick={() => void attempt(async () => { void (await import("./browser_task")).showBrowserTask(props.store, props.nav, props.id, title()); })}>Open task</Button>
+      </div>
+    </section>
+  );
+}
+
+const Sheet = lazy(() => import("./answer_sheet").then((m) => ({ default: m.Sheet })));
+
+// A sheet with parts that are still open. On the page the card is the sheet.
+// Beside the timeline it leads to the one in the note, or else to that card.
+function SheetAsk(props: { store: Store; nav: Nav; id: string }) {
+  const needs = useNeeds();
+  const store = useStore(props.store);
+  const key = cardKey.sheet({ id: props.id });
+  const find = () => (store(), sheetNeeds(props.store).find((s) => s.id === props.id));
+  const item = createMemo((was: SheetNeed) => find() ?? was, untrack(find)!);
+  const held = () => [...props.store.ai.threads.flatMap((t) => t.runs), ...[...props.store.captureChat.restored, ...props.store.captureChat.messages].flatMap((m) => m.run ?? [])].find((run) => run.id === props.id);
+  const [run, { refetch }] = createResource(() => !needs.compact(), () => untrack(held) ?? props.store.api.aiRunStatus(props.id).catch(() => null));
+  const open = (e: MouseEvent) => {
+    const spot = holderOf(key);
+    if (!spot) return showCard(key);
+    spot.el.scrollIntoView?.({ block: "nearest" });
+    flash(spot.el);
+    if (e.detail === 0) void import("./answer_sheet").then((m) => m.focusOpen(spot.el as HTMLElement));
+  };
+  const dismiss = () => needs.dismissLater(key, `Dismissed ${quoteTitle(item().title)}`, async () => { props.store.pressSheet(props.id, { id: crypto.randomUUID(), dismissed: true }); });
+  // Its last part was filled here, so the next card takes its place.
+  const filled = (undo: () => void) => needs.decided(key)(`Answered ${quoteTitle(item().title)}`, async () => undo());
+  return (
+    <section class="needs-card" data-need tabindex="-1" aria-label={item().title} ref={keyed(key)}>
+      <Show when={!needs.compact()} fallback={<>
+        <p class="needs-question" data-untrusted="true">{item().title}</p>
+        <ProjectLine name={store().projects.get(item().project_id ?? "")?.name} />
+        <p class="needs-why" data-untrusted="true">{item().questions.join(" ")}</p>
+      </>}>
+        <Show when={run()} fallback={<Show when={!run.loading}><p class="needs-why">Couldn't load this. <Button variant="link" size="sm" onClick={() => void refetch()}>Try again</Button></p></Show>}>{(run) => <Suspense><Sheet store={props.store} nav={props.nav} run={run()} filled={filled} /></Suspense>}</Show>
+      </Show>
+      <div class="needs-actions">
+        <Show when={needs.compact()}><Button variant="outline" size="sm" data-key="a" onClick={open}>Answer</Button></Show>
+        <Button variant="ghost" size="sm" data-key="d" onClick={dismiss}>Dismiss</Button>
       </div>
     </section>
   );
