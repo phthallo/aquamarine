@@ -15,7 +15,7 @@ The strip shows "Today" and "Lists". The user clicks "+". A third tab opens on t
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
-    Idle --> Active: click a tab, Ctrl+Tab, Ctrl+Shift+Tab
+    Idle --> Active: click a tab, Ctrl+Tab, Ctrl+Shift+Tab, arrows on a tab
     Idle --> Opened: "+", Ctrl+T, double click on a link
     Idle --> Closed: x, Ctrl+W, middle click, Delete on a tab
     Idle --> Dragging: press and move past the drag threshold
@@ -29,6 +29,7 @@ stateDiagram-v2
 - **Click on a tab** makes it active.
 - **"+"** (labelled "New tab"; on desktop its tooltip adds "(Ctrl+T)") or, on desktop, **Ctrl+T** opens a new tab on the "Start page" preference, Today when it is empty. The palette row "New tab" does the same.
 - **Ctrl+W** (desktop only), the tab's **x** (labelled "Close <tab name>"), a **middle click** on the tab, or **Delete** on a focused tab closes it.
+- The tabs are one Tab stop, the active one. **Left** and **Right** on it open the tab before or after it and wrap around; **Home** and **End** open the first and the last. The focus stays on the tabs, also when Delete closes one.
 - **Ctrl+Tab** and **Ctrl+Shift+Tab** (desktop only) move to the next and the previous tab, and wrap around.
 - In the web app the browser keeps Ctrl+T, Ctrl+W and Ctrl+Tab, so the app binds none of these; use the "+" button, the x, a middle click or Delete.
 - Opening a screen by double click, or by any entry that asks for a new tab, adds a tab at the end ([navigation](../foundations/navigation.md#while-extended)).

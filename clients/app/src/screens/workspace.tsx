@@ -13,6 +13,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenu
 import { appShortcut, keysOf, withKeys } from "../shortcuts";
 import { NARROW } from "~/ui/responsive";
 import { arrowKeys } from "~/ui/arrow_keys";
+import { tabForKey } from "~/ui/tab_row";
 import { setBarFree, titleMenu } from "~/ui/bar_title";
 import { normalizeLayout, withoutText, leaves, findWidget, sameWidget, closeLeaf, dockWidget, addWidget, removeWidget, moveWidget, keep, fitted, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, preloadWidgets, type View, type WidgetDef } from "./widgets";
@@ -710,6 +711,13 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       <div class="tabs" ref={(head) => { mainStrip = listTarget(head, ".tab", acceptsTab, dropOnTabs, "tab", activate); }}>
         <Show when={lead && stripAtLeft()}>{lead!()}</Show>
         <div class="tab-list" role="tablist" ref={list}
+          onKeyDown={(e) => {
+            const to = tabForKey(e, list) as HTMLElement | null;
+            if (!to) return;
+            e.preventDefault();
+            to.focus();
+            activate([...list.querySelectorAll(".tab")].indexOf(to));
+          }}
           onWheel={(e) => {
             // A mouse wheel only scrolls up and down: turn it sideways over a full strip.
             if (!e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY) || list.scrollWidth <= list.clientWidth) return;
@@ -723,6 +731,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                 class="tab"
                 role="tab"
                 aria-selected={(tick(), i() === layout.active) ? "true" : "false"}
+                tabIndex={(tick(), i() === layout.active) ? 0 : -1}
                 onClick={() => activate(i())}
                 onAuxClick={(e) => { if (e.button === 1) closeTab(i()); }}
                 onPointerEnter={(e) => {
@@ -730,7 +739,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
                   e.currentTarget.title = label && label.scrollWidth > label.clientWidth ? tabName(tab) : "";
                 }}
                 aria-keyshortcuts="Delete"
-                onKeyDown={(e) => { if (e.key === "Delete") { e.preventDefault(); closeTab(i()); } }}
+                onKeyDown={(e) => { if (e.key === "Delete") { e.preventDefault(); closeTab(i()); focusMain(); } }}
                 {...draggable({ type: "tab", index: i() }, () => tabName(tab))}
               >
                 <span class="label" data-bold={(tick(), s(), tabName(tab))}>{(tick(), s(), tabName(tab))}</span>
