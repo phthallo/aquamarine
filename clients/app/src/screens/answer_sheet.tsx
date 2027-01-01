@@ -89,6 +89,9 @@ export function Sheet(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; 
   const [el, setEl] = createSignal<HTMLElement>();
   const can = () => !props.past;
   const folded = () => foldedOn(store()).includes(props.run.id);
+  // Nothing in it waits any more: its tasks are added or, with none to add, each
+  // part is filled. A slider is never done.
+  const done = (plan: ReadSheet) => (plan.tasks ? !toAdd(sheet()!, plan).length : !plan.graph && !openQuestions(store(), sheet()!, plan).length);
   const used = () => untrack(() => { if (!held(props.run)) writeTo(props.store, props.run); });
   // What the arrow keys are on is sent once the focus leaves the group, as Needs
   // you gives way to its next card when the last part is filled.
@@ -164,7 +167,7 @@ export function Sheet(props: { store: Store; nav?: Pick<Nav, "go"> | undefined; 
   }
   return (
     <Show when={read()} fallback={<p class="asheet-text" dir="auto">{sheet()?.text}</p>}>{(plan) => (
-      <section class="answer-sheet" ref={setEl} aria-label={plan().title} data-untrusted="true" data-folded={folded() ? "" : undefined}>
+      <section class="answer-sheet" ref={setEl} aria-label={plan().title} data-untrusted="true" data-folded={folded() ? "" : undefined} data-done={done(plan()) ? "" : undefined}>
         <div class="asheet-head">
           <p class="asheet-title" role="heading" aria-level="3" dir="auto">{plan().title}</p>
           <Show when={folded()}><p class="asheet-state" dir="auto">{stateOf(store(), sheet()!, plan())}</p></Show>
