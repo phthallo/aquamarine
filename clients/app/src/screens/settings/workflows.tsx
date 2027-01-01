@@ -1286,7 +1286,7 @@ export function Workflows(props: {
       <Show when={facts(w)}>{(text) => <p class="hint">{text()}</p>}</Show>
       <Show when={w.runs_on !== "device"}><WorkflowTry store={props.store} workflow={w} blocked={unsaved() ? SAVE_FIRST : undefined} /></Show>
       <Show when={waitingForDevice(w)}><p class="hint">{DEVICE_REPLY}</p></Show>
-      <For each={listedRuns()} fallback={<Show when={!waitingForDevice(w) && !runs().length}><p class="muted">No runs yet</p></Show>}>{(r) => {
+      <For each={listedRuns()} fallback={<Show when={!waitingForDevice(w) && !runs().length}><EmptyState size="line" title="No runs yet" /></Show>}>{(r) => {
         const state = () => runState(store(), r);
         return (
           // Read once, so a row stays open while its last change is decided.

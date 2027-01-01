@@ -3,13 +3,14 @@ import type { Store } from "../store";
 import { mountScreen } from "../solid";
 import "../styles/server_stats.css";
 import { Segmented } from "~/ui/segmented";
-import { Button } from "~/ui/button";
+import { EmptyState } from "~/ui/empty-state";
 import { fmtDay, fmtRelative } from "../format";
 import { ApiError } from "../api";
 import { LaunchListGroup } from "./server_stats_launch";
 import { AccessRequests, SignupsSwitch, useSignups } from "./server_stats_requests";
 import { Crashes } from "./server_stats_crashes";
-import { Row } from "./settings/row";
+import { LoadState, Row } from "./settings/row";
+import { errorText } from "../notify";
 import type { AdminStats, RecurringJob } from "../types";
 
 // Server stats, for the people who run this server
@@ -129,23 +130,21 @@ function ServerStats(props: { store: Store }) {
   return (
     <>
       <header><h1 class="repeats-bar">Server stats</h1></header>
-      <Show when={!notOperator()} fallback={<p class="muted">Server stats are only for the people who run this server.</p>}>
+      <Show when={!notOperator()} fallback={<EmptyState size="line" title="Server stats are only for the people who run this server." />}>
         <div class="settings server-stats">
           <AccessRequests signups={signups} />
           <div class="group stats-activity">
-            <Show when={!stats.error} fallback={<p class="muted">Server stats didn't load. <Button variant="link" onClick={refetch}>Try again</Button></p>}>
-              <Show when={stats()} fallback={<p class="muted">Loading</p>}>
-                {(s) => (
-                  <>
-                    <Signups stats={s()} range={s().range} control={<Segmented label="Range" options={RANGES} value={range()} onChange={setRange} />} />
-                    <Active stats={s()} />
-                    <Platforms stats={s()} />
-                    <p class="muted stats-line">
-                      {count(s().sealed_workspaces)} workspace{s().sealed_workspaces === 1 ? "" : "s"} with encrypted notes
-                    </p>
-                  </>
-                )}
-              </Show>
+            <Show when={!stats.error && stats()} fallback={<LoadState error={stats.error ? errorText(stats.error) : null} retry={() => void refetch()} />}>
+              {(s) => (
+                <>
+                  <Signups stats={s()} range={s().range} control={<Segmented label="Range" options={RANGES} value={range()} onChange={setRange} />} />
+                  <Active stats={s()} />
+                  <Platforms stats={s()} />
+                  <p class="muted stats-line">
+                    {count(s().sealed_workspaces)} workspace{s().sealed_workspaces === 1 ? "" : "s"} with encrypted notes
+                  </p>
+                </>
+              )}
             </Show>
           </div>
           <Crashes store={props.store} consent={stats.error ? undefined : stats()?.consent} />

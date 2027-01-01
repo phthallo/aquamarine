@@ -6,6 +6,7 @@ import { Button } from "~/ui/button";
 import { attempt } from "../../notify";
 import { confirm } from "../confirm";
 import { ColorSwatches } from "~/ui/color-swatches";
+import { NothingMatches } from "~/ui/empty-state";
 import { SearchField } from "~/ui/search-field";
 import { removeItem, SettingsList, useLoad } from "./row";
 import "../../styles/later/tag_menu.css";
@@ -69,7 +70,8 @@ export function Tags(props: { store: Store }) {
       <Show when={(tags()?.length ?? 0) > SEARCH_FROM}>
         <SearchField class="tag-search" label="Search tags" placeholder="Search tags" value={query()} onValue={setQuery} />
       </Show>
-      <SettingsList items={shown()} error={error()} retry={load} empty={query() ? "No tag matches" : "No tags yet. Type #name in a task or note to add one."} label="Tags">{(tag) => (
+      <Show when={tags()?.length && !shown()?.length}><NothingMatches words={query()} /></Show>
+      <Show when={!tags()?.length || shown()?.length}><SettingsList items={shown()} error={error()} retry={load} empty="No tags yet. Type #name in a task or note to add one." label="Tags">{(tag) => (
         <div class="row tag-row" data-tag-menu={tag.name}>
           <button type="button" class="tag-open" aria-expanded={open() === tag.id} onClick={() => setOpen(open() === tag.id ? null : tag.id)}>
             <span class={`tag-dot c-${tag.color || "gray"}`} aria-hidden="true" />
@@ -84,7 +86,7 @@ export function Tags(props: { store: Store }) {
             </div>
           </Show>
         </div>
-      )}</SettingsList>
+      )}</SettingsList></Show>
     </>
   );
 }

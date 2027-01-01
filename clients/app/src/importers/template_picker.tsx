@@ -43,7 +43,7 @@ export async function pickTemplate(store: Store): Promise<Picked> {
       <DialogContent class="template-picker">
         <DialogTitle>New note from template</DialogTitle>
         <Show when={store.templates.length || offered.length || dev()?.length} fallback={
-          <Show when={dev()}><EmptyState title="No templates yet">Open a note and choose "Use as template" in its … menu.</EmptyState></Show>
+          <Show when={dev()}><EmptyState size="line" title={'No templates yet. Open a note and choose "Use as template" in its … menu.'} /></Show>
         }>
           <DialogDescription>{"{{date}}"} and {"{{title}}"} in a template are filled in.</DialogDescription>
           <Show when={store.templates.length}>
