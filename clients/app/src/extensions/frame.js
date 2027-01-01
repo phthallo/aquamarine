@@ -1362,6 +1362,10 @@ export function runFrame(root, port, keys, own) {
   var pointerDown = false;
   // What the pointer went down on, until its click.
   var downOn = null;
+  // What the last press began on, until its click, and whether a render has
+  // replaced it since. Such a click would land on what is there now.
+  var began = null;
+  var replaced = false;
   var releasing = null;
   // The app draws the page again once no form or action keeps it waiting.
   var dropHeld = () => { held = null; port.post({ t: "undrawn" }); };
@@ -1390,8 +1394,16 @@ export function runFrame(root, port, keys, own) {
     clearTimeout(releasing);
     releasing = null;
     pointerDown = true;
-    downOn = e.target;
+    began = downOn = e.target;
+    replaced = false;
   }, true);
+  // `detail` is 0 for a click from the keyboard or a script.
+  root.addEventListener("click", (e) => {
+    if (replaced && e.detail) { e.preventDefault(); e.stopImmediatePropagation(); }
+    began = null;
+    replaced = false;
+  }, true);
+  root.addEventListener("pointercancel", () => { began = null; replaced = false; }, true);
   // A drag can end without a pointerup, so a move with no button down counts.
   // Later moves don't restart the wait.
   for (var type of ["pointerup", "pointermove"]) doc.addEventListener(type, (e) => { if (!e.buttons && releasing === null) releaseIn(CLICK_MS); }, true);
@@ -1558,6 +1570,7 @@ export function runFrame(root, port, keys, own) {
     if (samePage && (was || control || tabbed)) port.post({ t: "redraw", ...fieldBox(doc.activeElement) });
     suggested.hold();
     for (var stop of tabRows) stop();
+    replaced = !!began;
     root.innerHTML = html;
     // The answer to a save: what was sent is no longer an edit, unless the
     // view found an error or the person typed on.
