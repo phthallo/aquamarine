@@ -1,4 +1,4 @@
-import { EditorState, EditorSelection, Prec, RangeSetBuilder, StateField, Transaction, type EditorStateConfig, type Extension } from "@codemirror/state";
+import { Compartment, EditorState, EditorSelection, Prec, RangeSetBuilder, StateField, Transaction, type EditorStateConfig, type Extension } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, keymap, placeholder, type Command, type DecorationSet, type KeyBinding, type ViewUpdate } from "@codemirror/view";
 import { regions } from "../columns";
 import { calloutHeader, calloutType } from "../callout";
@@ -139,6 +139,7 @@ function libraryKeys(pressed: () => KeyboardEvent | null): KeyBinding[] {
 // A closing editor's text and selection, for `kept` of the next, and with
 // `undo` its undo list. `syncSource` then brings in text changed since.
 const KEPT = { history: historyField };
+const undoList = new Compartment();
 export const keepSource = (view: EditorView, undo: boolean): unknown => view.state.toJSON(undo ? KEPT : {});
 
 // `onFiles`: files pasted or dropped in; `at` is where a drop landed.
@@ -178,7 +179,7 @@ export function createSource(parent: HTMLElement, doc: string, options: { placeh
             return true;
           }
         })),
-        history(),
+        undoList.of(history()),
         keymap.of([...libraryKeys(() => pressed), indentWithTab]),
         indentUnit.of("  "),
         // Enter continues lists and quotes; no highlighting, so the text
@@ -222,6 +223,22 @@ export function changesParagraph(state: EditorState, doc: string) {
   // New lines put before or after it leave it as it is.
   if (from === end && ((from === last.to && doc[from] === "\n") || from === first.from)) return false;
   return from <= last.to && end >= first.from;
+}
+
+// Writes `next` over the link `markdown`, in the text and in every step of the
+// undo list. The list would take a changed link for other text and, undone
+// over it, leave the link beside the words. That needs both to be one length,
+// as links to two records are.
+export function relinkSource(view: EditorView, markdown: string, next: string) {
+  const at = view.state.doc.toString().indexOf(markdown);
+  const kept = view.state.toJSON(KEPT);
+  if (at >= 0) view.dispatch({ changes: { from: at, to: at + markdown.length, insert: next }, annotations: Transaction.addToHistory.of(false) });
+  if (next.length !== markdown.length) return;
+  const inText = (link: string) => JSON.stringify(link).slice(1, -1);
+  const steps = JSON.parse(JSON.stringify(kept.history).replaceAll(inText(markdown), () => inText(next)));
+  const list = EditorState.fromJSON({ ...kept, history: steps }, {}, KEPT).field(historyField);
+  view.dispatch({ effects: undoList.reconfigure([]) });
+  view.dispatch({ effects: undoList.reconfigure([history(), historyField.init(() => list)]) });
 }
 
 // Replaces the text with `doc` by changing only what differs in each run of

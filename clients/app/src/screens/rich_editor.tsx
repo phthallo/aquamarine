@@ -197,7 +197,7 @@ export function RichEditor(props: { store?: Store | undefined; body: string; onB
       view.dispatch(markPulse(tr));
     },
     relink(markdown, link) {
-      if (!view || link.kind !== "reference") return;
+      if (!view) return;
       const tr = view.state.tr;
       view.state.doc.descendants((node, pos) => {
         if (node.type === schema.nodes.reference && node.attrs.raw === markdown) tr.setNodeMarkup(pos, undefined, { ...node.attrs, raw: link.markdown, href: link.href });

@@ -299,6 +299,22 @@ describe("the day of a task made from the note", () => {
     t.screen.dispose!();
   });
 
+  it.each(["Edit", "Source"] as const)("is made again when Ctrl+Z after Undo brings its link back, and the next Ctrl+Z restores the line, in %s", async (mode) => {
+    const line = "call **mum** on friday";
+    const t = await edit("Trip", line, mode);
+    (await vi.waitFor(() => dots(t.screen.el)[0] ?? Promise.reject(new Error("no dot")), { timeout: 5000 })).click();
+    [...document.querySelectorAll<HTMLButtonElement>(".suggest-menu button")].find((b) => b.textContent === "Add")!.click();
+    (await vi.waitFor(() => { expect(t.body()).toContain("(aquamarine:"); return t.screen.el.querySelector<HTMLButtonElement>(".suggest-line-action") ?? Promise.reject(new Error("no Undo")); }, { timeout: 5000 })).click();
+    await vi.waitFor(() => { expect(t.body()).toBe(line); expect(t.tasks()).toEqual([]); });
+    const text = t.screen.el.querySelector<HTMLElement>(mode === "Edit" ? ".rich-host .ProseMirror" : ".source-host .cm-content")!;
+    const ctrlZ = () => text.dispatchEvent(new KeyboardEvent("keydown", { key: "z", keyCode: 90, ctrlKey: true, bubbles: true, cancelable: true }));
+    ctrlZ();
+    await vi.waitFor(() => expect(t.body()).toContain(`(aquamarine:aquamarine/task-${(t.tasks()[0] as unknown as Task).id}) on friday`), { timeout: 5000 });
+    ctrlZ();
+    await vi.waitFor(() => expect(t.body()).toBe(line));
+    t.screen.dispose!();
+  });
+
   // Edit has no backticks in the words, so a plain line may read the same.
   it.each<["Edit" | "Source", body: string, saved: string]>([
     ["Edit", "call the landlord on friday", "<call the landlord> on friday"],

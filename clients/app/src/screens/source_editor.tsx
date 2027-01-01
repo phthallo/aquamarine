@@ -1,12 +1,11 @@
 import { createEffect, on, onCleanup, onMount } from "solid-js";
 import { EditorView, type EditorView as SourceView } from "@codemirror/view";
-import { Transaction } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { withBlock, withoutBlock } from "../drawing/block";
 import { splitFrontmatter } from "../markdown";
 import { openFence } from "../editor/markdown_doc";
-import { changesParagraph, createSource, keepSource, syncSource } from "../editor/source";
+import { changesParagraph, createSource, keepSource, relinkSource, syncSource } from "../editor/source";
 import { refreshSourceSuggestions, sourceSuggestions } from "../editor/suggest_source";
 import { watchPastes, type PasteHost } from "../editor/paste";
 import { pasteOffersExtension } from "../editor/paste_source";
@@ -45,8 +44,7 @@ export function SourceEditor(props: { body: string; onBody: (body: string) => vo
       if (at >= 0) view!.dispatch({ changes: { from: at, to, insert: text } });
     },
     relink(markdown, link) {
-      const at = view?.state.doc.toString().indexOf(markdown) ?? -1;
-      if (at >= 0) view!.dispatch({ changes: { from: at, to: at + markdown.length, insert: link.markdown }, annotations: Transaction.addToHistory.of(false) });
+      if (view) relinkSource(view, markdown, link.markdown);
     },
     text: (from, to) => view?.state.sliceDoc(from, to) ?? "",
     markdown: true,
