@@ -867,7 +867,8 @@ button.chip { border: 0; font-family: inherit; cursor: pointer; transition: back
 /* Dialogs and palette */
 dialog { border: 1px solid transparent; border-radius: var(--radius-xl); background: var(--bg); color: var(--ink); padding: 24px; width: min(520px, 92vw); box-shadow: var(--shadow); }
 .palette { width: min(600px, 92vw); padding: 0; margin-top: 10vh; }
-.palette input { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; min-height: 48px; font-size: var(--text-lg); padding: 0 16px; }
+/* The field's fill runs across the top; it gets stronger with focus. */
+.palette input { flex: none; border: 0; border-radius: 0; min-height: 48px; font-size: var(--text-lg); padding: 0 16px; }
 .palette input:focus { outline: none; }
 .palette li a, .palette li button { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; border-radius: var(--radius); color: var(--ink); width: 100%; text-align: left; border: 0; background: none; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .palette li a:hover, .palette li button:hover { background: var(--state-hover); text-decoration: none; } }
