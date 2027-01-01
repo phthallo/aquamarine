@@ -3394,7 +3394,8 @@ fn extension_record_undo(env: &Env) -> Outcome {
 }
 
 /// Undo leaves a field that was edited after the change, puts the others back
-/// and says how many it left. With nothing else to put back it is refused.
+/// and says how many it left. With nothing else to put back it is refused. An
+/// Undo of a later change is no edit ([`undo_in_reverse`]).
 fn undo_keeps_newer_edits(env: &Env) -> Outcome {
     const PEOPLE: &str = "/extensions/people/records/people";
     let ws = enabled(env)?;
@@ -3503,7 +3504,138 @@ fn undo_keeps_newer_edits(env: &Env) -> Outcome {
     ws.patch(&format!("/tasks/{from}"), json!({ "title": "B" }))?
         .ok()?;
     ws.post(&format!("/ai/actions/{only}/undo"), json!({}))?
-        .refused(409, EDITED_SINCE)
+        .refused(409, EDITED_SINCE)?;
+    undo_in_reverse(&ws, run)
+}
+
+/// The AI makes a record of each kind and changes it, and each change is
+/// undone, the newest first, up to the one that made it. With an edit of the
+/// member's in between, that one is refused and the edit stays.
+fn undo_in_reverse(ws: &Workspace, run: Uuid) -> Outcome {
+    const PEOPLE: &str = "/extensions/people/records/people";
+    let day = |hour: u8| format!("2030-05-06T{hour:02}:00:00Z");
+    // What makes the record, its changes, the field that the first one sets
+    // and a later edit of another field.
+    let kinds = [
+        (
+            "/pages",
+            ("notes_create", json!({ "title": "Beds", "body": "Old" })),
+            vec![
+                ("notes_update", json!({ "title": "Borders" })),
+                ("notes_append", json!({ "text": "More" })),
+                ("notes_archive", json!({})),
+            ],
+            ("/title", json!("Beds")),
+            ("/icon", json!({ "icon": "🌱" })),
+        ),
+        (
+            "/tasks",
+            ("tasks_create", json!({ "title": "Dig", "notes": "Old" })),
+            vec![
+                ("tasks_update", json!({ "notes": "Deep", "tags": ["beds"] })),
+                ("tasks_update", json!({ "notes": "Deeper" })),
+                ("tasks_complete", json!({})),
+            ],
+            ("/notes", json!("Old")),
+            ("/priority", json!({ "priority": 1 })),
+        ),
+        (
+            "/calendar_events",
+            (
+                "events_create",
+                json!({ "title": "Show", "starts_at": day(9), "ends_at": day(10) }),
+            ),
+            vec![
+                ("events_update", json!({ "title": "Flower show" })),
+                (
+                    "events_update",
+                    json!({ "starts_at": day(12), "ends_at": day(13) }),
+                ),
+                // Its undo makes the event again, under another id.
+                ("events_delete", json!({})),
+            ],
+            ("/title", json!("Show")),
+            ("/location", json!({ "location": "Hall" })),
+        ),
+        (
+            "/projects",
+            ("projects_create", json!({ "name": "Orchard" })),
+            vec![
+                ("projects_update", json!({ "name": "Grove" })),
+                (
+                    "projects_update",
+                    json!({ "name": "Wood", "color": "teal" }),
+                ),
+                ("projects_archive", json!({})),
+            ],
+            ("/name", json!("Orchard")),
+            ("/keyword", json!({ "keyword": "trees" })),
+        ),
+        (
+            PEOPLE,
+            ("people_add", json!({ "name": "Ada" })),
+            vec![
+                ("people_update", json!({ "name": "Ada L" })),
+                ("people_update", json!({ "name": "Ada M", "job": "Baker" })),
+            ],
+            ("/data/name", json!("Ada")),
+            (
+                "/data/nickname",
+                json!({ "data": { "name": "Ada M", "job": "Baker", "nickname": "A" } }),
+            ),
+        ),
+    ];
+    for (path, (create, attrs), changes, (field, was), (edited, edit)) in kinds {
+        for edits in [false, true] {
+            let outcome = (|| {
+                let decide =
+                    |id: Uuid, step: &str| ws.post(&format!("/ai/actions/{id}/{step}"), json!({}));
+                let make = proposed(ws, run, create, attrs.clone())?;
+                let made = decide(make, "apply")?;
+                made.same("/status", json!("applied"))?;
+                let id = made.at("/result/id").clone();
+                let of = |id: &Value| format!("{path}/{}", id.as_str().unwrap_or_default());
+                let mut done = Vec::new();
+                for (tool, args) in &changes {
+                    // The edit takes the place of a third change.
+                    if edits && done.len() == 2 {
+                        break;
+                    }
+                    let mut args = args.clone();
+                    args["id"] = id.clone();
+                    let change = proposed(ws, run, tool, args)?;
+                    decide(change, "apply")?.same("/status", json!("applied"))?;
+                    done.push(change);
+                }
+                if edits {
+                    ws.patch(&of(&id), edit.clone())?.ok()?;
+                }
+                for change in done.iter().rev() {
+                    let undone = decide(*change, "undo")?;
+                    undone.same("/status", json!("undone"))?;
+                    undone.same("/left", Value::Null)?;
+                }
+                if edits {
+                    let now = ws.get(&of(&id))?;
+                    now.same(field, was.clone())?;
+                    if now.at(edited).is_null() {
+                        return Err(format!("{edited} went with an undo"));
+                    }
+                    decide(make, "undo")?.refused(409, EDITED_SINCE)?;
+                    return ws.get(&of(&id))?.same(field, was.clone());
+                }
+                let undone = decide(make, "undo")?;
+                undone.same("/status", json!("undone"))?;
+                let left = ws.get(path)?;
+                match left.pluck("", "id").contains(&id) {
+                    true => Err("it is still listed".into()),
+                    false => Ok(()),
+                }
+            })();
+            outcome.map_err(|e: String| format!("{create}, edited {edits}: {e}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// The assistant renames a task while another member ticks it: the tick

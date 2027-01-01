@@ -1,6 +1,7 @@
 //! What Undo leaves alone in a record that was edited after the change: each
 //! field with a newer edit. The undo record keeps a digest of every field that
-//! the change set, so Undo can tell those from the fields it may put back.
+//! the change set, so Undo can tell those from the fields it may put back, and
+//! one of all that its records hold, so that an edit that was undone is none.
 use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
@@ -9,11 +10,12 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::{
-    Failure, event_attrs, field, gone, merges, page_attrs, refused, stamp_records, stamped_kind,
-    task_attrs, uuids,
+    By, Failure, event_attrs, field, gone, merges, page_attrs, project_attrs, refused,
+    stamp_records, stamped_kind, task_attrs, uuids,
 };
 use crate::ApiError;
 use crate::routes::ai::extension_tools;
+use crate::routes::projects;
 use crate::routes::tasks::{self, Ws};
 
 /// Fields that make sense only together, so an edit of one keeps them all.
@@ -21,6 +23,8 @@ const TOGETHER: &[&[&str]] = &[
     &["status", "completed_at", "paused_at", "board_column"],
     &["page_id", "source_anchor"],
     &["parent_id", "position"],
+    // A project's new name leaves its other names.
+    &["name", "other_names"],
     &["scheduled_at", "time_id", "other_times"],
     &[
         "starts_at",
@@ -47,7 +51,7 @@ pub(super) fn digest(value: &Value) -> String {
 fn has_fields(undo: &Value) -> bool {
     matches!(
         undo["kind"].as_str(),
-        Some("page" | "task" | "event" | "extension_record")
+        Some("page" | "task" | "event" | "project" | "extension_record")
     )
 }
 
@@ -98,6 +102,9 @@ async fn now(conn: &mut PgConnection, ws: &Ws, undo: &Value) -> Result<Value, Ap
             let task = tasks::find(conn, ws, &id).await?;
             out["attrs"] = task_attrs(conn, &task).await?;
         }
+        Some("project") => {
+            out["attrs"] = project_attrs(&projects::find(conn, ws.account_id, &id).await?);
+        }
         Some("event") => {
             out["attrs"] = {
                 let user = Uuid::parse_str(&field(undo, "reminder_user")).ok();
@@ -126,12 +133,19 @@ pub(super) async fn mark(
             if !stamped_kind(step) {
                 continue;
             }
-            if let Some(records) = stamp_records(conn, ws, step).await? {
+            if let Some(records) = stamp_records(conn, ws, step, By::Saved).await? {
                 step["stamp"] = json!(digest(&json!(records)));
                 Box::pin(mark(conn, ws, step)).await?;
             }
         }
         return Ok(());
+    }
+    if let Some(records) = stamp_records(conn, ws, undo, By::Contents).await? {
+        undo["contents"] = json!(digest(&json!(records)));
+        // The next occurrence that completing a task made is deleted whole.
+        if !uuids(undo.get("spawned")).is_empty() {
+            undo["spawned_contents"] = json!(digest(&json!(records[1..])));
+        }
     }
     if !has_fields(undo) {
         return Ok(());
@@ -146,12 +160,6 @@ pub(super) async fn mark(
         .map(|(name, value)| (name.clone(), json!(digest(value))))
         .collect();
     undo["after"] = Value::Object(set);
-    // The next occurrence that completing a task made is deleted whole.
-    if !uuids(undo.get("spawned")).is_empty()
-        && let Some(records) = stamp_records(conn, ws, undo).await?
-    {
-        undo["spawned_stamp"] = json!(digest(&json!(records[1..])));
-    }
     Ok(())
 }
 
@@ -173,7 +181,7 @@ pub(super) async fn narrow(
                 steps.push(step.clone());
                 continue;
             }
-            let Some(records) = stamp_records(conn, ws, step).await? else {
+            let Some(records) = stamp_records(conn, ws, step, By::Saved).await? else {
                 return Err(gone());
             };
             if step["stamp"] == digest(&json!(records)) {
@@ -188,13 +196,28 @@ pub(super) async fn narrow(
         out["steps"] = json!(steps);
         return Ok((Some(out), left));
     }
+    let held = stamp_records(conn, ws, undo, By::Contents).await?;
+    if undo["contents"].is_string()
+        && held
+            .as_ref()
+            .is_some_and(|records| undo["contents"] == digest(&json!(records)))
+    {
+        return Ok((Some(undo.clone()), Vec::new()));
+    }
     let Some(set) = undo["after"].as_object().filter(|_| has_fields(undo)) else {
         return Err(edited());
     };
     let spawned = !uuids(undo.get("spawned")).is_empty();
     if spawned {
-        let records = stamp_records(conn, ws, undo).await?.ok_or_else(gone)?;
-        if undo["spawned_stamp"] != digest(&json!(records[1..])) {
+        // An undo record from before `contents` has when they were saved.
+        let (kept, records) = match undo.get("spawned_contents") {
+            Some(kept) => (kept, held),
+            None => (
+                &undo["spawned_stamp"],
+                stamp_records(conn, ws, undo, By::Saved).await?,
+            ),
+        };
+        if *kept != digest(&json!(records.ok_or_else(gone)?[1..])) {
             return Err(edited());
         }
     }
@@ -258,9 +281,11 @@ pub(super) async fn narrow(
             }
         }
         kind => {
-            // A task's undo writes every field.
+            // The undo of a task or a project writes every field.
             let mut attrs = match kind {
-                Some("task") => present["attrs"].as_object().cloned().unwrap_or_default(),
+                Some("task" | "project") => {
+                    present["attrs"].as_object().cloned().unwrap_or_default()
+                }
                 _ => Map::new(),
             };
             for name in back {

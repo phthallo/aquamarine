@@ -1355,14 +1355,7 @@ async fn snapshot(
             json!({
                 "kind": "project",
                 "id": project.id.to_string(),
-                "attrs": {
-                    "name": project.name,
-                    "color": project.color,
-                    "keyword": project.keyword,
-                    "other_names": project.other_names,
-                    "page_id": project.page_id.map(|p| p.to_string()),
-                    "archived_at": project.archived_at.map(time::utc_micros_text),
-                },
+                "attrs": project_attrs(&project),
             })
         }
         "tasks_update"
@@ -1497,6 +1490,17 @@ pub(super) async fn task_attrs(
         "source": f.source,
         "tag_names": tag_names(conn, "Task", task.id).await?,
     }))
+}
+
+fn project_attrs(project: &projects::Stored) -> Value {
+    json!({
+        "name": project.name,
+        "color": project.color,
+        "keyword": project.keyword,
+        "other_names": project.other_names,
+        "page_id": project.page_id.map(|p| p.to_string()),
+        "archived_at": project.archived_at.map(time::utc_micros_text),
+    })
 }
 
 /// `EVENT_ATTRS` and `tag_names`, as event params, with the reminder that
@@ -1793,6 +1797,42 @@ fn removed(undo: &Value) -> Vec<Uuid> {
     }
 }
 
+/// What tells one state of a record from another.
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    /// When it was last saved.
+    Saved,
+    /// What it holds, which an edit that was undone leaves as it was.
+    Contents,
+}
+
+/// What a row holds that isn't an edit of it: when it was saved, its place in
+/// a list, ids that change when a deleted event comes back, and what the
+/// server keeps for itself.
+const NOT_CONTENTS: &[&str] = &[
+    "id",
+    "created_at",
+    "updated_at",
+    "edited_at",
+    "edited_by",
+    "archived_at",
+    "position",
+    "series_id",
+    "facts_edited_at",
+    "facts_tries",
+    "facts_retry_at",
+    "estimated_minutes",
+    "reminded_at",
+    "reminded_for",
+    "outside_from",
+    "untrusted",
+    // Encrypted at rest, each time in another way.
+    "data",
+];
+
+/// What `edited_at` of a page leaves out too.
+const NOT_PAGE_CONTENTS: &[&str] = &["parent_id", "favorite", "draft", "template"];
+
 /// `stamp`: a digest of every record undo would write, taken right after the
 /// change, so undo can tell whether anyone edited them since. Tags are
 /// included on their own because a tag edit leaves `updated_at` alone.
@@ -1806,14 +1846,14 @@ async fn stamp(conn: &mut PgConnection, ws: &Ws, undo: &Value) -> Result<Option<
             if !stamped_kind(step) {
                 continue;
             }
-            match Box::pin(stamp_records(conn, ws, step)).await? {
+            match Box::pin(stamp_records(conn, ws, step, By::Saved)).await? {
                 Some(records) => all.extend(records),
                 None => return Ok(None),
             }
         }
         all
     } else {
-        match stamp_records(conn, ws, undo).await? {
+        match stamp_records(conn, ws, undo, By::Saved).await? {
             Some(records) => records,
             None => return Ok(None),
         }
@@ -1841,12 +1881,13 @@ fn stamped_kind(undo: &Value) -> bool {
     )
 }
 
-/// The records [`stamp`] digests for one undo; `None` when it keeps no
-/// stamp or its record is gone.
+/// The records [`stamp`] digests for one undo, first the one it names; `None`
+/// when it keeps no stamp or its record is gone.
 async fn stamp_records(
     conn: &mut PgConnection,
     ws: &Ws,
     undo: &Value,
+    by: By,
 ) -> Result<Option<Vec<Value>>, ApiError> {
     let (table, record_type) = match undo.get("kind").and_then(Value::as_str) {
         Some("page" | "unarchive" | "archive_page") => ("pages", "Page"),
@@ -1869,42 +1910,62 @@ async fn stamp_records(
     // stops that: moving it into a folder does not.
     let content_only = undo.get("kind").and_then(Value::as_str) == Some("archive_page");
     let first = if content_only {
-        stamped_content(conn, ws, id).await?
+        stamped_content(conn, ws, id, by).await?
     } else {
-        stamped(conn, ws, table, record_type, &[id]).await?.pop()
+        stamped(conn, ws, table, record_type, &[id], by)
+            .await?
+            .pop()
     };
-    let Some(first) = first else {
+    let Some(mut first) = first else {
         return Ok(None);
     };
+    if by == By::Contents && table == "extension_records" {
+        // Not readable once it is encrypted or its extension is gone.
+        let held = extension_tools::present(conn, ws.account_id, ws.zone, &id.to_string()).await;
+        match held {
+            Ok((payload, _)) => first = json!([first, payload]),
+            Err(error) if error.status().is_client_error() => {}
+            Err(error) => return Err(error),
+        }
+    }
     let mut records = vec![first];
     if undo.get("kind").and_then(Value::as_str) == Some("unarchive") {
         let children = uuids(undo.get("children"));
-        records.extend(stamped(conn, ws, "pages", "Page", &children).await?);
+        records.extend(stamped(conn, ws, "pages", "Page", &children, by).await?);
     }
     let spawned = uuids(undo.get("spawned"));
     if !spawned.is_empty() {
-        records.extend(stamped(conn, ws, "tasks", "Task", &spawned).await?);
+        records.extend(stamped(conn, ws, "tasks", "Task", &spawned, by).await?);
     }
     let below = tasks::below(conn, ws.account_id, &removed(undo)).await?;
-    records.extend(stamped(conn, ws, "tasks", "Task", &below).await?);
+    records.extend(stamped(conn, ws, "tasks", "Task", &below, by).await?);
     // A member's own reminder leaves the event's row as it is.
     if let Ok(user) = Uuid::parse_str(&field(undo, "reminder_user")) {
         let mut own = json!({ "id": id });
         reminders::show_choices(conn, user, [&mut own]).await?;
+        if by == By::Contents {
+            own.as_object_mut().map(|own| own.remove("id"));
+        }
         records.push(own);
     }
     Ok(Some(records))
 }
 
+/// SQL for a digest of what row `r` holds but the columns in `$3`, and of
+/// whether it is archived.
+const HELD: &str = "encode(sha256(convert_to(concat(to_jsonb(r) - $3::text[], \
+     to_jsonb(r) ->> 'archived_at' IS NULL), 'UTF8')), 'hex')";
+
 /// `[id, updated_at.iso8601(6), parent_id, tag_names]` for each record found,
-/// ordered by id. The rows stay locked, so an undo that compared them
-/// writes back over nothing saved since.
+/// ordered by id, or what it holds and its tags. The rows stay locked, so an
+/// undo that compared them writes back over nothing saved since.
 async fn stamped(
     conn: &mut PgConnection,
     ws: &Ws,
     table: &'static str,
     record_type: &str,
     ids: &[Uuid],
+    by: By,
 ) -> Result<Vec<Value>, sqlx::Error> {
     if ids.is_empty() {
         return Ok(Vec::new());
@@ -1915,11 +1976,12 @@ async fn stamped(
         "parent_id"
     };
     let rows = sqlx::query(&format!(
-        "SELECT id, updated_at, {parent} AS parent_id FROM {table} \
+        "SELECT id, updated_at, {parent} AS parent_id, {HELD} AS held FROM {table} r \
          WHERE account_id = $1 AND id = ANY($2) ORDER BY id FOR UPDATE"
     ))
     .bind(ws.account_id)
     .bind(ids)
+    .bind(NOT_CONTENTS)
     .fetch_all(&mut *conn)
     .await?;
     let found: Vec<Uuid> = rows
@@ -1931,12 +1993,16 @@ async fn stamped(
         .map(|row| {
             let id: Uuid = row.try_get("id")?;
             let at: NaiveDateTime = row.try_get("updated_at")?;
+            let tags = names.remove(&id).unwrap_or_default().join(", ");
+            if by == By::Contents {
+                return Ok(json!([row.try_get::<String, _>("held")?, tags]));
+            }
             Ok(json!([
                 id.to_string(),
                 iso8601(at, ws.zone),
                 row.try_get::<Option<Uuid>, _>("parent_id")?
                     .map(|p| p.to_string()),
-                json!(names.remove(&id).unwrap_or_default().join(", ")),
+                tags,
             ]))
         })
         .collect()
@@ -1949,23 +2015,27 @@ async fn stamped_content(
     conn: &mut PgConnection,
     ws: &Ws,
     id: Uuid,
+    by: By,
 ) -> Result<Option<Value>, sqlx::Error> {
-    let Some(row) =
-        sqlx::query("SELECT edited_at FROM pages WHERE account_id = $1 AND id = $2 FOR UPDATE")
-            .bind(ws.account_id)
-            .bind(id)
-            .fetch_optional(&mut *conn)
-            .await?
+    let Some(row) = sqlx::query(&format!(
+        "SELECT edited_at, {HELD} AS held FROM pages r \
+         WHERE account_id = $1 AND id = $2 FOR UPDATE"
+    ))
+    .bind(ws.account_id)
+    .bind(id)
+    .bind([NOT_CONTENTS, NOT_PAGE_CONTENTS].concat())
+    .fetch_optional(&mut *conn)
+    .await?
     else {
         return Ok(None);
     };
     let at: NaiveDateTime = row.try_get("edited_at")?;
     let mut names = tags::names(conn, "Page", &[id]).await?;
-    Ok(Some(json!([
-        id.to_string(),
-        iso8601(at, ws.zone),
-        json!(names.remove(&id).unwrap_or_default().join(", ")),
-    ])))
+    let tags = names.remove(&id).unwrap_or_default().join(", ");
+    if by == By::Contents {
+        return Ok(Some(json!([row.try_get::<String, _>("held")?, tags])));
+    }
+    Ok(Some(json!([id.to_string(), iso8601(at, ws.zone), tags])))
 }
 
 /// `iso8601(6)` in the workspace's zone.
@@ -2246,7 +2316,7 @@ pub(super) async fn task_stamps(
     ws: &Ws,
     undo: &Value,
 ) -> Result<Vec<Value>, sqlx::Error> {
-    stamped(conn, ws, "tasks", "Task", &removed(undo)).await
+    stamped(conn, ws, "tasks", "Task", &removed(undo), By::Saved).await
 }
 
 /// Takes back what [`meeting_links`] answered an undo for, of a change that
@@ -2649,6 +2719,7 @@ async fn recreate_event(
     keep_outside_from(conn, event, attrs).await?;
     if let Ok(was) = Uuid::parse_str(&field(undo, "was")) {
         reminders::take_over(conn, ws.account_id, &[was], event).await?;
+        follow_event(conn, ws.account_id, was, event).await?;
     }
     // The events that replaced single occurrences come back under the
     // recreated event's id; one the delete kept only points at it again.
@@ -2686,6 +2757,9 @@ async fn recreate_event(
         let made = id_of(&made)?;
         keep_outside_from(conn, made, occurrence).await?;
         reminders::take_over(conn, ws.account_id, was.as_slice(), made).await?;
+        if let Some(was) = was {
+            follow_event(conn, ws.account_id, was, made).await?;
+        }
     }
     for link in undo
         .get("links")
@@ -2755,6 +2829,29 @@ async fn recreate_event(
             }
         }
     }
+    Ok(())
+}
+
+/// Points the undo of every earlier change of event `was`, which comes back as
+/// `now`, or of an occurrence of it, at `now`.
+async fn follow_event(
+    conn: &mut PgConnection,
+    account: Uuid,
+    was: Uuid,
+    now: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE ai_actions SET undo = jsonb_set(undo, CASE WHEN undo ->> 'id' = $2 \
+           THEN '{id}'::text[] ELSE '{attrs,series_id}' END, to_jsonb($3::text)) \
+         WHERE account_id = $1 AND status = 'applied' \
+         AND undo ->> 'kind' IN ('event', 'destroy_event') \
+         AND (undo ->> 'id' = $2 OR undo #>> '{attrs,series_id}' = $2)",
+    )
+    .bind(account)
+    .bind(was.to_string())
+    .bind(now.to_string())
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 
