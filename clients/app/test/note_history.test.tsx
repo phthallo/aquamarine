@@ -85,6 +85,41 @@ describe("note history", () => {
     expect(document.getElementById("note")!.textContent).toContain("This was edited after the change, so undo would lose that edit. The text from before the restore is in History.");
   });
 
+  it("says that the text from before a restore is in History only once the server replaced that text", async () => {
+    const versions = { p1: [{ id: "v1", saved_at: "2026-12-10T08:05:00.000Z", title: "Plan", body: "Beans" }] };
+    const note = () => document.getElementById("note")!.textContent;
+    // Still waiting to be sent.
+    const waiting = await open(versions);
+    waiting.server.state.down = true;
+    button("Restore this version").click();
+    await wait(20);
+    await waiting.store.updatePage("p1", { body: "Beans\n\nBuy string too" });
+    button("Undo").click();
+    await wait(20);
+    expect(note()).toContain("This was edited after the change, so undo would lose that edit.");
+    expect(note()).not.toContain("History");
+
+    // Another device saved first, and its lines were merged in.
+    const { server, store } = await open(versions);
+    Object.assign(server.state.pages[0], { body: "Beans and peas\n\nCorn", updated_at: "2026-12-11T11:00:00Z" });
+    button("Restore this version").click();
+    await wait(50);
+    expect(store.pages.get("p1")!.body).toContain("Corn");
+    button("Undo").click();
+    await wait(20);
+    expect(store.pages.get("p1")!.body).toContain("Corn");
+    expect(note()).toContain("Another device changed this note before the restore was saved, so undo would lose that change.");
+
+    // The server refused it.
+    const refused = await open(versions);
+    const fetch = refused.store.api.fetch;
+    refused.store.api.fetch = async (input, init) => (init?.method === "PATCH" ? new Response(JSON.stringify({ error: "Body is too long" }), { status: 422 }) : fetch(input, init));
+    button("Restore this version").click();
+    await wait(50);
+    await undoLast();
+    expect(note()).toContain("The restore wasn't saved, so there is nothing to undo.");
+  });
+
   it("says that the note was deleted when its restore is undone, and the next Undo reaches the change before", async () => {
     clearUndo();
     const { server, store } = await open({ p1: [{ id: "v1", saved_at: "2026-12-10T08:05:00.000Z", title: "Plan", body: "Beans" }] });

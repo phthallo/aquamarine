@@ -39,6 +39,8 @@ The question before such a move says how many versions are deleted and how many 
 - Opening History first saves an edit still in the editor, so the restored text is not overwritten by it.
 - Restoring saves the version's title and body as an ordinary edit. The text it replaces is kept as a version, also when the note already has one from the last 10 minutes.
 - Undo changes nothing once the note was edited after the restore: "This was edited after the change, so undo would lose that edit. The text from before the restore is in History." Redo refuses in the same way after an edit that followed the undo.
+- The sentence about History shows only when the server kept that text. It is left out while the restore waits to be sent, and when the note was blank. When another device saved the note before the restore arrived, and its changes were merged in, Undo says "Another device changed this note before the restore was saved, so undo would lose that change." When the server refused the restore, it says "The restore wasn't saved, so there is nothing to undo."
+- Redo of a restore keeps the text it replaces as a version too, as the restore does.
 - Undo and Redo of a restore say "This note was deleted." once the note was deleted for good. The next Ctrl/Cmd+Z then undoes the change before it.
 - The editor shows the restored text at once.
 

@@ -15,7 +15,7 @@ import type { TrayDraft } from "../tray_draft";
 import { Attachments } from "../attachments";
 import { type OutboxDb } from "../outbox_db";
 import { prefOf, preferencesOf } from "../preferences";
-import { QUIET_PREFS, QUIET_CHANGE, FOCUS_MINUTES, type Storage, COPY, COPY_FORGOTTEN, type CopyForgotten, type CopyPart, type LinkEdges, type SavedSeal, type Held, type Entry, type ExtensionRecordSender, copyKind, baseOf, UNKNOWN_PERSON } from "./shared";
+import { QUIET_PREFS, QUIET_CHANGE, FOCUS_MINUTES, type Storage, COPY, COPY_FORGOTTEN, type CopyForgotten, type CopyPart, type LinkEdges, type PageWrite, type SavedSeal, type Held, type Entry, type ExtensionRecordSender, copyKind, baseOf, UNKNOWN_PERSON } from "./shared";
 
 // Every field of Store is declared here, in one class, so the fields are set
 // in the order they are written before Store's constructor body runs. Each
@@ -564,7 +564,7 @@ export abstract class StoreState extends EventTarget {
   protected abstract patchTask(id: string, attrs: Partial<Task>): Task;
   abstract loadPage(id: string): Promise<Page>;
   abstract createPage(title: string, body: string, parentId?: string | null, kind?: PageKind, id?: string, draft?: boolean, unless?: string[]): Page;
-  abstract updatePage(id: string, attrs: Partial<Page>, options?: { base?: string | undefined; restored?: string | undefined }): Promise<Page>;
+  abstract updatePage(id: string, attrs: Partial<Page>, options?: PageWrite): Promise<Page>;
   abstract deleteProject(id: string, unless?: string[]): Promise<void>;
   abstract deleteRoutine(id: string): Promise<void>;
   protected abstract patchProject(id: string, attrs: Partial<Project>): Project;
