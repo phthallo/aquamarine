@@ -1,6 +1,7 @@
 /* The AI's answer above the composer (screens/ai_answer.tsx). It scrolls on
-   its own, so the box under it stays in view. */
-.ai-answer { margin: 0 0 8px; padding: 12px 16px 4px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); max-height: min(45dvh, 420px); overflow-y: auto; overscroll-behavior: contain; }
+   its own, so the box under it stays in view. The position keeps its .sr-only
+   text inside that scroll; the page would scroll for it otherwise. */
+.ai-answer { position: relative; margin: 0 0 8px; padding: 12px 16px 4px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); max-height: min(45dvh, 420px); overflow-y: auto; overscroll-behavior: contain; }
 .ai-answer:has(.ai-drawing) { max-height: min(70dvh, 640px); }
 .ai-answer:focus { outline: none; }
 /* Stays as a long conversation scrolls under it. */
