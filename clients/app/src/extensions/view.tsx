@@ -156,7 +156,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // has left the form: a new field also has no Ctrl+Z for deleted text.
   let unsaved = false;
   let inForm = false;
-  const formWaits = () => unsaved || inForm;
+  // A form that was sent waits for its answer: another render would give its
+  // Save back before that.
+  let sending = 0;
+  const formWaits = () => unsaved || inForm || sending > 0;
   let recordsMoved = false;
   // The frame dropped the last render, so the next one is posted even when
   // its HTML is the same.
@@ -228,9 +231,9 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   const recordsVersion = createMemo(() => store().extensionRecordsVersion);
   createEffect(on([started, size, framePath, recordsVersion], (now, before) => {
     const sameView = before?.slice(0, 3).every((v, i) => v === now[i]);
-    if (sameView && (unsaved || (recordsMoved && inForm))) recordsMoved = true;
+    if (sameView && (unsaved || sending || (recordsMoved && inForm))) recordsMoved = true;
     // What an action wrote is part of its answer, which always shows.
-    else load(sameView && !busy() ? () => unsaved : undefined);
+    else load(sameView && !busy() ? () => unsaved || sending > 0 : undefined);
   }));
   // A render that failed offline is tried again once the server answers.
   const reachable = createMemo(() => !store().offline);
@@ -371,12 +374,13 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           // A finished action renders the view again; anything else hands
           // the frame its submit button back, with why a form's save failed.
           acting++;
+          if (sent.form) sending++;
           yes.then((ok) => (ok ? act(action, data, sent) : false)).then((done) => {
             acting--;
-            if (done === true) return;
-            frame?.post({ t: "idle", n: sent.n, ...(typeof done === "string" ? { error: done } : {}) });
+            if (sent.form) sending--;
+            if (done !== true) frame?.post({ t: "idle", n: sent.n, ...(typeof done === "string" ? { error: done } : {}) });
             // A render that waited for this answer.
-            if (undrawn && !formWaits()) loadDropped();
+            if (recordsMoved && !formWaits()) loadDropped();
           });
         },
         suggest: (kind, text, exclude, kinds) => suggestions(props.store, kind, text, exclude, kinds),
@@ -661,6 +665,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     try {
       const version = props.store.extensionRecordsVersion;
       const next = await h.viewAction(props.extensionId, props.viewId, name, data, props.path);
+      // A render started before the form was saved is no answer to it.
+      if (form) shown = generation;
       if (next.toast) toast(next.toast, n ?? 0);
       if (next.path !== props.path) {
         nextSearch = null;
@@ -676,7 +682,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
       }
       // An action that wrote records has started the next render already,
       // unless its form had unsaved changes.
-      else if (recordsMoved || version === props.store.extensionRecordsVersion) load();
+      else if (form || recordsMoved || version === props.store.extensionRecordsVersion) load();
       return true;
     } catch (e) {
       // Null means that a render has reached the frame since. Otherwise an
