@@ -46,9 +46,9 @@ describe("the Event chip", () => {
   it.each([
     ["dinner with sam", "Event Today", "today", "2026-11-03T00:00:00.000Z"],
     ["dinner with sam the other night 7pm", "Event Today", "today", "2026-11-03T00:00:00.000Z"],
-    ["dinner with sam friday 7pm", "Event Fri 6 19:00–20:00", "Fri 6 19:00–20:00", "2026-11-06T19:00:00.000Z"],
-    ["gym every friday 5pm", "Event Fri 6 17:00–18:00", "Fri 6 17:00–18:00, Weekly on Fri", "2026-11-06T17:00:00.000Z"],
-    ["standup mon-fri 5pm until 20 nov", "Event Today 17:00–18:00", "today 17:00–18:00, Every weekday until Fri 20 Nov", "2026-11-03T17:00:00.000Z"],
+    ["dinner with sam friday 7pm", "Event Fri 6 19:00 – 20:00", "Fri 6 19:00 – 20:00", "2026-11-06T19:00:00.000Z"],
+    ["gym every friday 5pm", "Event Fri 6 17:00 – 18:00", "Fri 6 17:00 – 18:00, Weekly on Fri", "2026-11-06T17:00:00.000Z"],
+    ["standup mon-fri 5pm until 20 nov", "Event Today 17:00 – 18:00", "today 17:00 – 18:00, Every weekday until Fri 20 Nov", "2026-11-03T17:00:00.000Z"],
     ["conference mon-fri", "Event Mon 9", "Mon 9", "2026-11-09T00:00:00.000Z"]
   ])("names the day and repeat %j is saved with", async (text, chip, line, starts_at) => {
     await wasmReady;
@@ -99,7 +99,7 @@ describe("several deadlines in one line", () => {
     await wasmReady;
     const read = composerReadings(store, "lunch with priya friday 12:30, physics exam 12 jan", { ai: true, day: null });
     expect(read.list.slice(0, 3).map((r) => r.label)).toEqual(["2 tasks", "1 task", "2 events"]);
-    expect(read.list[2].preview).toEqual({ head: "Adds 2 events", parts: [], lines: ["lunch with priya, Fri 6 12:30–13:30", "physics exam, Tue 12 Jan 2027"] });
+    expect(read.list[2].preview).toEqual({ head: "Adds 2 events", parts: [], lines: ["lunch with priya, Fri 6 12:30 – 13:30", "physics exam, Tue 12 Jan 2027"] });
     expect(read.fallback).toBe("event");
     expect(composerReadings(store, "essay friday, physics exam 12 jan", { ai: true, day: null }).fallback).toBe("task");
   });
@@ -161,18 +161,18 @@ describe("a line typed on another day's page", () => {
   } as unknown as Store;
 
   it.each([
-    ["dinner at 24:00", "2026-11-04", "Task Thu 5 00:00", "Event Thu 5 00:00–01:00", "2026-11-05", "2026-11-04T13:00:00.000Z"],
-    ["gym every friday 5pm", "2026-11-10", "Task Fri 6 17:00", "Event Fri 6 17:00–18:00", "2026-11-06", "2026-11-06T06:00:00.000Z"],
-    ["gym every weekday 9am", "2026-11-02", "Task Today 09:00", "Event Today 09:00–10:00", "2026-11-03", "2026-11-02T22:00:00.000Z"],
-    ["gym every weekday 9am", "2026-11-07", "Task Today 09:00", "Event Today 09:00–10:00", "2026-11-03", "2026-11-02T22:00:00.000Z"],
-    ["watch tonight's game 5pm", "2026-11-04", "Task Tomorrow 17:00", "Event Tomorrow 17:00–18:00", "2026-11-04", "2026-11-04T06:00:00.000Z"],
-    ["dinner at 5pm", "2026-11-04", "Task Tomorrow 17:00", "Event Tomorrow 17:00–18:00", "2026-11-04", "2026-11-04T06:00:00.000Z"],
-    ["gym every tuesday 5pm", "2026-11-10", "Task Today 17:00", "Event Today 17:00–18:00", "2026-11-03", "2026-11-03T06:00:00.000Z"],
-    ["gym friday at 24:00", "2026-11-04", "Task Sat 7 00:00", "Event Sat 7 00:00–01:00", "2026-11-07", "2026-11-06T13:00:00.000Z"],
-    ["gym every friday at 24:00", "2026-11-04", "Task Sat 7 00:00", "Event Sat 7 00:00–01:00", "2026-11-07", "2026-11-06T13:00:00.000Z"],
-    ["dinner at 5pm", "2026-11-02", "Task Yesterday 17:00", "Event Yesterday 17:00–18:00", "2026-11-02", "2026-11-02T06:00:00.000Z"],
-    ["dinner today at 5pm", "2026-11-04", "Task Today 17:00", "Event Today 17:00–18:00", "2026-11-03", "2026-11-03T06:00:00.000Z"],
-    ["dinner tonight at 5pm", "2026-11-04", "Task Today 17:00", "Event Today 17:00–18:00", "2026-11-03", "2026-11-03T06:00:00.000Z"]
+    ["dinner at 24:00", "2026-11-04", "Task Thu 5 00:00", "Event Thu 5 00:00 – 01:00", "2026-11-05", "2026-11-04T13:00:00.000Z"],
+    ["gym every friday 5pm", "2026-11-10", "Task Fri 6 17:00", "Event Fri 6 17:00 – 18:00", "2026-11-06", "2026-11-06T06:00:00.000Z"],
+    ["gym every weekday 9am", "2026-11-02", "Task Today 09:00", "Event Today 09:00 – 10:00", "2026-11-03", "2026-11-02T22:00:00.000Z"],
+    ["gym every weekday 9am", "2026-11-07", "Task Today 09:00", "Event Today 09:00 – 10:00", "2026-11-03", "2026-11-02T22:00:00.000Z"],
+    ["watch tonight's game 5pm", "2026-11-04", "Task Tomorrow 17:00", "Event Tomorrow 17:00 – 18:00", "2026-11-04", "2026-11-04T06:00:00.000Z"],
+    ["dinner at 5pm", "2026-11-04", "Task Tomorrow 17:00", "Event Tomorrow 17:00 – 18:00", "2026-11-04", "2026-11-04T06:00:00.000Z"],
+    ["gym every tuesday 5pm", "2026-11-10", "Task Today 17:00", "Event Today 17:00 – 18:00", "2026-11-03", "2026-11-03T06:00:00.000Z"],
+    ["gym friday at 24:00", "2026-11-04", "Task Sat 7 00:00", "Event Sat 7 00:00 – 01:00", "2026-11-07", "2026-11-06T13:00:00.000Z"],
+    ["gym every friday at 24:00", "2026-11-04", "Task Sat 7 00:00", "Event Sat 7 00:00 – 01:00", "2026-11-07", "2026-11-06T13:00:00.000Z"],
+    ["dinner at 5pm", "2026-11-02", "Task Yesterday 17:00", "Event Yesterday 17:00 – 18:00", "2026-11-02", "2026-11-02T06:00:00.000Z"],
+    ["dinner today at 5pm", "2026-11-04", "Task Today 17:00", "Event Today 17:00 – 18:00", "2026-11-03", "2026-11-03T06:00:00.000Z"],
+    ["dinner tonight at 5pm", "2026-11-04", "Task Today 17:00", "Event Today 17:00 – 18:00", "2026-11-03", "2026-11-03T06:00:00.000Z"]
   ])("puts %j on %s's page on the day its chips name", async (text, day, taskChip, eventChip, due_on, at) => {
     await wasmReady;
     const read = composerReadings(store, text, { ai: false, day });
@@ -220,7 +220,7 @@ describe("something that repeats at a time that has gone by today", () => {
     const read = composerReadings(store, text, { ai: false, day: null });
     const label = (id: string) => read.list.find((r) => r.id === id)!.label;
     expect(label("task")).toBe(`Task ${when}`);
-    expect(label("event")).toMatch(`Event ${when}–`);
+    expect(label("event")).toMatch(`Event ${when} – `);
     expect(taskAttrs(readTasks(store, read, null)[0])).toMatchObject({ scheduled_at: at });
     expect(eventAttrs(store, read.events[0]).starts_at).toBe(at);
   });
@@ -233,10 +233,10 @@ describe("an event that repeats across a clock change", () => {
   afterEach(() => vi.useRealTimers());
 
   it.each([
-    ["yoga every sunday 2:30am", "2026-04-02", "Event Sun 5 02:30–03:30", "2026-04-04T15:30:00.000Z"],
-    ["yoga every sunday 2:30am", "2026-10-01", "Event Sun 11 Oct 02:30–03:30", "2026-10-10T15:30:00.000Z"],
-    ["yoga every sunday 1:30am", "2026-10-01", "Event Sun 11 Oct 01:30–02:30", "2026-10-10T14:30:00.000Z"],
-    ["yoga every day 2:30am", "2026-10-04", "Event Tomorrow 02:30–03:30", "2026-10-04T15:30:00.000Z"]
+    ["yoga every sunday 2:30am", "2026-04-02", "Event Sun 5 02:30 – 03:30", "2026-04-04T15:30:00.000Z"],
+    ["yoga every sunday 2:30am", "2026-10-01", "Event Sun 11 Oct 02:30 – 03:30", "2026-10-10T15:30:00.000Z"],
+    ["yoga every sunday 1:30am", "2026-10-01", "Event Sun 11 Oct 01:30 – 02:30", "2026-10-10T14:30:00.000Z"],
+    ["yoga every day 2:30am", "2026-10-04", "Event Tomorrow 02:30 – 03:30", "2026-10-04T15:30:00.000Z"]
   ])("%j typed on %s starts on a day that has its times", async (text, today, chip, starts_at) => {
     await wasmReady;
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -251,7 +251,7 @@ describe("an event that repeats across a clock change", () => {
     const saved = eventAttrs(store, read.events[0]) as CalendarEvent;
     expect(saved.starts_at).toBe(starts_at);
     const later = occurrencesIn(saved, "2026-11-08", "2026-11-08").filter((o) => o.starts_at.startsWith("2026-11-07"));
-    expect(later.map((o) => `${time(o.starts_at)}–${time(o.ends_at)}`)).toEqual([chip.slice(-11)]);
+    expect(later.map((o) => `${time(o.starts_at)} – ${time(o.ends_at)}`)).toEqual([chip.slice(-13)]);
   });
 });
 

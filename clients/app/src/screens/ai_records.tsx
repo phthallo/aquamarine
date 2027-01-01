@@ -148,7 +148,7 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
   };
   return (
     <div class="ai-records" classList={{ chips: notes() }} role="group" aria-label={props.block.title || undefined}>
-      <Show when={props.block.title}><div class="ai-records-title">{props.block.title}</div></Show>
+      <Show when={props.block.title}><div class="ai-records-title group-label">{props.block.title}</div></Show>
       <Show when={props.block.items.length} fallback={<p class="ai-records-empty">{props.block.empty || "Nothing found"}</p>}>
         <ul>
           <For each={all() ? rows() : rows().slice(0, SHOWN)}>{(item) => {

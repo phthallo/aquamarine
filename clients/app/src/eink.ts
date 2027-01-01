@@ -110,7 +110,9 @@ const SELECTED = [
   ".pdf-highlights li[data-picked]", ".icon-grid.own-icons button[aria-pressed=\"true\"]",
   ".gview-kinds button[aria-checked=\"true\"]",
   ".vcol .vcard[data-opened]", ".message[data-open]", ".workflows-table .workflows-row[aria-current=\"true\"]",
-  ".more-row[aria-current]", ".icon-grid button[aria-selected=\"true\"]"
+  ".more-row[aria-current]", ".icon-grid button[aria-selected=\"true\"]",
+  ".needs-row[aria-current]", ".asheet-day[aria-checked=\"true\"]", ".asheet-names > [aria-checked=\"true\"]",
+  ".uc-receipt-item[aria-current=\"true\"] .uc-receipt", ".chip[aria-checked=\"true\"]"
 ].map((s) => `${E} ${s}`).join(",\n");
 // The row the keyboard or pointer is on. In .tz-list and the public pages'
 // .dropdown-list, aria-selected marks the chosen value instead.

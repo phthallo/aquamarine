@@ -14,20 +14,21 @@
 .needs-row { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 0 12px; width: 100%; padding: 12px; border: 0; border-radius: var(--radius); background: none; color: var(--ink); font: inherit; text-align: start; cursor: pointer; }
 .needs-row > svg { margin-top: 2px; color: var(--ink-2); }
 .needs-row > span { grid-column: 2; line-height: calc(20px * var(--text-scale)); overflow-wrap: anywhere; }
-.needs-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: var(--text-base); font-weight: 600; }
+.needs-row-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: var(--text-base); }
 /* The project of a row and of a card. */
 .needs-row > .needs-row-project, .needs-project { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); line-height: calc(20px * var(--text-scale)); }
 .needs-project { margin-top: -4px; }
-.needs-row-why { font-size: var(--text-sm); color: var(--ink-2); }
-.needs-row:hover { background: var(--state-hover); }
-.needs-row[aria-current] { background: var(--key-pressed); color: var(--key-pressed-ink); }
+.needs-row-why { font-size: var(--text-xs); color: var(--ink-3); }
+@media (hover: hover) { .needs-row:not([aria-current]):hover { background: var(--state-hover); } }
 .needs-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .needs-open { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .needs-open[hidden], .needs-list[hidden] { display: none; }
 .needs-head { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: var(--text-sm); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .needs-head > .stepper { margin-inline-start: auto; }
 .needs-head > .needs-left { order: -1; }
-.needs-head > .icon-btn { order: -2; margin-inline-start: -14px; }
+.needs-head > .icon-btn { order: -2; margin-inline-start: -6px; }
+.needs-head > [data-size="touch"] { margin-inline-start: -14px; }
+@media (pointer: coarse) { .needs-head > .icon-btn { margin-inline-start: -14px; } }
 .needs-box, .needs-box :is(p, span, h3)[tabindex], .needs-box .needs-card:focus-visible { outline: none; }
 /* The open card is the page's, so it has no tile of its own. */
 .needs-box .needs-card { gap: 12px; padding: 0; border: 0; background: none; }
@@ -67,10 +68,10 @@
   .needs-rows > li + li { border-top: 1px solid var(--line); }
   .needs-row { padding-inline: 4px; border-radius: 0; }
 }
-.needs-card { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
+.needs-card { display: flex; flex-direction: column; gap: 8px; padding: var(--card-pad); border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); }
 :root[data-eink="on"] .needs-card { border-color: var(--line); }
 .needs-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.needs-card.needs-small { flex-direction: row; align-items: center; gap: 6px; min-height: 44px; padding: 4px 4px 4px 14px; }
+.needs-card.needs-small { flex-direction: row; align-items: center; gap: 8px; min-height: 44px; padding: 4px 4px 4px 16px; }
 .needs-text { flex: 1; min-width: 0; font-size: var(--text-base); overflow: hidden; overflow-wrap: anywhere; }
 /* The words a small suggestion came from, shown rather than in a tooltip
    so touch can read them. */
@@ -83,7 +84,7 @@
 /* Its request runs. */
 [data-left-off] [aria-disabled="true"] { color: var(--ink-3); cursor: default; }
 /* What was last decided: quiet, with Undo. */
-.needs-done { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding-inline: 14px; font-size: var(--text-sm); color: var(--ink-2); }
+.needs-done { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding-inline: 16px; font-size: var(--text-sm); color: var(--ink-2); }
 .needs-done > span { min-width: 0; overflow-wrap: anywhere; }
 /* Not one with a link in it, whose focus ring this would clip. */
 .needs-done > span:not(:has(> button)) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
@@ -101,7 +102,7 @@
 .needs-card :is(.needs-actions, .uc-foot, .uc-decide, .reply-foot, .tray-question-actions) > [data-variant="ghost"] { margin-inline-start: calc(-1px - var(--btn-pad-sm)); }
 .needs-card :is(.needs-actions, .uc-foot, .uc-decide, .reply-foot, .tray-question-actions) > :has(+ [data-variant="ghost"]) { margin-inline-end: calc(1px + var(--btn-pad-sm)); }
 .needs-actions > button { max-width: 100%; height: auto; min-height: var(--btn-h-sm); padding-block: 4px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
-.needs-change:not(.uc-result) { display: flex; align-items: flex-start; gap: 10px; font-size: var(--text-base); }
+.needs-change:not(.uc-result) { display: flex; align-items: flex-start; gap: 8px; font-size: var(--text-base); }
 .needs-change-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 /* A booking visitor's message: outside text, quiet, two lines until More. */
 .needs-message { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 2px; color: var(--ink-2); }
@@ -133,7 +134,7 @@
 .needs-chevron { flex: none; color: var(--ink-3); transition: transform 150ms ease-out; }
 .needs-agent[aria-expanded="true"] .needs-chevron { transform: rotate(90deg); }
 @media (prefers-reduced-motion: reduce) { .needs-chevron { transition: none; } }
-.needs-agent-name { flex: none; font-weight: 600; white-space: nowrap; }
+.needs-agent-name { flex: none; font-size: var(--text-base); font-weight: 600; white-space: nowrap; }
 /* Its parts wrap in the line it sits in, so an opened error takes a line
    of its own under the name and the rest stays in place. */
 .needs-agent-status { display: contents; font-size: var(--text-xs); color: var(--ink-3); }
@@ -141,7 +142,7 @@
 .needs-list > :is(.needs-status, .needs-group) { margin-top: 24px; }
 .needs-status { display: flex; flex-direction: column; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); font-size: var(--text-sm); color: var(--ink-2); }
 .needs-status-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; margin: 0; min-height: var(--btn-h-sm); }
-.needs-status-name { flex: 1 1 12rem; min-width: 0; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.needs-status-name { flex: 1 1 12rem; min-width: 0; font-size: var(--text-base); color: var(--ink); overflow-wrap: anywhere; }
 .needs-status-line > span:not(.needs-status-name) { font-size: var(--text-xs); color: var(--ink-3); }
 /* A paused or capped workflow's last error, opened by its "Why?". */
 .needs-status-error { order: 1; flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
@@ -152,10 +153,10 @@
 @media (hover: hover) and (pointer: fine) { .stuck-title:hover { text-decoration: underline; } }
 @media (pointer: coarse) { .stuck-title, .needs-status-line button, .needs-card :is(.uc-trailing, .needs-review) button, .needs-open-note { min-height: 44px; } }
 /* A drafted follow-up: the words to send, kept as written. */
-.follow-up-text { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); }
+.follow-up-text { margin: 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); }
 /* Two cards beside Today's timeline: the status only with no card, and long words end after two lines, except those that a button sends. */
 .needs[data-compact] { position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; gap: 8px; }
-.needs[data-compact] .needs-card:not(.needs-small) { --card-pad: 12px; padding-block: var(--card-pad); }
+.needs[data-compact] .needs-card:not(.needs-small) { --block-pad: 12px; padding-block: var(--block-pad); }
 /* A card without room to show whole (fit in needs_you.tsx) keeps its size, by
    which it is found to fit again. */
 .needs[data-compact] [data-need][inert] { position: absolute; inset-inline: 0; top: 0; visibility: hidden; }
@@ -165,7 +166,7 @@
 .needs[data-compact] .needs-card:not(.needs-small) > * { flex-shrink: 0; }
 .needs[data-compact] [data-need] { flex: none; }
 .needs[data-compact] [data-last]:not(.needs-small) { flex: 0 1 auto; min-height: 0; overflow: hidden auto; overflow-anchor: none; }
-.needs[data-compact] :is(.uc-foot, .needs-actions, .reply-foot) { position: sticky; bottom: calc(-1 * var(--card-pad)); z-index: 1; margin-block: -4px calc(-1 * var(--card-pad)); padding-block: 4px var(--card-pad); background: var(--surface); }
+.needs[data-compact] :is(.uc-foot, .needs-actions, .reply-foot) { position: sticky; bottom: calc(-1 * var(--block-pad)); z-index: 1; margin-block: -4px calc(-1 * var(--block-pad)); padding-block: 4px var(--block-pad); background: var(--surface); }
 /* Scrolling cuts what is outside, so its sides leave room for a focus ring. */
 .needs[data-compact] > .needs-status { min-height: 0; margin-inline: -4px; padding: 0 4px; border-top: 0; overflow-y: auto; }
 .needs[data-compact] :is(.uc-label, .stuck-title, .reply-title, .reply-to, .reply-text, .needs-why, .needs-detail, .needs-change-text:not(:has(> *))) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
@@ -179,13 +180,13 @@
 [data-tile-short] .today-timeline[data-note] > .today-tray .tray-preview { display: none; }
 @media (pointer: fine) { [data-tile-short] .needs[data-compact] > .needs-done { min-height: 0; } }
 @container (max-height: 340px) {
-  .needs[data-compact] .needs-card:not(.needs-small) { --card-pad: 8px; gap: 6px; }
+  .needs[data-compact] .needs-card:not(.needs-small) { --block-pad: 8px; gap: 6px; }
   .needs[data-compact] .needs-card > .needs-from { display: none; }
 }
 /* Too low for what a card asks above its buttons: they share the first row,
    and the rest scrolls under it. */
 @container (max-height: 260px) {
-  .needs[data-compact] :is(.needs-card:not(.needs-small), .uc-set) { --card-pad: 4px; display: grid; grid-template-columns: minmax(40%, 1fr) fit-content(55%); align-items: start; gap: 4px 8px; }
+  .needs[data-compact] :is(.needs-card:not(.needs-small), .uc-set) { --block-pad: 4px; display: grid; grid-template-columns: minmax(40%, 1fr) fit-content(55%); align-items: start; gap: 4px 8px; }
   .needs[data-compact] :is(.needs-card:not(.needs-small), .uc-set) > * { grid-column: 1 / -1; }
   .needs[data-compact] :is(.needs-card:not(.needs-small), .uc-set) > :is(.uc-label, .needs-question:not(.needs-question ~ *), .stuck-title, .reply-title) { grid-area: 1 / 1; font-size: var(--text-base); }
   .needs[data-compact] :is(.needs-card:not(.needs-small), .uc-set) > :is(.uc-foot, .needs-actions, .reply-foot) { grid-area: 1 / 2; position: static; margin: 0; padding: 0; }
@@ -193,6 +194,6 @@
 }
 /* The card of what the app asks by itself (screens/moment_card.tsx). The ticks
    are channel_cards.css's. */
-.needs-ticks .card-row { gap: 10px; padding-block: 6px; border: 0; cursor: pointer; }
+.needs-ticks .card-row { gap: 8px; padding-block: 6px; border: 0; cursor: pointer; }
 .needs-ticks .card-text { gap: 0; color: var(--ink); }
 .needs-ticks small { font-size: var(--text-sm); color: var(--ink-2); }

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, lazy, on, onCleanup, Show, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, For, lazy, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { Maximize2, Plus, X } from "lucide-solid";
 import { Button } from "~/ui/button";
 import { IconButton } from "~/ui/icon-button";
@@ -161,6 +161,20 @@ export function Sealed(props: { store: Store; thread: Thread }) {
   );
 }
 
+// The title and the buttons over an answer, here and on the floating card
+// (ai_anchored.tsx), which puts its own parts between them as `children`.
+export function AnswerHead(props: { title: string; children?: JSX.Element; onOpen?: (() => void) | undefined; onNew?: (() => void) | undefined; waits: boolean; onClose: () => void; closeTitle?: string }) {
+  return (
+    <>
+      <p class="ai-head-title ctx" title={props.title || undefined}>{props.title}</p>
+      {props.children}
+      <Show when={props.onOpen}>{(open) => <IconButton class="ai-expand" label="Open in AI" size="sm" onClick={() => open()()}><Maximize2 size={16} aria-hidden="true" /></IconButton>}</Show>
+      <Show when={props.onNew}>{(start) => <IconButton label="New conversation" size="sm" disabled={props.waits} onClick={() => start()()}><Plus size={16} aria-hidden="true" /></IconButton>}</Show>
+      <IconButton label="Close" title={props.closeTitle} size="sm" onClick={() => props.onClose()}><X size={16} aria-hidden="true" /></IconButton>
+    </>
+  );
+}
+
 // The AI's answer, above the composer it was asked from (plan U9, option B).
 // The changes it proposes are also marked where they land; "Open in AI"
 // shows the whole conversation, where there is one to open. `line` says under
@@ -178,17 +192,15 @@ export function AnswerCard(props: { store: Store; thread: Thread; onNew: () => v
   // What was asked last, over its answer. Until then, what it is about.
   const asked = () => thread().runs.at(-1)?.prompt;
   const title = () => { const text = asked() || about() || "Ask AI"; return text.charAt(0).toUpperCase() + text.slice(1); };
+  const begun = () => thread().runs.length > 0;
   const close = () => { props.onClose(); props.focusBox(); };
   return (
     <section class="ai-answer ai-convo" data-ai-ui aria-label="AI answer" tabIndex={-1} ref={(el) => { keepEnd(el); keepFocus(el, () => props.focusBox()); }}
       onKeyDown={(e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); close(); } }}>
       <div class="ai-answer-head">
-        <p title={title()}>{title()}</p>
-        <Show when={thread().runs.length}>
-          <Show when={props.onOpen}>{(open) => <IconButton label="Open in AI" size="sm" onClick={() => open()(thread().id)}><Maximize2 size={16} aria-hidden="true" /></IconButton>}</Show>
-          <IconButton label="New conversation" size="sm" disabled={thread().busy || thread().queued.length > 0} onClick={() => { props.store.ai.restart(thread().id); props.onNew(); props.focusBox(); }}><Plus size={16} aria-hidden="true" /></IconButton>
-        </Show>
-        <IconButton label="Close" size="sm" onClick={close}><X size={16} aria-hidden="true" /></IconButton>
+        <AnswerHead title={title()} waits={thread().busy || thread().queued.length > 0} onClose={close}
+          onOpen={begun() && props.onOpen ? () => props.onOpen!(thread().id) : undefined}
+          onNew={begun() ? () => { props.store.ai.restart(thread().id); props.onNew(); props.focusBox(); } : undefined} />
       </div>
       <Show when={asked() && about()}>{(what) => <p class="ai-answer-about">{what()}</p>}</Show>
       <Sealed store={props.store} thread={thread()} />

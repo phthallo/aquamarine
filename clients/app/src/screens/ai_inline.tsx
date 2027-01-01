@@ -210,7 +210,7 @@ function HereBar(props: { leads?: JSX.Element; ref?: (el: HTMLElement) => void; 
               {/* First, so a list that scrolls shows why the button adds fewer. */}
               {rows([...leftOut(), ...accepts()])}
               <Show when={earlier().length}>
-                <p class="heading">From earlier</p>
+                <p class="heading group-label">From earlier</p>
                 {rows(earlier())}
               </Show>
             </div>

@@ -336,8 +336,8 @@ describe("today timeline", () => {
     });
 
     expect(screen.el.querySelector(".tl-now-title")?.textContent).toBe("Draft the methods section");
-    expect(screen.el.querySelector(".tl-ends")?.textContent).toMatch(/^Missed, (10:00|10:00\s?AM) to (11:00|11:00\s?AM)$/i);
-    expect(screen.el.querySelector(".tl-now")?.getAttribute("aria-label")).toMatch(/^Missed, (10:00|10:00\s?AM) to (11:00|11:00\s?AM)$/i);
+    expect(screen.el.querySelector(".tl-ends")?.textContent).toMatch(/^Missed, (10:00|10:00\s?AM) – (11:00|11:00\s?AM)$/i);
+    expect(screen.el.querySelector(".tl-now")?.getAttribute("aria-label")).toMatch(/^Missed, (10:00|10:00\s?AM) – (11:00|11:00\s?AM)$/i);
     expect([...screen.el.querySelectorAll(".tl > li")].map((li) => li.classList.contains("now") ? "now" : li.classList.contains("tl-earlier") ? "earlier" : "other").slice(0, 2)).toEqual(["now", "earlier"]);
 
     // One row of actions: "Later today" leads the Reschedule menu instead.
@@ -939,7 +939,7 @@ describe("today tray readings", () => {
     ["-[] water plants @ the shed", "Task", ["Adds a task: water plants", "@ the shed"]],
     ["call mum tomorow 5pm", "Task Tomorrow 17:00", ["Adds a task: call mum", "tomorrow 17:00"]],
     ["gotta ring the landlord fri", "Task Fri 6", ["Adds a task: gotta ring the landlord", "Fri 6"]],
-    ["lunch with sam friday 12:30", "Event Fri 6 12:30–13:30", ["Adds an event: lunch with sam", "Fri 6 12:30–13:30"]],
+    ["lunch with sam friday 12:30", "Event Fri 6 12:30 – 13:30", ["Adds an event: lunch with sam", "Fri 6 12:30 – 13:30"]],
     ["buy milk", "Journal", null],
     ["slept badly, coffee helped", "Journal", null],
     ["went for a run\n- [ ] book physio tomorrow", "Journal", null],
@@ -1315,7 +1315,7 @@ describe("today tray readings", () => {
   it("steps through the readings with Tab and Shift+Tab, lets the key leave the box past either end, and writes a line picked as Journal to the note", async () => {
     const { server, store, screen } = await mount({ preferences: { timezone: "UTC" } });
     type(screen.el, "dentist at 9");
-    await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("Event Today 09:00–10:00"));
+    await vi.waitFor(() => expect(reading(screen.el)[0]).toBe("Event Today 09:00 – 10:00"));
     // dispatchEvent answers false when the key was used by the box.
     expect(key(screen.el, "Tab", true)).toBe(false);
     expect(reading(screen.el)[0]).toBe("Task Today 09:00");

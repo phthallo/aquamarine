@@ -3,7 +3,7 @@
 .move-head { margin: 0 0 8px; font-size: var(--text-lg); font-weight: 600; line-height: 1.3; }
 .move-later > ul { list-style: none; margin: 8px 0; padding: 0; }
 .move-later li + li { border-top: 1px solid var(--line); }
-.move-later label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 38px; cursor: pointer; }
+.move-later label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 38px; cursor: pointer; }
 .move-later label[data-stays] { color: var(--ink-3); cursor: default; }
 .move-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .move-times { color: var(--ink-3); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
