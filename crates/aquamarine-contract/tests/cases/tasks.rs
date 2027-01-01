@@ -16,6 +16,7 @@ pub const CASES: &[Case] = &[
     case("tasks/complete-and-reopen", complete_reopen),
     case("tasks/wont-do", wont_do),
     case("tasks/repeat-from-completion", repeat_from_completion),
+    case("tasks/repeat-moved-once", repeat_moved_once),
     case("tasks/reminder", reminder),
     case("tasks/assignee", assignee),
     case("tasks/reminder-goes-to-the-assignee", reminder_assignee),
@@ -673,6 +674,42 @@ fn repeat_from_completion(env: &Env) -> Outcome {
         json!((today() + chrono::Days::new(7)).to_string()),
     )?;
     next.same("/0/repeat_from_completion", json!(true))
+}
+
+/// An occurrence moved by itself leaves the clock time of the next one, also
+/// after a second move. A plain move takes the next one along.
+fn repeat_moved_once(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let at = |day, clock: &str| format!("{}T{clock}:00.000Z", on_day(day));
+    let moves = |once: &[&str], all: Option<&str>, next: &str| -> Outcome {
+        let id = ws.create(
+            "/tasks",
+            json!({ "title": "Water", "recurrence": "daily", "scheduled_at": at(1, "09:00") }),
+        )?;
+        for clock in once {
+            ws.patch(
+                &format!("/tasks/{id}"),
+                json!({ "scheduled_at": at(1, clock), "this_one_only": true }),
+            )?
+            .same("/scheduled_at", json!(at(1, clock)))?;
+        }
+        if let Some(clock) = all {
+            ws.patch(
+                &format!("/tasks/{id}"),
+                json!({ "scheduled_at": at(1, clock) }),
+            )?
+            .ok()?;
+        }
+        ws.post(&format!("/tasks/{id}/complete"), json!({}))?.ok()?;
+        let open = ws.get("/tasks?status=planned")?;
+        open.same("/0/scheduled_at", json!(at(2, next)))?;
+        let made = aquamarine_contract::id_of(open.at("/0"))?;
+        ws.delete(&format!("/tasks/{made}"))?;
+        Ok(())
+    };
+    moves(&["09:30", "10:30"], None, "09:00")?;
+    moves(&["09:30", "09:00"], None, "09:00")?;
+    moves(&["09:30"], Some("11:00"), "11:00")
 }
 
 /// A reminder is kept in minutes, goes to the next occurrence of a repeat,

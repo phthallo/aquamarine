@@ -14,7 +14,8 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{
-    Datelike, Days, Months, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Timelike, Weekday,
+    Datelike, Days, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone, Timelike,
+    Weekday,
 };
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
@@ -86,7 +87,7 @@ pub(crate) const COLUMNS: &str = "id, project_id, parent_id, page_id, title, not
     paused_at, created_at, updated_at, location, category, duration_before_focus, record_refs, \
     source_anchor, created_by, created_by_kind, repeat_from_completion, repeat_day, extension_id, \
     reminder_minutes, reminder_user_id, reminded_at, assignee_id, snoozed_until, blocked_by, \
-    estimated_minutes, actual_minutes, source, time_id, other_times";
+    estimated_minutes, actual_minutes, source, time_id, other_times, repeat_time";
 
 /// The most tasks one task waits for.
 pub(crate) const BLOCKER_LIMIT: usize = 20;
@@ -208,6 +209,9 @@ pub(crate) struct Fields {
     /// The day of the month a monthly repeat falls on, once a month too
     /// short for it moved an occurrence earlier.
     pub(crate) repeat_day: Option<i16>,
+    /// The clock time, in the workspace's zone, of the next occurrence when
+    /// only this one was moved to another.
+    pub(crate) repeat_time: Option<NaiveTime>,
     pub(crate) position: i64,
     pub(crate) board_column: Option<i64>,
     pub(crate) completed_at: Option<NaiveDateTime>,
@@ -306,6 +310,7 @@ impl Default for Fields {
             recurrence: None,
             repeat_from_completion: false,
             repeat_day: None,
+            repeat_time: None,
             position: 0,
             board_column: Some(0),
             completed_at: None,
@@ -340,6 +345,8 @@ pub(crate) struct Stored {
     pub(crate) resizing_for_focus: bool,
     /// The change says which of the task's times it is of.
     names_time: bool,
+    /// The writer moves this occurrence of a repeating task, not the later ones.
+    this_one_only: bool,
 }
 
 impl Stored {
@@ -374,6 +381,7 @@ impl Stored {
                 recurrence: row.try_get("recurrence")?,
                 repeat_from_completion: row.try_get("repeat_from_completion")?,
                 repeat_day: row.try_get("repeat_day")?,
+                repeat_time: row.try_get("repeat_time")?,
                 position: row.try_get::<i32, _>("position")?.into(),
                 board_column: int("board_column")?,
                 completed_at: row.try_get("completed_at")?,
@@ -402,6 +410,7 @@ impl Stored {
             },
             resizing_for_focus: false,
             names_time: false,
+            this_one_only: false,
         })
     }
 
@@ -413,6 +422,7 @@ impl Stored {
             f: Fields::default(),
             resizing_for_focus: false,
             names_time: false,
+            this_one_only: false,
         }
     }
 
@@ -588,6 +598,21 @@ impl Stored {
         }
     }
 
+    /// Before a save over `before`. Any other change of the time or the repeat
+    /// is of the later occurrences too.
+    fn keep_repeat_time(&mut self, before: &Fields, ws: &Ws) {
+        let clock = |at: NaiveDateTime| ws.zone.from_utc_datetime(&at).time();
+        let f = &mut self.f;
+        if f.scheduled_at == before.scheduled_at && f.recurrence == before.recurrence {
+            return;
+        }
+        f.repeat_time = before
+            .repeat_time
+            .or(before.scheduled_at.map(clock))
+            .filter(|_| self.this_one_only && f.recurrence.is_some())
+            .filter(|kept| f.scheduled_at.is_some_and(|at| clock(at) != *kept));
+    }
+
     /// Sends the task's reminder to `user`, who set or changed it.
     pub(crate) fn remind(&mut self, user: Uuid, before: Option<&Fields>) {
         if self.f.reminder_minutes.is_some()
@@ -689,6 +714,7 @@ impl Stored {
             .and_then(params::filled)
             .and_then(|id| Uuid::parse_str(&id).ok());
         self.names_time = time.is_some();
+        self.this_one_only = p.this_one_only.sent().flatten().unwrap_or(false);
         let gone = time.is_some_and(|id| self.time_gone(id));
         let other = time.filter(|id| !gone && self.f.other_times.iter().any(|t| t.id == *id));
         let f = &mut self.f;
@@ -779,6 +805,9 @@ struct TaskPatch {
     scheduled_at: Patch<String>,
     /// The time that `scheduled_at` and `duration_minutes` are of.
     time_id: Patch<String>,
+    /// The `scheduled_at` sent is of this occurrence of a repeating task, and
+    /// the next keeps the clock time that this one had.
+    this_one_only: Patch<bool>,
     recurrence: Patch<String>,
     repeat_from_completion: Patch<bool>,
     reminder_minutes: Patch<i64>,
@@ -1561,6 +1590,7 @@ pub(crate) async fn save(
     // What a provider changed isn't sent back to it, so a next time that moves
     // there is left to `times::settle_due`, whose change is.
     task.keep_times(&before.f);
+    task.keep_repeat_time(&before.f, ws);
     if !task.f.other_times.is_empty() {
         if task.f.recurrence.is_some() && task.f.recurrence != before.f.recurrence {
             return Err(params::invalid(&[times::REPEATS.into()]));
@@ -1608,7 +1638,7 @@ pub(crate) async fn save(
          source_anchor = $21, updated_at = $22, repeat_from_completion = $23, repeat_day = $24, \
          reminder_minutes = $25, reminder_user_id = $26, reminded_at = $27, assignee_id = $28, \
          snoozed_until = $29, blocked_by = $30, estimated_minutes = $31, actual_minutes = $32, \
-         source = $33, time_id = $34, other_times = $35 \
+         source = $33, time_id = $34, other_times = $35, repeat_time = $36 \
          WHERE id = $1 RETURNING {COLUMNS}"
     ))
     .bind(task.id)
@@ -1646,6 +1676,7 @@ pub(crate) async fn save(
     .bind(f.source.as_ref().map(sqlx::types::Json))
     .bind(f.time_id)
     .bind(sqlx::types::Json(&f.other_times))
+    .bind(f.repeat_time)
     .fetch_one(&mut *conn)
     .await?;
     Ok(Stored::from(&row)?)
@@ -1790,7 +1821,10 @@ async fn spawn_next_occurrence(
     };
     let scheduled_at = f.scheduled_at.map(|at| {
         let local = ws.zone.from_utc_datetime(&at).naive_local();
-        time::local(ws.zone, next.and_time(local.time()))
+        time::local(
+            ws.zone,
+            next.and_time(f.repeat_time.unwrap_or(local.time())),
+        )
     });
     let planned = match f.duration_before_focus {
         Some(0) => None,

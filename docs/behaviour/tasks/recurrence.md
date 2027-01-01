@@ -46,7 +46,7 @@ Completing the task by any route (check button, task editor, Kanban "Done", Focu
 - takes the title, notes, project, priority, tags and repeat rule of the completed one;
 - takes the length the task had before a focus session resized it, or the length set by hand since ([focus sessions](../focus/focus-sessions.md));
 - is due on the next date, counted from the day of completion when "Count from completion" is on, and otherwise from the completed task's due date; if it has none, from the day it was scheduled; if neither, from today;
-- keeps the clock time of the scheduled time, moved to the new date, if it was scheduled; otherwise stays unscheduled ([unscheduled tasks](inbox.md));
+- keeps the clock time of the scheduled time, moved to the new date, if it was scheduled, or the time it had before [Move later](../today/today-dashboard.md#move-later) moved this occurrence alone; otherwise stays unscheduled ([unscheduled tasks](inbox.md));
 - gets a copy of each subtask, open again, with its title, notes, priority, length, project and position ([subtasks](subtasks.md));
 - does not take the location, category, page, linked records, paused state or board column.
 
@@ -127,6 +127,6 @@ The new task reaches the device with the next sync ([records and sync](../founda
 - **Looks like a bug (low): a late completion makes an occurrence that is already overdue** unless "Count from completion" is on. The next date counts from the old due date, so a weekly task completed two weeks late is due a week ago.
 - **Product question:** should a repeating task be marked in lists?
 - **Product question:** should location, category and subtasks carry to the next occurrence?
-- Kept tests: contract cases `tasks/complete-and-reopen` and `tasks/repeat-from-completion`. No kept test covers the monthly day, a scheduled repeating task keeping its clock time, a late completion or completing a done task twice.
+- Kept tests: contract cases `tasks/complete-and-reopen`, `tasks/repeat-from-completion` and `tasks/repeat-moved-once` (the clock time of the next occurrence). No kept test covers the monthly day, a late completion or completing a done task twice.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.

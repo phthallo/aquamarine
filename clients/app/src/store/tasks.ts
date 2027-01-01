@@ -48,7 +48,7 @@ export abstract class StoreTasks extends StoreCalendar {
   // newer ones by now. `whenRefused` runs if the server refuses the change.
   // A `scheduled_at` or `duration_minutes` is of the time `time_id`, else of
   // the next one.
-  async updateTask(id: string, { time_id, ...attrs }: Partial<Task>, editedNotes?: string, whenRefused?: () => void): Promise<Task> {
+  async updateTask(id: string, { time_id, this_one_only, ...attrs }: Partial<Task>, editedNotes?: string, whenRefused?: () => void): Promise<Task> {
     const known = this.knownTask(id);
     const time = time_id ?? (known?.scheduled_at && ("scheduled_at" in attrs || "duration_minutes" in attrs) ? timeId(known) : undefined);
     if (known && (time ? known.other_times?.length || time !== timeId(known) : attrs.scheduled_at && known.other_times?.length)) {
@@ -59,7 +59,7 @@ export abstract class StoreTasks extends StoreCalendar {
     const planned = attrs.scheduled_at !== undefined && !attrs.status && !this.closed(id);
     const task = this.patchTask(id, planned ? { ...attrs, status: attrs.scheduled_at ? "planned" : "inbox" } : attrs);
     // The time that was changed, if another is the next one when this is sent.
-    if (time) attrs = { ...attrs, time_id: time } as Partial<Task>;
+    if (time) attrs = { ...attrs, time_id: time, ...(this_one_only && { this_one_only }) } as Partial<Task>;
     this.enqueue({ kind: "task.update", id, attrs, ...(attrs.notes !== undefined && baseNotes !== undefined && { base_notes: baseNotes }) }, whenRefused);
     return task;
   }

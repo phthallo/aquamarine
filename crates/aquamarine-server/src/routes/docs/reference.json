@@ -486,7 +486,7 @@
           "scope": [
             "write:tasks"
           ],
-          "description": "Changes a task's fields. Takes the same fields as create. When `notes` is sent with `base_updated_at` (the `updated_at` the device last read), a task saved since then is refused with 409, and the body's `task` is the task as it is now."
+          "description": "Changes a task's fields. Takes the same fields as create. With `this_one_only` true beside `scheduled_at`, a repeating task's next occurrence keeps the clock time that this one had. When `notes` is sent with `base_updated_at` (the `updated_at` the device last read), a task saved since then is refused with 409, and the body's `task` is the task as it is now."
         },
         {
           "verbs": [
