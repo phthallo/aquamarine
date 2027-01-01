@@ -1347,6 +1347,9 @@ export interface RunFailure extends DeviceFailure {
 export interface AiRun {
   id: string;
   conversation_id: string;
+  // No message of the member started it, such as a browser task or a look for
+  // facts, so no conversation goes on from it.
+  background?: true;
   // The run that its message replies to (AiContext.answers).
   answers?: string;
   // The thing of that run's sheet that it is about (AiContext.thing).

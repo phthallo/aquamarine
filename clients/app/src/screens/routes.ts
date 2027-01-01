@@ -129,7 +129,7 @@ export function screenFor(store: Store, nav: Nav, path: string, main = false): S
   if (head === "routines" && id) return lazyScreen(async () => (await LOAD.routines()).routineRunScreen(store, nav, id, path.split("/")[2] === "start"));
   if (head === "focus") return lazyScreen(async () => (await LOAD.focus()).focusScreen(store, nav, id || undefined));
   if (head === "tasks") return id === "view" ? viewsScreen(store, nav, undefined, { saved: path.split("/")[2] }) : viewsScreen(store, nav, id);
-  if (head === "settings") return lazyScreen(async () => (await LOAD.settings()).settingsScreen(store, path.slice("settings/".length)));
+  if (head === "settings") return lazyScreen(async () => (await LOAD.settings()).settingsScreen(store, path.slice("settings/".length), nav));
   // `activity/<record type>/<id>` is one record's History.
   if (head === "activity") return lazyScreen(async () => (await LOAD.activity()).activityScreen(store, nav, path.split("/").slice(1)));
   if (head.split("?")[0] === "workflows") return lazyScreen(async () => (await LOAD.workflows()).workflowsScreen(store, nav, path.split("?")[1] ?? ""));
