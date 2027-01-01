@@ -39,7 +39,7 @@ stateDiagram-v2
 - **Favorites in the sidebar.** When any note is a favorite, the sidebar lists the favorite notes by title, in title order, above the tree, as a group named "Favorite notes". Each row shows the note's icon (a star when it has none) and opens the note; the open note is marked. A note leaves the list when it is unmarked or archived.
 - **Sidebar header.** Above the tree are "New note", its "More new items" menu (Note, Daily note, Canvas, Section) and "New folder" ([sidebar](../shell/sidebar.md)).
 - **Opening a menu.** Right click, the context-menu key, the "…" button at the right of a row (its label is "<title> actions"), or a finger's 400 ms hold and lift ([hold menu](../foundations/drag-and-drop.md#the-hold-menu)). On touch screens (hover: none) the button is always visible and 44 px, so the hold is a shortcut. On phones the menu is a sheet with the row's title on top; on tablets it opens under the lifted row. The menu depends on the kind of row, see Finishing.
-- **Keyboard.** Folders and sections take focus with Tab. Enter opens or closes them, F2 starts a rename ([rename a page](rename-a-page.md)). Notes are links: Tab reaches them and Enter opens them. The tree has no arrow-key or Space handling. Not confirmed whether the list keys from [actions and input](../foundations/actions-and-input.md) reach it.
+- **Keyboard.** The tree is one Tab stop: the row last focused, the open note or the first row. Up, Down, Home and End move between rows. Right opens a folder or section, then goes to its first row; Left closes it, then goes to the row it is in. Enter opens a note and opens or closes a folder or section. F2 starts a rename ([rename a page](rename-a-page.md)). A letter or digit goes to the next row whose title starts with it, except one that is a shortcut, such as J, K, F and M ([actions and input](../foundations/actions-and-input.md)). Shift+F10 or the Menu key opens the row's menu with its first item highlighted.
 
 ### Ending at once
 
@@ -145,7 +145,7 @@ After any of these the user is left on the same screen with the tree as the reco
 ## Open questions and verification
 
 - **The sidebar tree and the Notes screen tree** each keep their own open and closed choices while shown. A toggle in either saves only that folder or section, so after a reload each tree shows the choices made in both.
-- Middle click on a note row, arrow keys and Space in the tree are not confirmed.
+- Middle click on a note row and Space in the tree are not confirmed.
 - Kept tests: `clients/app/test/pages.test.tsx` "keeps sections at the top level and moves a folder's pages up when it is archived". `clients/app/test/app.test.tsx` "lists favorite notes in the sidebar above the note tree". The rename tests belong to [rename a page](rename-a-page.md). `clients/app/test/page_tree.test.tsx` "keeps the folders opened in each of two trees across a reload", and the "daily notes" group for the year and month rows. No kept test covers the context menu or the "Move to" list.
 
 Verified against Aquamarine commit `0bae97d3c16e0db632af3cac9deafc063f4420d7`.
