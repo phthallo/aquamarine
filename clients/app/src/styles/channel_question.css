@@ -32,7 +32,7 @@
 /* Above the writing box. In less room the text scrolls first, then the answers,
    and a line shows that there is more. Reply and Dismiss stay in view, also where
    large text makes the whole card scroll. */
-.channel-card.ask-above { flex: 0 1 auto; max-width: none; max-height: 70cqh; box-sizing: border-box; margin: 0 16px 8px; overflow-y: auto; scroll-padding-bottom: 60px; overscroll-behavior: contain; line-height: var(--text-line); }
+.channel-card.ask-above { flex: 0 1 auto; max-width: none; max-height: 70cqh; box-sizing: border-box; margin: 0 24px 8px; overflow-y: auto; scroll-padding-bottom: 60px; overscroll-behavior: contain; line-height: var(--text-line); }
 .ask-above > * { flex-shrink: 0; }
 .ask-above :is(.ask-text, .ask-rows, .ask-choices) { overflow-y: auto; overscroll-behavior: contain; margin: -4px; padding: 4px; background: linear-gradient(var(--surface), var(--surface)) bottom / 100% 1px no-repeat local, linear-gradient(var(--line-strong), var(--line-strong)) bottom / 100% 1px no-repeat; }
 .ask-above > .ask-text { flex-shrink: 1000; display: flex; flex-direction: column; gap: 8px; min-height: calc(2lh + 8px); max-height: max(3lh, 20cqh); }
@@ -47,7 +47,7 @@
 .ask-above > .needs-actions { position: sticky; bottom: -12px; z-index: 1; margin-bottom: -12px; padding-bottom: 12px; background: var(--surface); }
 /* The words of a quiet button line up with the text above. */
 .ask-above > .needs-actions > [data-variant="ghost"]:first-child { margin-inline-start: calc(-1px - var(--btn-pad-sm)); }
-:root[data-phone="on"] .channel-card.ask-above { margin-inline: 8px; }
+:root[data-phone="on"] .channel-card.ask-above { margin-inline: 16px; }
 /* In a narrow channel its task has a line of its own, under the arrows. */
 @container channel (max-width: 599.98px) and (min-height: 420px) {
   .ask-above > .ask-head > .ask-where { order: 1; flex-basis: 100%; }

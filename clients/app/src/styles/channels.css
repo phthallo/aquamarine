@@ -107,14 +107,14 @@
 @media (hover: hover) { .message-replies:hover > b, .thread-task .open-task:hover { text-decoration: underline; } }
 .message.unsent .message-text { color: var(--ink-2); }
 
-.channel-thread > .ask-standing { flex: 0 1 auto; min-height: 64px; max-height: 30%; overflow-y: auto; padding: 0 20px 8px; line-height: var(--text-line); }
+.channel-thread > .ask-standing { flex: 0 1 auto; min-height: 64px; max-height: 30%; overflow-y: auto; padding: 0 16px 8px; line-height: var(--text-line); }
 .channel-thread > .ask-standing:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
 /* Has its height also when it is empty, so that the messages don't move with it. */
 .channel-waiting { display: flex; flex: none; box-sizing: content-box; min-height: 1lh; margin: 0; padding: 0 24px 8px; white-space: pre; font-size: var(--text-sm); line-height: var(--text-line); color: var(--ink-3); }
 .channel-waiting > :first-child { overflow: hidden; text-overflow: ellipsis; }
 .channel-waiting > :last-child { flex: none; }
-.channel-write { flex: none; min-width: 0; margin: 0; padding: 0 16px 16px; border: 0; }
+.channel-write { flex: none; min-width: 0; margin: 0; padding: 0 24px 16px; border: 0; }
 /* The card above has all of it. */
 .write-asked { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .channel-write .composer-context [role="alert"] { display: block; color: var(--ink); }
@@ -128,16 +128,17 @@
 
 .channel-thread { display: flex; flex: none; flex-direction: column; box-sizing: border-box; width: 352px; min-width: 0; border-left: 1px solid var(--line); }
 .channel-thread:focus { outline: none; }
-.channel-thread > header { display: flex; flex: none; align-items: center; gap: 4px; padding: 16px 12px 8px 20px; }
+.channel-thread > header { display: flex; flex: none; align-items: center; gap: 4px; padding: 16px 12px 8px 16px; }
 .channel-thread > header > .who { margin-right: 4px; }
 .channel-thread > header > h2 { flex: 1; font-size: var(--text-lg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.subagent-about { flex: none; padding: 0 20px 8px; font-size: var(--text-xs); line-height: var(--text-line); color: var(--ink-3); }
+.subagent-about { flex: none; padding: 0 16px 8px; font-size: var(--text-xs); line-height: var(--text-line); color: var(--ink-3); }
 .subagent-about > p { margin: 0; overflow-wrap: anywhere; }
 .subagent-about > button { margin-top: 8px; }
 .channel-thread .thread-back { display: none; }
-.channel-thread .channel-log { padding: 8px; }
-.channel-thread .channel-line { padding: 12px 20px 16px; }
-.thread-task { flex: none; padding: 0 20px 8px; }
+.channel-thread .channel-log { padding: 8px 4px; }
+.channel-thread .channel-write { padding-inline: 16px; }
+.channel-thread .channel-line { padding: 12px 16px 16px; }
+.thread-task { flex: none; padding: 0 16px 8px; }
 .thread-task > h3 { overflow-wrap: anywhere; }
 .thread-task .open-task { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .thread-fields { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
@@ -169,7 +170,8 @@
 :root[data-phone="on"] .channel-new { display: none; }
 :root[data-phone="on"] .channel-thread > header { padding-top: 4px; }
 :root[data-phone="on"] .channel-log { padding: 8px 4px; }
-:root[data-phone="on"] .channel-write { padding: 0 8px 8px; }
+:root[data-phone="on"] .channel-write { padding: 0 16px 8px; }
+:root[data-phone="on"] :is(.channel-waiting, .channel-line, .channel-panel > .empty-line) { padding-inline: 16px; }
 :root[data-phone="on"] .channel-board > .view { padding: 8px 16px; }
 :root[data-phone="on"] .channels-page > .channel-list { padding: 8px 16px; }
 @media (pointer: coarse) {
