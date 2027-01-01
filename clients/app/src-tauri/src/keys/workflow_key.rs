@@ -341,7 +341,8 @@ pub fn pinned(mut pins: Pins, server: &str, holder_public_key: &str) -> Pins {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{crypto, messages};
+    use super::super::crypto;
+    use super::super::messages::{self, AfterRead};
     use super::*;
     use p256::elliptic_curve::Generate;
     use p256::SecretKey;
@@ -373,26 +374,11 @@ mod tests {
     }
 
     #[test]
-    fn binds_the_same_associated_data_as_the_server() {
-        let account = "00000000-0000-0000-0000-000000000001";
-        let workflow = "00000000-0000-0000-0000-000000000002";
-        assert_eq!(
-            messages::workflow_key_aad(account, workflow, "aquamarine", "pages", 1, "2027-01-06T00:00:00Z", "api.anthropic.com", "", false, (false, false)),
-            "workflow-key|00000000-0000-0000-0000-000000000001|00000000-0000-0000-0000-000000000002|aquamarine|pages|1|2027-01-06T00:00:00Z|api.anthropic.com||0|0|0"
-        );
-        assert_eq!(
-            messages::workflow_key_aad(account, workflow, "aquamarine", "pages", 1, "2027-01-06T00:00:00Z", "api.anthropic.com", "api.search.brave.com", true, (true, false)),
-            "workflow-key|00000000-0000-0000-0000-000000000001|00000000-0000-0000-0000-000000000002|aquamarine|pages|1|2027-01-06T00:00:00Z|api.anthropic.com|api.search.brave.com|1|1|0"
-        );
-        assert!(messages::workflow_key_aad(account, workflow, "aquamarine", "pages", 1, "2027-01-06T00:00:00Z", "api.anthropic.com", "", false, (false, true)).ends_with("||0|0|1"));
-    }
-
-    #[test]
     fn a_wrapped_copy_opens_only_with_its_own_associated_data() {
         let holder = SecretKey::generate();
         let key = [7u8; crypto::KEY_BYTES];
         let aad = |workflow: &str, expires_at: &str, provider: &str, search: &str, after_read: (bool, bool)| {
-            messages::workflow_key_aad("a1", workflow, "aquamarine", "pages", 1, expires_at, provider, search, !search.is_empty(), after_read)
+            messages::workflow_key_aad("a1", workflow, "aquamarine", "pages", 1, expires_at, provider, search, !search.is_empty(), AfterRead { search: after_read.0, save: after_read.1 })
         };
         let given = aad("w1", "2027-01-06T00:00:00Z", "api.anthropic.com", "", (false, false));
         let (ephemeral, wrapped) = crypto::wrap(&key, &crypto::public_key_of(&holder), &given).unwrap();

@@ -37,6 +37,12 @@ impl From<String> for Error {
     }
 }
 
+impl From<aquamarine_core::Error> for Error {
+    fn from(e: aquamarine_core::Error) -> Self {
+        Error::other(e)
+    }
+}
+
 impl From<&str> for Error {
     fn from(e: &str) -> Self {
         Error::other(e)

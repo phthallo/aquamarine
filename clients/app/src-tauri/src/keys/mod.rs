@@ -21,6 +21,7 @@ mod workflow_key;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 
+use aquamarine_core::keys::new_key;
 use p256::elliptic_curve::Generate;
 use p256::SecretKey;
 use serde::{Deserialize, Serialize};
@@ -252,23 +253,6 @@ fn signed_grant(secret: &[u8], holder: &IdentityKey, signer: &SecretKey, account
     Ok(grant)
 }
 
-fn new_key(identity_id: &str, version: u32, encryption: &SecretKey, signing: &SecretKey, recovery_public_key: String) -> IdentityKey {
-    let mut key = IdentityKey {
-        id: String::new(),
-        identity_id: identity_id.to_string(),
-        version,
-        encryption_public_key: crypto::public_key_of(encryption),
-        signing_public_key: crypto::public_key_of(signing),
-        recovery_public_key,
-        self_signature: String::new(),
-        rotation_signature: None,
-        recovery_check: None,
-        retired_at: None,
-    };
-    key.self_signature = crypto::sign(signing, &messages::identity_key(&key));
-    key
-}
-
 // The version after `old`, signed by `old_signing`. With `code` it sets the
 // recovery key that code makes, and a recovery check only the code's holder
 // can make; without, it keeps the old recovery key.
@@ -304,7 +288,7 @@ fn check_recovery(keys: &[IdentityKey], current: &IdentityKey, recovery_public_k
     if !matches {
         return Err(Error::other("that recovery code does not match this account key"));
     }
-    let chain = trust::chain(keys, root);
+    let chain = trust::chain(keys, &Pin::of(root));
     if !(chain.last().is_some_and(|k| k.id == current.id) && chain.iter().any(|k| k.id == setter.id)) {
         return Err(Error::untrusted("the current account key does not follow from the one the recovery code made"));
     }
@@ -1180,7 +1164,7 @@ fn wrap_grant(inner: &Inner, request: &workflow_key::Request, grant: workflow_ke
                 &grant.provider_host,
                 grant.search_host.as_deref().unwrap_or_default(),
                 grant.search_host.is_some(),
-                (grant.search_after_read, grant.save_after_read),
+                messages::AfterRead { search: grant.search_after_read, save: grant.save_after_read },
             );
             let (ephemeral_public_key, wrapped_key) = crypto::wrap(key, &request.holder_public_key, &aad)?;
             Ok(workflow_key::WrappedCopy { extension_id: extension_id.clone(), collection: collection.clone(), key_version: *version, ephemeral_public_key, wrapped_key })

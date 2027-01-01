@@ -381,7 +381,7 @@ jobs:
           BASE: ${{ github.event_name == 'pull_request' && 'HEAD^' || github.event.before }}
         run: |
           [ "$BASE" = HEAD^ ] || git fetch --depth=1 origin "$BASE" || true
-          git diff --quiet "$BASE" HEAD -- clients/app/src-tauri script/desktop-start-check .github/workflows/ci.yml ||
+          git diff --quiet "$BASE" HEAD -- clients/app/src-tauri crates/aquamarine-core script/desktop-start-check .github/workflows/ci.yml ||
             echo "changed=true" >>"$GITHUB_OUTPUT"
 
   # With the real client, because the commands it calls at start can stop the

@@ -1,7 +1,7 @@
 //! Which of its person's account keys a device trusts: the one it pinned
 //! when its pairing code was compared, and the rotations signed forward
-//! from it. Must match `clients/app/src-tauri/src/keys/trust.rs` and
-//! `chain` and `pairingCode` in `clients/app/src/account_keys.ts`.
+//! from it. Must match `chain` and `pairingCode` in
+//! `clients/app/src/account_keys.ts`.
 use serde::{Deserialize, Serialize};
 
 use crate::{IdentityKey, crypto, messages};
@@ -34,7 +34,9 @@ fn self_signed(key: &IdentityKey) -> bool {
 /// The keys from the pinned one to the newest a rotation signature leads
 /// to, in version order. Stops at a version that is missing, not
 /// self-signed, or not signed by the version before; a new root (a reset)
-/// is never followed. Empty when the pinned key is not among `keys`.
+/// is never followed. A rotation may set a new recovery key: the rotation
+/// signature covers `recovery_public_key`. Empty when the pinned key is not
+/// among `keys`.
 pub fn chain<'a>(keys: &'a [IdentityKey], pin: &Pin) -> Vec<&'a IdentityKey> {
     let mut sorted: Vec<&IdentityKey> = keys
         .iter()
@@ -71,9 +73,11 @@ pub fn chain<'a>(keys: &'a [IdentityKey], pin: &Pin) -> Vec<&'a IdentityKey> {
     out
 }
 
-/// Digits a device and the desktop that approves it compare. The length
-/// keeps a key that holds a `|` from reading as a different pair with the
-/// same bytes.
+/// Digits a device and the desktop that approves it compare. The server
+/// hands each device one of the two keys, so it can search for a pair of
+/// false keys whose codes agree: the code is the eight groups that put that
+/// search out of reach. The length keeps a key that holds a `|` from reading
+/// as a different pair with the same bytes.
 pub fn pairing_code(signing_public_key: &str, device_public_key: &str) -> String {
     crypto::digits(
         &[
