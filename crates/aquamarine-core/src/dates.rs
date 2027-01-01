@@ -25,8 +25,8 @@ mod search;
 pub use ago::{Ago, ago};
 pub use asked::{Asked, asked};
 pub(crate) use past::quoted;
-pub(crate) use phrases::possessive;
 pub use phrases::{DateOrder, DatePhrase, DayKind, phrases};
+pub(crate) use phrases::{OTHER_CLOCK, possessive};
 pub(crate) use search::may_name_a_day;
 pub use search::{DayPattern, daily_title_matches, day_patterns};
 
@@ -713,10 +713,10 @@ pub fn parse_candidate(
     parsed
 }
 
-/// "10-11:30am", "from 2pm to 3:30pm", "at 9:00 - 10:30".
+/// "10-11:30am", "from 2pm to 3.30pm", "at 9:00 - 10:30".
 static TIME_RANGE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"(?i)\b(?:(?:from|at){S}+)?({D}{{1,2}})(?::({D}{{2}}))?{S}?(am|pm)?{S}*(?:-|–|—|(to)){S}*({D}{{1,2}})(?::({D}{{2}}))?{S}?(am|pm)?\b"
+        r"(?i)\b(?:(?:from|at){S}+)?({D}{{1,2}})(?:[:.]({D}{{2}}))?{S}?(am|pm)?{S}*(?:-|–|—|(to)){S}*({D}{{1,2}})(?:[:.]({D}{{2}}))?{S}?(am|pm)?\b"
     ))
     .expect("a valid pattern")
 });
@@ -761,7 +761,14 @@ pub fn time_range(text: &str) -> Option<(Range<usize>, (u32, u32), i64)> {
         };
         let (start, mut end) = match (pm(3), pm(7)) {
             (None, None) => {
-                if from_minute.is_none() || to_minute.is_none() || from_hour > 23 || to_hour > 24 {
+                // "1.50-2.50" is a price.
+                let price = text[span.clone()].contains('.');
+                if price
+                    || from_minute.is_none()
+                    || to_minute.is_none()
+                    || from_hour > 23
+                    || to_hour > 24
+                {
                     return None;
                 }
                 (

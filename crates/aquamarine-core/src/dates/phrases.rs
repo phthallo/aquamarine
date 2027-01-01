@@ -154,6 +154,9 @@ const DAY_NAMES: &str =
 const PART_OF_DAY: &str = r"(?:[\t ]+(?:am|pm|morning|afternoon|evening|night))?";
 /// Words before a day that make it a date: "on wed", "nxt sat", "b4 fri".
 const DAY_LEAD: &str = "on|next|nxt|this|by|due|before|b4|until|till";
+/// Clock times written without a colon: "3.30pm", "15h30", "half 3", "3
+/// o'clock". The rules below also check the words beside them.
+pub(crate) const OTHER_CLOCK: &str = r"\d{1,2}\.\d{2}[\t ]?[ap]m|\d{1,2}h\d{2}|half(?:[\t -]+past)?[\t ]+\d{1,2}|\d{1,2}[\t ]?o['’]?[\t ]?clock";
 
 pub(super) fn day_name(word: &str) -> Option<&'static str> {
     let w = word.to_lowercase();
@@ -225,14 +228,20 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             },
         },
         // "2-4pm", "9–10:30", "11am to 1pm". Without am/pm or minutes it may
-        // be anything ("pages 2-4"), so one of them must be there.
+        // be anything ("pages 2-4"), so one of them must be there. Minutes
+        // after a full stop need am or pm ("1.50-2.50" is a price).
         Rule {
             pattern: re(
-                r"(?i)\b(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|a|p)?[\t ]?(?:[-–]|(to)\b)[\t ]?(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|a|p)?\b",
+                r"(?i)\b(\d{1,2})(?:[:.](\d{2}))?[\t ]?(am|pm|a|p)?[\t ]?(?:[-–]|(to)\b)[\t ]?(\d{1,2})(?:[:.](\d{2}))?[\t ]?(am|pm|a|p)?\b",
             ),
             after: None,
             read: |m| {
                 let (start_ap, end_ap) = (m.group(3), m.group(7));
+                if m.whole().as_str().contains('.')
+                    && ![start_ap, end_ap].iter().flatten().any(|ap| ap.len() == 2)
+                {
+                    return None;
+                }
                 if start_ap.is_none()
                     && end_ap.is_none()
                     && m.group(2).is_none()
@@ -284,15 +293,18 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             },
         },
         // "5pm", "3p", "9:30a", "at 5pm", "@ 5pm". A bare "a" needs minutes
-        // ("flat 3a").
+        // ("flat 3a"). "3.30pm" needs the whole word ("3.30p" is a price).
         Rule {
             pattern: re(
-                r"(?i)(?:\b(?:at[\t ]+)|@[\t ]*)?\b(\d{1,2})(?::(\d{2}))?[\t ]?(am|pm|p|a)\b",
+                r"(?i)(?:\b(?:at[\t ]+)|@[\t ]*)?\b(\d{1,2})(?:[:.](\d{2}))?[\t ]?(am|pm|p|a)\b",
             ),
             after: None,
             read: |m| {
                 let meridiem = m.group(3)?;
-                if meridiem.eq_ignore_ascii_case("a") && m.group(2).is_none() {
+                if meridiem.eq_ignore_ascii_case("a") && m.group(2).is_none()
+                    || m.whole().as_str().contains('.')
+                        && (meridiem.len() == 1 || m.before().ends_with(['$', '£', '€']))
+                {
                     return None;
                 }
                 let hour = hour_of(m.number(1)?, Some(meridiem))?;
@@ -316,6 +328,95 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 }
                 let exact = on_24(m.group(1)?);
                 at(if afternoon { hour + 12 } else { hour }, minute, exact)
+            },
+        },
+        // "15h30", "at 9h30". "2h30" and "10h30" can be a length, so they need
+        // "at" or a day beside them.
+        Rule {
+            pattern: re(r"(?i)(\bat[\t ]+|@[\t ]*)?\b(\d{1,2})h(\d{2})\b"),
+            after: None,
+            read: |m| {
+                static FOR: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bfor[\t ]+$"));
+                let (written, hour, minute) = (m.group(2)?, m.number(2)?, m.number(3)?);
+                let clock = m.group(1).is_some()
+                    || !FOR.is_match(m.before())
+                        && (on_24(written)
+                            || written.len() == 2
+                                && (day_word_behind(m.before()) || day_word_ahead(m.after())));
+                if !clock || hour > 23 || minute > 59 {
+                    return None;
+                }
+                let afternoon = written.len() == 1 && (1..=6).contains(&hour);
+                at(
+                    if afternoon { hour + 12 } else { hour },
+                    minute,
+                    on_24(written),
+                )
+            },
+        },
+        // "3 o'clock", "at 3 oclock pm": without am or pm, as "at 3".
+        Rule {
+            pattern: re(
+                r"(?i)(?:\bat[\t ]+|@[\t ]*)?\b(\d{1,2})[\t ]?o['’]?[\t ]?clock\b(?:[\t ]?(am|pm)\b)?",
+            ),
+            after: None,
+            read: |m| spoken_hour(m.number(1)?, 0, m.group(2)),
+        },
+        // "half 3" and "half past 3" are both 3:30, as in British English;
+        // without am or pm, in the afternoon as "at 3" is. "Half 3" can also
+        // count things ("half 3 apples", "cut in half 3").
+        Rule {
+            pattern: re(
+                r"(?i)(\bat[\t ]+|@[\t ]*)?\bhalf([\t -]+past)?[\t ]+(\d{1,2})\b(?:[\t ]?(am|pm)\b)?",
+            ),
+            after: Some(|rest| no_digit_after(rest, &[':', '.', '/'])),
+            read: |m| {
+                static COUNTS: LazyLock<Regex> = LazyLock::new(|| {
+                    re(
+                        r"(?i)\b(?:in|an?|the|my|your|and|one|first|second|other|last|this|next)[\t ]+$",
+                    )
+                });
+                let sure = m.group(2).is_some() || m.group(4).is_some();
+                let alone = m.group(1).is_some() || !COUNTS.is_match(m.before());
+                if !(sure || alone && stands_alone(m.after())) {
+                    return None;
+                }
+                spoken_hour(m.number(3)?, 30, m.group(4))
+            },
+        },
+        // "at 1500". The number alone can be an amount, and so it can after
+        // "at" in a line about a price.
+        Rule {
+            pattern: re(
+                r"(?i)(?:\bat[\t ]+|@[\t ]*)([01]\d|2[0-3])([0-5]\d)(?:[\t ]?h(?:rs|ours)?)?\b",
+            ),
+            after: Some(stands_alone),
+            read: |m| {
+                static PRICE: LazyLock<Regex> = LazyLock::new(|| {
+                    re(
+                        r"(?i)\b(?:sell|selling|sold|buy|buying|bought|bid|pric(?:e|es|ed|ing)|rent|budget|salary|cap|capped|costs?|valued|quoted?|deposit)\b",
+                    )
+                });
+                if m.before().ends_with(char::is_alphanumeric) || PRICE.is_match(m.before()) {
+                    return None;
+                }
+                at(m.number(1)?, m.number(2)?, on_24(m.group(1)?))
+            },
+        },
+        // "fri 0930 standup": an amount does not start with a zero, but a
+        // phone number can ("fri 0412 345 678").
+        Rule {
+            pattern: re(r"\b(0\d)([0-5]\d)\b"),
+            after: Some(|rest| {
+                static MORE: LazyLock<Regex> =
+                    LazyLock::new(|| re(r"^(?:[\t ]*(?:\d|[-–/+])|[.:,]\d)"));
+                !MORE.is_match(rest)
+            }),
+            read: |m| {
+                if !day_word_behind(m.before()) {
+                    return None;
+                }
+                at(m.number(1)?, m.number(2)?, true)
             },
         },
         // "@ 5": 1 to 7 is afternoon or evening, 8 to 11 morning, as people
@@ -538,6 +639,18 @@ pub(super) fn plan_hour(hour: u32) -> u32 {
     if hour <= 7 { hour + 12 } else { hour }
 }
 
+/// An hour said in words, with "am" or "pm" or in the afternoon as "at 3" is.
+fn spoken_hour(hour: u32, minute: u32, meridiem: Option<&str>) -> Option<Read> {
+    if !(1..=12).contains(&hour) {
+        return None;
+    }
+    let on_dial = match meridiem {
+        Some(_) => hour_of(hour, meridiem)?,
+        None => plan_hour(hour),
+    };
+    at(on_dial, minute, meridiem.is_some())
+}
+
 /// Whether an hour can only be on the 24-hour clock: "09" or "21".
 fn on_24(hour: &str) -> bool {
     hour.starts_with('0') || hour.parse().is_ok_and(|hour: u32| hour > 12)
@@ -608,9 +721,9 @@ pub(super) fn weekday_from(today: NaiveDate, name: &str, or_today: bool) -> Opti
 
 /// A clock time at the start of the text.
 static TIME_AFTER: LazyLock<Regex> = LazyLock::new(|| {
-    re(
-        r"(?i)^[\t ]*(?:,[\t ]*)?(?:(?:at[\t ]+|@[\t ]*)\d{1,2}(?:[\t ]?(?:am|pm|a|p))?\b|\d{1,2}:\d{2}\b|\d{1,2}(?::\d{2})?[\t ]?(?:am|pm|a|p)\b)",
-    )
+    re(&format!(
+        r"(?i)^[\t ]*(?:,[\t ]*)?(?:(?:at[\t ]+|@[\t ]*)(?:\d{{1,2}}(?:[\t ]?(?:am|pm|a|p))?|\d{{4}})\b|\d{{1,2}}:\d{{2}}\b|\d{{1,2}}(?::\d{{2}})?[\t ]?(?:am|pm|a|p)\b|0\d[0-5]\d\b|(?:at[\t ]+)?(?:{OTHER_CLOCK})\b)"
+    ))
 });
 
 /// Whether a word that is also an ordinary word reads as a date where it is.
@@ -638,11 +751,23 @@ fn day_word_ahead(rest: &str) -> bool {
     let Some(word) = WORD.captures(rest).map(|c| c[1].to_lowercase()) else {
         return false;
     };
+    matches!(word.as_str(), "next" | "nxt" | "this") || names_day(&word)
+}
+
+/// Whether the text ends with a word naming a day: "tmrw 0930".
+fn day_word_behind(before: &str) -> bool {
+    static WORD: LazyLock<Regex> =
+        LazyLock::new(|| re(r"(?i)(?:^|[^\w])(2?[a-z]+)[\t ]*(?:,[\t ]*)?$"));
+    WORD.captures(before)
+        .is_some_and(|c| names_day(&c[1].to_lowercase()))
+}
+
+fn names_day(word: &str) -> bool {
     matches!(
-        word.as_str(),
-        "today" | "tdy" | "tonight" | "tomorrow" | "tmr" | "tmrw" | "next" | "nxt" | "this"
-    ) || day_name(&word).is_some()
-        || typo::day(&word).is_some()
+        word,
+        "today" | "tdy" | "tonight" | "tomorrow" | "tmr" | "tmrw"
+    ) || day_name(word).is_some()
+        || typo::day(word).is_some()
 }
 
 /// Whether the word ending at `at` goes on with an apostrophe and a letter,
@@ -657,11 +782,19 @@ pub(crate) fn possessive(text: &str, at: usize) -> bool {
 /// or "text at 5pm to 3".
 pub(super) fn ends_range(text: &str, from: usize, to: usize) -> bool {
     static AT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)(?:\bat|@)[\t ]*$"));
+    !AT.is_match(&text[..from]) && stands_alone(&text[to..])
+}
+
+/// Whether the text after a bare number shows that it counts nothing: the
+/// end, a comma, a day or a word such as "with".
+fn stands_alone(rest: &str) -> bool {
+    // A private character is an "until friday" (`Marked`).
     static NEXT: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"(?i)^[\t ]*(?:$|[\r\n,.;!?)@#]|(?:on|at|in|with|for|and|then|every)\b)")
+        re(
+            r"(?i)^[\t ]*(?:$|[\r\n,.;!?)@#\x{E000}-\x{F8FF}]|(?:on|at|in|with|for|and|then|every)\b)",
+        )
     });
-    let rest = &text[to..];
-    !AT.is_match(&text[..from]) && (NEXT.is_match(rest) || day_word_ahead(rest))
+    no_digit_after(rest, &['.', ',']) && (NEXT.is_match(rest) || day_word_ahead(rest))
 }
 
 /// Whether the text before a time asks to change something that is there
@@ -966,6 +1099,11 @@ mod tests {
                 Some("17:00"),
             ),
             ("coffee 3ish", "3ish", None, Some("15:00")),
+            ("call at 3.30pm", "at 3.30pm", None, Some("15:30")),
+            ("call 15h30", "15h30", None, Some("15:30")),
+            ("call at 1500", "at 1500", None, Some("15:00")),
+            ("call half 3", "half 3", None, Some("15:30")),
+            ("call 3 o'clock", "3 o'clock", None, Some("15:00")),
             (
                 "drinks friday at 3",
                 "friday at 3",
@@ -1051,6 +1189,11 @@ mod tests {
             "lunch with sundar, one manday of work",
             "act 3 may be long, march 3 miles",
             "seats at 3 tables",
+            "update to version 3.30",
+            "study for 2h30",
+            "pay 1500 rent",
+            "sell the bike at 1500",
+            "half 3 apples",
         ];
         for line in lines {
             assert_eq!(read(line), [], "{line}");

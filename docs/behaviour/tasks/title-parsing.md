@@ -77,6 +77,10 @@ The rules run in this order on the whole text. Each match is removed from the ti
 | "5pm", "at 5pm", "5:30 pm", "3p", "9:30a", "12am" | Clock time. 12am is midnight; "13pm" is not a time. |
 | "at 9:30", "15:00", "@ 9:30" | Clock time; a one-digit hour from 1 to 6 is afternoon ("at 2:30" is 14:30), "02:30" is as written |
 | "@ 5", "3ish", "at 3" at the end of a clause or before a day | Clock time; 1 to 7 is afternoon or evening |
+| "3.30pm", "3.30 am" | Clock time. "3.30" without "am" or "pm" may be a price or a version, so it is not a time. |
+| "15h30", "at 9h30", "fri 10h30" | Clock time. "2h30" and "10h30" without "at" or a day beside them may be a length, so they are not times, and nor is a number after "for". |
+| "at 1500", "fri 0930" | Clock time. Without "at", the number must start with a zero and follow a day, because "1500" may be an amount. After "at" it must end its clause or come before a day, and the words before it must not be about a price ("sell the bike at 1500"). |
+| "3 o'clock", "3 oclock", "half past 3", "half 3" | Clock time, and "half 3" is half past three. Without "am" or "pm", 1 to 7 is afternoon or evening. "Half 3" without "past" must end its clause or come before a day ("half 3 apples"). |
 | "noon", "midday", "midnight" | Clock time |
 | "2-4pm", "11am to 12:30pm" | Clock time at the start of the range, and its length unless the line names one. A task that the server reads from a capture (browser extension, integrations) gets only the start. After "to", a number without minutes, am or pm ends a range only after a time with am or pm and before the end of the line, a comma, a day or a word such as "with" ("2pm to 4 friday", not "5pm to 3 clients"), and never after "at" ("text at 5pm to 3"). In a line that asks to move, change or cancel something ("shift the review 3pm to 4pm"), "to" gives a new time, so it makes no range |
 | "2026-11-05" | Due date |

@@ -16,7 +16,7 @@ use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
 use regex::Regex;
 
 use crate::dates::intent::MOVE_VERBS;
-use crate::dates::{DatePhrase, DayKind, past, possessive};
+use crate::dates::{DatePhrase, DayKind, OTHER_CLOCK, past, possessive};
 use crate::typo;
 
 const MAX_INTERVAL: u32 = 99;
@@ -437,7 +437,7 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
     let repeat = format!(
         r"(?:{every}(?:(?:other|second|2nd)\s+)?{list}|{every}week\s?days?|weekdays|(?:{every}{nth}(?:day|week|month|year)s?|daily|everyday|weekly|monthly|yearly|annually|fortnightly|bi-?weekly)(?:\s+on\s+{list})?|{full}(?:{join}{day})*)"
     );
-    let time = r"\d{1,2}(?::\d{2})?\s?(?:am|pm|a|p)?";
+    let time = format!(r"(?:{OTHER_CLOCK}|\d{{4}}|\d{{1,2}}(?::\d{{2}})?\s?(?:am|pm|a|p)?)");
     let detail = [
         format!(r"(?:starting|starts|from|beginning)\s+(?:on\s+)?{date}"),
         format!(
@@ -462,10 +462,9 @@ static PATTERNS: LazyLock<Patterns> = LazyLock::new(|| {
         date: re(format!(
             r"(?i)\b(?:{day}|{date}|\d{{1,2}}(?:st|nd|rd|th)|\d{{1,2}}/\d{{1,2}}|next\s+(?:week|month)|today|tonight|tomm?orr?ow|tmrw?)\b"
         )),
-        clock: re(
-            r"(?i)\b(?:\d{1,2}(?::\d{2})?[\t ]?[ap]m|\d{1,2}:\d{2}|at[\t ]+\d{1,2}|noon|midday|midnight)\b"
-                .to_string(),
-        ),
+        clock: re(format!(
+            r"(?i)\b(?:\d{{1,2}}(?::\d{{2}})?[\t ]?[ap]m|\d{{1,2}}:\d{{2}}|at[\t ]+\d{{1,2}}(?:\d{{2}})?|noon|midday|midnight|{OTHER_CLOCK})\b"
+        )),
         every_days: re(format!(
             r"(?i)\b(?:every|each)\s+(?:(other|second|2nd)\s+)?({list})\b"
         )),
@@ -846,7 +845,7 @@ pub(crate) fn days_spelled(line: &str) -> Cow<'_, str> {
 }
 
 const SHORT_DAY: &str = "(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*";
-const CLOCK: &str = r"\s+(?:at\s+)?\d{1,2}(?::\d{2})?\s?(?:am|pm)?";
+const CLOCK: &str = r"\s+(?:at\s+)?\d{1,2}(?:[:.]\d{2})?\s?(?:am|pm)?";
 
 /// What a range or a list of days means in a line that names no repeat.
 pub(crate) enum JoinedDays {
