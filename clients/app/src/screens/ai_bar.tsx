@@ -165,7 +165,8 @@ function argsHeading(action: AiAction) {
 // `bare`: no heading and no "Stopped", for a run whose row already says both.
 // `retry` and `workflow` as in `RunFailure`.
 export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void; store: Store; when?: string; detail?: JSX.Element; bare?: boolean; retry?: (() => void) | undefined; workflow?: string }) {
-  const session = !props.onUndo ? useStore(props.store) : undefined;
+  const store = useStore(props.store);
+  const session = !props.onUndo ? store : undefined;
   const [el, setEl] = createSignal<HTMLElement>();
   const place = createPlace(PAST, el, () => (session ? props.run.actions.map((a) => session().ai.latest(a)).filter((a) => a.status === "proposed").map((a) => a.id) : []));
   return (
@@ -195,7 +196,8 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
       <Show when={props.run.actions.length}>
         <ResultList>
           <For each={props.run.actions}>{(given) => {
-            const action = () => session?.().ai.latest(given) ?? given;
+            // One undone in another place is so here too.
+            const action = () => { const now = store().ai.latest(given); return session || now.status === "undone" ? now : given; };
             return (
               <ChangeRow store={props.store} action={action()} alone mixed
                 buttons={props.onUndo ? <Show when={action().status === "applied" && action().undoable}>
