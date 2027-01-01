@@ -53,7 +53,7 @@ import { LinkedFrom, RecordLinksField, hashNav, refParts } from "./record_links_
 import { coreRef } from "../link_search";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { MapLink } from "~/ui/map-link";
-import { COARSE, NARROW, atMost, inHiddenTab, useMedia, useTileSize } from "~/ui/responsive";
+import { COARSE, atMost, inHiddenTab, useMedia, useTileSize } from "~/ui/responsive";
 import { dayLabel, fmtDate, fmtDay, fmtFullDate, fmtRange, fmtShortRange, fmtTime, fmtTimeSpan, fmtWeekday, localDay, parseTime } from "../format";
 import { addDays, weekStart, weekTitle, type More, type Placed, type Timed } from "../calendar";
 import { HOUR_HEIGHT, MIN_BLOCK_HEIGHT, MORE_STRIP, blockStyle, eventClass, fitLanes, hourName, hourRows, isShort, lanesThatFit, offsetOf, parsedEventTimes, reuse, slotAt, slotRange, taskClass, visibleHours } from "../calendar_grid";
@@ -247,16 +247,6 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   let head: HTMLElement | undefined;
   const size = useTileSize(() => head);
   const compact = () => atMost(size(), "medium");
-  const phone = useMedia(NARROW);
-  // ⋯ and + end the header in a narrow pane and on every phone screen.
-  const stepsFirst = () => compact() || phone();
-  const steps = () => (
-    <Stepper unit={STEP_LABEL[mode()]} onStep={step}>
-      <Show when={!compact()}>
-        <Button size="sm" variant="outline" class="today-btn" onClick={() => setAnchor(today())}>Today</Button>
-      </Show>
-    </Stepper>
-  );
   // Wider than compact but too narrow for the title group's basis beside the
   // actions, the title drops its year and the basis halves (app.css), so the
   // header stays on one row. Per mode, the widest width that wrapped.
@@ -967,7 +957,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
           <h1>{title()}</h1>
           <Show when={pickedZone()}>{(z) => (
             <button type="button" class="zone-status" aria-label={`Shown in ${z()}`} title="Change the timezone the calendar is shown in" onClick={() => setZoneOpen(true)}>
-              <Globe size={12} aria-hidden="true" /><span>Shown in {z()}</span>
+              <Globe size={16} aria-hidden="true" /><span>Shown in {z()}</span>
             </button>
           )}</Show>
         </div>
@@ -996,7 +986,11 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
           <Show when={inkOn()}>
             <IconButton size="sm" class="ink-toggle" label="Pen" pressed={!!inkTool()} onClick={() => setInkTool(inkTool() ? null : "pen")}><PenTool size={16} /></IconButton>
           </Show>
-          <Show when={stepsFirst()}>{steps()}</Show>
+          <Stepper unit={STEP_LABEL[mode()]} onStep={step}>
+            <Show when={!compact()}>
+              <Button size="sm" variant="outline" class="today-btn" onClick={() => setAnchor(today())}>Today</Button>
+            </Show>
+          </Stepper>
           <OverflowMenu actions={[
             { label: "Autoplan", icon: CalendarClock, collapse: "full", title: store().offline ? "Needs a connection" : "Schedule unscheduled tasks into the free time of the days shown", disabled: store().offline || planning(), run: planRange },
             { label: "Focus", icon: Timer, collapse: "full", title: "Focus on the task scheduled now", run: focusNow },
@@ -1005,8 +999,6 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
             { label: "Export as .ics", icon: Download, collapse: "full", title: "The events of the days shown", disabled: !data(), run: exportShown },
             { label: "New event", icon: Plus, primary: true, run: newEvent }
           ]} />
-          {/* Last, so the arrows keep their place when the title changes length. */}
-          <Show when={!stepsFirst()}>{steps()}</Show>
         </div>
       </header>
       <ZoneDialog store={props.store} open={zoneOpen()} onOpenChange={setZoneOpen} value={pickedZone()} onChange={pickZone} />
@@ -1058,7 +1050,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
                 {fmtWeekday(localDay(date))}<small>{Number(date.slice(8))}</small>
                 <Show when={notes().get(date)}>{(p) => (
                   <button type="button" class="day-note" aria-label={`Daily note for ${fmtFullDate(localDay(date))}`} title="Open the daily note" onClick={() => props.nav.page(p().id)}>
-                    <NotebookPen size={12} aria-hidden="true" />
+                    <NotebookPen size={16} aria-hidden="true" />
                   </button>
                 )}</Show>
               </div>
