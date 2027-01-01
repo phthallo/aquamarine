@@ -36,7 +36,7 @@ afterAll(() => { vi.unstubAllGlobals(); });
 const png = (name: string) => new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" });
 
 // The person was told that this damaged file is deleted.
-const toldOf = (file: string) => ({ files: [file], entries: [], changes: [], unchecked: [], windows: [] });
+const toldOf = (file: string) => ({ drafts: [], files: [file], entries: [], changes: [], unchecked: [], windows: [] });
 
 async function open(options: Record<string, unknown> = {}) {
   const server = fakeServer({ ...options, today: "2026-11-03", pages: [{ id: "p1", title: "2026-11-03", body: "## Journal\n", updated_at: "2026-11-03T09:00:00Z" }] });

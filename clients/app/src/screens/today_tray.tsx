@@ -536,9 +536,14 @@ export function DayTray(props: {
     const urls = waitingLinks();
     if (going.length) setWaiting((list) => list.filter((p) => !going.includes(p)));
     if (urls.length) setLinks([]);
+    const from = box();
+    const part = { text, picked: sending?.id === "ask" ? sending.id : sending?.picked ?? null, length: sending?.length ?? null, links: urls, pieces: going };
+    from.out[1]((all) => [...all, part]);
     const ok = await runWith(text, going.map((p) => p.file), urls.map((l) => l.url));
     if (!ok && going.length) setWaiting((list) => [...going, ...list]);
     if (!ok && urls.length) setLinks((list) => [...urls, ...list]);
+    if (ok) void import("../kept_drafts").then((m) => m.sent(props.store, from, part)).catch(() => {});
+    else from.out[1]((all) => all.filter((p) => p !== part));
     return ok;
   }
   async function runWith(text: string, files: File[], urls: string[]): Promise<boolean> {
