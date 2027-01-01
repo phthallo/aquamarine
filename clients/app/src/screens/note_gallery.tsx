@@ -16,7 +16,7 @@ import "../styles/notes.css";
 
 // The task list and calendar load the page bars from here: alone, the pager
 // is small enough that the build merges it into a chunk loaded at startup.
-export { PageBar, ScrollPageBar } from "~/ui/pager";
+export { PageBar } from "~/ui/pager";
 
 // Sizes in CSS px. Cards are at least this wide, so the pane's width sets
 // the columns: two on a Supernote Nomad held upright, three on its side.
