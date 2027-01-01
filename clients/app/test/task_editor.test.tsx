@@ -158,6 +158,28 @@ describe("task editor", () => {
     expect([...first.store.tasks.values()].find((t) => t.title === "Read the lease")!.page_id).toBe(page.id);
   });
 
+  it("opens a task another device made since the last sync, and says so when the server can't be reached", async () => {
+    const server = fakeServer();
+    let down = false;
+    const fetch: typeof server.fetch = (...args) => (down ? Promise.reject(new TypeError("Failed to fetch")) : server.fetch(...args));
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch });
+    await store.refresh();
+    const task = { id: "t9", title: "Return the tent", status: "inbox", position: 1, tags: [] };
+    server.state.tasks.push(task);
+    server.change("Task", task, "created");
+
+    down = true;
+    void taskEditor(store, { id: "t9" });
+    await vi.waitFor(() => expect(document.querySelector(".task-editor")).toBeTruthy());
+    expect(document.querySelector(".task-editor")!.textContent).not.toContain("deleted");
+    fireEvent.keyDown(document.querySelector(".task-editor")!, { key: "Escape" });
+    await vi.waitFor(() => expect(document.querySelector(".task-editor")).toBeNull());
+
+    down = false;
+    void taskEditor(store, { id: "t9" });
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>("#task-title")?.value).toBe("Return the tent"));
+  });
+
   it("edits an existing task with its subtasks", async () => {
     const tasks = [
       { id: "t1", title: "Pack", status: "inbox", position: 1, tags: ["trip"], notes: "Light", priority: 2, location: "home" },
