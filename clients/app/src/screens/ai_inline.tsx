@@ -233,23 +233,24 @@ function HereBar(props: { leads?: JSX.Element; ref?: (el: HTMLElement) => void; 
 }
 
 // A task the AI proposes to make, with what it was made from.
-const PendingTask = (props: { store: Store; action: AiAction; set?: InSet }) => (
-  <ChangeRow store={props.store} action={props.action} alone {...props.set} class="ai-pending">
+const PendingTask = (props: { store: Store; action: AiAction; set?: InSet; above: string[] | undefined; quiet?: boolean }) => (
+  <ChangeRow store={props.store} action={props.action} alone {...props.set} above={props.above} quiet={props.quiet} class="ai-pending">
     <SourceLine store={props.store} source={props.action.source} open />
   </ChangeRow>
 );
 // Drawn where it would land.
-export const PendingTaskRow = (props: { store: Store; action: AiAction }) => <ResultList><PendingTask store={props.store} action={props.action} /></ResultList>;
+export const PendingTaskRow = (props: { store: Store; action: AiAction; above?: string[] | undefined }) => <ResultList><PendingTask store={props.store} action={props.action} above={props.above} quiet /></ResultList>;
 
 // The proposed new tasks that belong in a list.
 export function pendingTasks(store: Store, where: (task: Task) => boolean): AiAction[] {
   return store.ai.proposals.filter((a) => a.tool === "tasks_create" && where(pendingTask(a)));
 }
 
-// The proposed new tasks of one list, at its top, as one set.
-export function PendingTasks(props: { store: Store; bulkKey: string; where: (task: Task) => boolean }) {
+// The proposed new tasks of one list, at its top, as one set. `above`: the
+// fields that the list says for all its rows.
+export function PendingTasks(props: { store: Store; bulkKey: string; where: (task: Task) => boolean; above?: string[] | undefined }) {
   const store = useStore(props.store);
-  return <OpenRows store={props.store} of={props.bulkKey} waiting={pendingTasks(store(), props.where)} class="ai-pending-group" item={(a, set) => <PendingTask store={props.store} action={a} set={set} />} />;
+  return <OpenRows store={props.store} of={props.bulkKey} waiting={pendingTasks(store(), props.where)} class="ai-pending-group" item={(a, set) => <PendingTask store={props.store} action={a} set={set} above={props.above} />} />;
 }
 
 // Changes that wait over a list. An accepted one is a record of that list,

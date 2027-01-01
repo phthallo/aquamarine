@@ -135,6 +135,8 @@ export type DecideProps = {
   store: Store
   action: AiAction
   icons?: boolean | undefined
+  // Accept without its fill, where several rows with their own buttons share a screen.
+  quiet?: boolean | undefined
   // Awaited before the decision is sent, such as edits still saving.
   before?: (() => Promise<unknown>) | undefined
   // What the change is called, which tells its buttons apart from others'.
@@ -182,7 +184,7 @@ function DecideButtons(props: DecideProps & { ref: (el: HTMLElement) => void }) 
       }>
         <Show when={props.icons} fallback={
           <>
-            <Button variant={passed() ? "ghost" : "default"} size="sm" class="accept" aria-label={`${acceptLabel(props.action)} ${name()}`} disabled={busy()} onClick={(e: MouseEvent) => run(e, "apply")}>{acceptLabel(props.action)}</Button>
+            <Button variant={passed() ? "ghost" : props.quiet ? "outline" : "default"} size="sm" class="accept" aria-label={`${acceptLabel(props.action)} ${name()}`} disabled={busy()} onClick={(e: MouseEvent) => run(e, "apply")}>{acceptLabel(props.action)}</Button>
             <Button variant="ghost" size="sm" aria-label={`${DISMISS} ${name()}`} disabled={busy()} onClick={(e: MouseEvent) => run(e, "reject")}>{DISMISS}</Button>
           </>
         }>

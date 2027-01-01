@@ -34,6 +34,7 @@ type ChangeRowProps = Partial<InSet> & Pick<ResultRowProps, "onOpen" | "field" |
   above?: string[] | undefined;
   // False: not one of the places on the page that a change is shown at.
   marked?: boolean;
+  quiet?: boolean | undefined;
   // In place of Decide, where the change is not one of this session's.
   buttons?: JSX.Element;
 };
@@ -76,7 +77,7 @@ export function ChangeRow(props: ChangeRowProps) {
       tick={props.tick} onOpen={props.onOpen} field={props.field} lead={props.lead} below={props.below}
       buttons={props.buttons ?? (
         <PlaceProvider value={place}>
-          <Show when={props.alone || action().status === "applied"}><Decide store={props.store} action={action()} before={props.before} name={words().name} /></Show>
+          <Show when={props.alone || action().status === "applied"}><Decide store={props.store} action={action()} before={props.before} name={words().name} quiet={props.quiet} /></Show>
           <Show when={dismissedHere() && !action().read_updated_at}><span class="ai-decide"><Button variant="link" tone="quiet" size="sm" class="uc-result-act" aria-label={`Undo ${words().name}`} onClick={() => void putBack()}>Undo</Button></span></Show>
         </PlaceProvider>
       )}>
