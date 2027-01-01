@@ -4,6 +4,7 @@
 import { For, Show, createEffect, createSignal, on, onCleanup } from "solid-js";
 import { Plus } from "lucide-solid";
 import type { Store } from "../store";
+import { openRecord } from "./open_reference";
 import { NEW_PAGE } from "./shared_fields";
 import { recordSuggestions } from "../extensions/enhance";
 import { EXTENSION_ICONS } from "../extensions/icons";
@@ -98,4 +99,10 @@ export const hashNav = { go: (route: string) => { window.location.hash = `#/${ro
 export function refParts(ref: string): [string, string] | null {
   const m = REF.exec(ref);
   return m ? [m[1], m[2]] : null;
+}
+
+// Opens a record linked in an open editor, once `save` has saved it.
+export async function saveThenOpen(store: Store, ref: string, save: () => Promise<boolean>) {
+  const parts = refParts(ref);
+  if (parts && await save()) openRecord(store, hashNav, parts[0], parts[1]);
 }
