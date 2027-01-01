@@ -522,7 +522,13 @@ async fn apply_remote(
     }
     let mut changes = Changes::new(ws.account_id);
     changes.skip_sync(&connection.provider);
-    let link = Link::by_external(&mut tx, connection.id, &external_id).await?;
+    let mut link = Link::by_external(&mut tx, connection.id, &external_id).await?;
+    // One made here is found by its id below.
+    let again = link.is_none() && events::own_event(connection.account_id, &external_id).is_none();
+    if again {
+        let past = Link::again(&mut tx, connection, &external_id).await?;
+        link = past.map(|(link, _)| link);
+    }
     let record = match &link {
         Some(link) => link
             .record(&mut tx)
@@ -548,6 +554,7 @@ async fn apply_remote(
         && etag.is_some()
         && link.as_ref().is_some_and(|l| l.external_version == etag)
     {
+        tx.commit().await?;
         return Ok(());
     }
 
@@ -589,6 +596,9 @@ async fn apply_remote(
     };
     if let (Some(local), Some(link)) = (&mut local, &link) {
         local.give_way(&mut tx, connection.id, link, event).await?;
+        if again {
+            local.hold_unchanged(link, event)?;
+        }
     }
 
     match &record {

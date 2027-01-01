@@ -1,7 +1,8 @@
 //! Changes that are sent to Todoist and Slack again after a failure: each
 //! service gets a change once, also when it saved it and its answer was lost.
-//! And Google Calendar disconnected. The services are one stand-in on this
-//! machine, at the address the server was started with.
+//! And Todoist and Google Calendar disconnected and connected again. The
+//! services are one stand-in on this machine, at the address the server was
+//! started with.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -16,6 +17,8 @@ use super::slack::http;
 use super::{Case, case, run_job};
 
 pub const CASES: &[Case] = &[
+    case("service-sync/todoist-connected-again", connected_again),
+    case("service-sync/google-connected-again", google_again),
     case("service-sync/google-notifications-stopped", google_stopped),
     case("service-sync/todoist-asks-to-wait", asks_to_wait),
     case("service-sync/todoist-task-added-once", task_added_once),
@@ -261,7 +264,9 @@ struct Held {
     held: bool,
     slack_refuses: usize,
     slack_loses: usize,
-    /// What Google was told, in order.
+    /// The events in Google's calendar.
+    events: Vec<Value>,
+    /// What Google was told besides, in order.
     google: Vec<&'static str>,
 }
 
@@ -518,6 +523,9 @@ impl Held {
 
     /// Google Calendar. It never answers that it stopped a channel.
     fn google(&mut self, head: &str) -> String {
+        if head.starts_with("GET /google/calendars/primary/events?") {
+            return http(&json!({ "items": self.events, "nextSyncToken": "token" }));
+        }
         if head.starts_with("POST /google/channels/stop ") {
             self.google.push("stop");
             return String::new();
@@ -843,6 +851,77 @@ fn pull(env: &Env, connection: Uuid) -> Outcome {
     )
 }
 
+/// Todoist is disconnected and connected again. Nothing is here twice, and what
+/// was edited on either side meanwhile is on both. Another workspace with the
+/// same Todoist account gets tasks of its own.
+fn connected_again(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let (ws, other) = (env.workspace()?, env.workspace()?);
+    services.set(|held| {
+        for name in ["Buy glue", "Buy paint", "Call Lee", "Garden"] {
+            let at = held.add(name.into());
+            held.items[at].project = name == "Garden";
+        }
+        held.items[0].within = Some("3".into());
+    });
+    let connection = connect(env, &ws, "todoist", json!({}))?;
+    pull(env, connection)?;
+    tasks_here(env, &ws, &["Buy glue", "Buy paint", "Call Lee"])?;
+    let task = |title: &str| -> Result<Uuid, String> {
+        env.scalar(
+            sqlx::query_scalar("SELECT id FROM tasks WHERE account_id = $1 AND title = $2")
+                .bind(ws.account_id)
+                .bind(title.to_string()),
+        )
+    };
+    let (glue, paint, lee) = (task("Buy glue")?, task("Buy paint")?, task("Call Lee")?);
+    ws.delete("/settings/connections/todoist")?.status(204)?;
+
+    ws.patch(
+        &format!("/tasks/{paint}"),
+        json!({ "title": "Buy blue paint" }),
+    )?
+    .ok()?;
+    ws.delete(&format!("/tasks/{lee}"))?.ok()?;
+    services.set(|held| {
+        held.edit(0, |item| item.content = "Buy strong glue".into());
+        held.edit(1, |item| item.description = "Two tins".into());
+    });
+    let connection = connect(env, &ws, "todoist", json!({}))?;
+    // Before the first sync, it isn't sent as a new task.
+    push_now(env, connection, &paint.to_string(), "updated")?;
+    services.titles(&["Buy strong glue", "Buy paint", "Call Lee", "Garden"])?;
+    pull(env, connection)?;
+    retry(env, &paint.to_string())?;
+    pull(env, connection)?;
+    // One that was deleted here is new.
+    tasks_here(env, &ws, &["Buy blue paint", "Buy strong glue", "Call Lee"])?;
+    services.titles(&["Buy strong glue", "Buy blue paint", "Call Lee", "Garden"])?;
+    if (task("Buy strong glue")?, task("Buy blue paint")?) != (glue, paint) {
+        return Err("a task was made again".into());
+    }
+    let notes: String =
+        env.scalar(sqlx::query_scalar("SELECT notes FROM tasks WHERE id = $1").bind(paint))?;
+    let projects: i64 = env.scalar(
+        sqlx::query_scalar(
+            "SELECT count(*) FROM projects WHERE account_id = $1 AND name = 'Garden'",
+        )
+        .bind(ws.account_id),
+    )?;
+    if notes != "Two tins" || projects != 1 || !in_project(env, &glue.to_string())? {
+        return Err(format!("notes {notes:?}, {projects} projects"));
+    }
+
+    let connection = connect(env, &other, "todoist", json!({}))?;
+    pull(env, connection)?;
+    tasks_here(
+        env,
+        &other,
+        &["Buy blue paint", "Buy strong glue", "Call Lee"],
+    )?;
+    tasks_here(env, &ws, &["Buy blue paint", "Buy strong glue", "Call Lee"])
+}
+
 /// Google Calendar is disconnected while it doesn't answer that it stopped the
 /// notifications, which it is asked before the access is revoked.
 fn google_stopped(env: &Env) -> Outcome {
@@ -855,6 +934,62 @@ fn google_stopped(env: &Env) -> Outcome {
     let told = services.held.lock().unwrap().google.clone();
     if told != ["stop", "revoke"] {
         return Err(format!("Google was told {told:?}"));
+    }
+    Ok(())
+}
+
+/// Google Calendar is disconnected and connected again. Its event is the one from
+/// before, with what was edited on either side.
+fn google_again(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = env.workspace()?;
+    let at = |hours: i64| {
+        let at = chrono::Utc::now() + chrono::TimeDelta::hours(hours);
+        json!({ "dateTime": at.format("%Y-%m-%dT%H:00:00Z").to_string() })
+    };
+    services.set(|held| {
+        held.events = vec![json!({ "id": "lunch", "etag": "1", "status": "confirmed",
+            "summary": "Lunch", "start": at(24), "end": at(25) })];
+    });
+    let connection = connect(env, &ws, "google_calendar", json!({}))?;
+    pull(env, connection)?;
+    let events = || -> Result<Vec<String>, String> {
+        env.scalar(
+            sqlx::query_scalar(
+                "SELECT COALESCE(array_agg(concat_ws(', ', id, title, location)), '{}') \
+                 FROM calendar_events WHERE account_id = $1",
+            )
+            .bind(ws.account_id),
+        )
+    };
+    let before = events()?;
+    let [lunch] = before.as_slice() else {
+        return Err(format!("events: {before:?}"));
+    };
+    let event = lunch.split(',').next().unwrap_or_default().to_string();
+    ws.delete("/settings/connections/google_calendar")?
+        .status(204)?;
+
+    ws.patch(
+        &format!("/calendar_events/{event}"),
+        json!({ "title": "Lunch with Lee" }),
+    )?
+    .ok()?;
+    for (etag, place) in [("1", ""), ("2", ", 12 High St")] {
+        services.set(|held| {
+            held.events[0]["etag"] = json!(etag);
+            if !place.is_empty() {
+                held.events[0]["location"] = json!("12 High St");
+            }
+        });
+        let connection = connect(env, &ws, "google_calendar", json!({}))?;
+        pull(env, connection)?;
+        let now = events()?;
+        if now != [format!("{event}, Lunch with Lee{place}")] || links(env, connection)? != 1 {
+            return Err(format!("events: {now:?}"));
+        }
+        ws.delete("/settings/connections/google_calendar")?
+            .status(204)?;
     }
     Ok(())
 }
