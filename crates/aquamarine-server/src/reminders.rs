@@ -777,6 +777,39 @@ fn event_title(event: &calendar::Starting) -> &str {
     }
 }
 
+/// Takes the titles of the workspace's own events out of the reminders
+/// already sent, once its events are encrypted. A digest's list goes whole:
+/// it can name such a reminder, and doesn't say which.
+pub(crate) async fn forget_event_titles(
+    conn: &mut PgConnection,
+    account: Uuid,
+    changes: &mut Changes,
+) -> Result<(), sqlx::Error> {
+    let sent: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT n.id FROM notifications n WHERE n.account_id = $1 AND n.kind = 'event_reminder' \
+         AND NOT EXISTS (SELECT 1 FROM calendar_events e WHERE e.account_id = n.account_id \
+         AND e.id::text = n.data->>'event_id' AND e.source <> 'aquamarine') ORDER BY n.id",
+    )
+    .bind(account)
+    .fetch_all(&mut *conn)
+    .await?;
+    for id in sent {
+        notifications::reword_in(conn, changes, id, UNTITLED_EVENT, None, None).await?;
+    }
+    let digests: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, title FROM notifications WHERE account_id = $1 AND kind = $2 \
+         AND body IS NOT NULL ORDER BY id",
+    )
+    .bind(account)
+    .bind(notifications::DIGEST)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (id, title) in digests {
+        notifications::reword_in(conn, changes, id, &title, Some(""), None).await?;
+    }
+    Ok(())
+}
+
 /// Deletes the reminders of occurrences that no longer start when they say,
 /// because the event was moved, deleted or made all-day, and those that come
 /// later or not at all since the member chose another time for the event. Gives

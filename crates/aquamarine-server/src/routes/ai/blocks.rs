@@ -785,8 +785,9 @@ const SEALED_KINDS: [(&str, &str, &str); 3] = [
 ];
 
 /// The key in the context of a run that was going when a collection became
-/// encrypted. What it drew can hold text it read before.
-const SEALED_MEANWHILE: &str = "sealed_meanwhile";
+/// encrypted, until the run ends: `[extension, collection]` of each. What the
+/// run wrote can hold text it read before.
+pub(crate) const SEALED_MEANWHILE: &str = "sealed_meanwhile";
 
 /// Removes from the workspace's stored answers what quotes the records of a
 /// collection that was just end-to-end encrypted: the titles of its records
@@ -810,11 +811,15 @@ pub(crate) async fn forget_collection(
     .fetch_all(&mut *conn)
     .await?;
     sqlx::query(
-        "UPDATE ai_runs SET context = context || jsonb_build_object($2::text, true) \
+        "UPDATE ai_runs SET context = context || jsonb_build_object($2::text, \
+         CASE WHEN jsonb_typeof(context -> $2) = 'array' THEN context -> $2 ELSE '[]'::jsonb END \
+         || jsonb_build_array(jsonb_build_array($3::text, $4::text))) \
          WHERE account_id = $1 AND status = 'running'",
     )
     .bind(account)
     .bind(SEALED_MEANWHILE)
+    .bind(extension)
+    .bind(collection)
     .execute(&mut *conn)
     .await?;
     let mut left = stored.clone();
@@ -851,8 +856,8 @@ pub(crate) async fn forget_collection(
 
 /// Removes from the stored answer of `run`, which has ended, the titles of
 /// records that are end-to-end encrypted by now, and the reasons and quotes
-/// beside them, and its drawing and sheet when a collection was encrypted while it
-/// went on.
+/// beside them, and its drawing and sheet when a collection was encrypted
+/// while it went on.
 pub(super) async fn forget_sealed_titles(
     conn: &mut PgConnection,
     run: Uuid,

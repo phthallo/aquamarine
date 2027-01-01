@@ -99,6 +99,7 @@ mod written;
 pub(crate) use workspace::research;
 pub(crate) use workspace::task_agents;
 
+pub(crate) use history::RECORDS_HISTORY;
 pub(crate) use toolbox::SEALED_TEXT_TOOLS;
 pub(crate) use toolbox::device::{
     Context as DeviceContext, is_memory, people_sealed, reach as device_reach,

@@ -28,6 +28,14 @@ pub const CASES: &[Case] = &[
         encryption_clears_changes,
     ),
     case(
+        "keys/encryption-removes-answers-that-read-records-with-a-shared-tool",
+        encryption_removes_shared_reads,
+    ),
+    case(
+        "keys/encryption-clears-event-titles-in-sent-reminders",
+        encryption_clears_reminders,
+    ),
+    case(
         "keys/encryption-pages-keeps-named-versions",
         encryption_named_versions,
     ),
@@ -1174,7 +1182,23 @@ fn encryption_clears_titles(env: &Env) -> Outcome {
         let other = run("done", "tasks_list", &quoting)?;
         let reader = run("done", read, &quoting)?;
         let going = run("running", "tasks_list", &plain)?;
+        let late = run("running", "tasks_list", &plain)?;
         encrypt(env, &ws, extension, collection)?;
+        // Its last save, with what it read before.
+        env.exec(
+            sqlx::query("UPDATE ai_runs SET transcript = $2, reply = 'Grow beans.' WHERE id = $1")
+                .bind(late)
+                .bind(json!([{ "role": "assistant", "content": [{ "type": "tool_use", "name": read }] }])),
+        )?;
+        ws.post(&format!("/ai/runs/{late}/cancel"), json!({}))?
+            .ok()?;
+        let reply: String =
+            env.scalar(sqlx::query_scalar("SELECT reply FROM ai_runs WHERE id = $1").bind(late))?;
+        if !reply.starts_with("Removed: this answer read ") {
+            return Err(format!(
+                "{collection}: an answer that ended after it kept {reply}"
+            ));
+        }
         // What the agent, which read the records before, writes after it.
         env.exec(
             sqlx::query("UPDATE ai_runs SET blocks = $2 WHERE id = $1")
@@ -1190,6 +1214,11 @@ fn encryption_clears_titles(env: &Env) -> Outcome {
                 shown(encrypted, false),
             ),
             ("an answer that read them", reader, json!([])),
+            (
+                "an answer that read them and ended after it",
+                late,
+                json!([]),
+            ),
             (
                 "an answer still being written",
                 going,
@@ -1207,7 +1236,8 @@ fn encryption_clears_titles(env: &Env) -> Outcome {
 }
 
 /// Changes to notes keep none of the notes' text once notes are encrypted,
-/// and a move that waits keeps its folder. An answer that read notes says
+/// and one that waits keeps the folder it moves a note to or the consent to
+/// take a page down. An answer that read notes says
 /// that it was removed, and nothing about where it came from.
 fn encryption_clears_changes(env: &Env) -> Outcome {
     let ws = super::ai::enabled(env)?;
@@ -1241,6 +1271,14 @@ fn encryption_clears_changes(env: &Env) -> Outcome {
             .map_err(|e| format!("{tool}: {e}"))?;
     }
     let waiting = super::ai::proposed(&ws, run, "notes_move", moves.clone())?;
+    let consent = json!({ "id": note, "confirm_takedown": true });
+    let takedown = super::ai::proposed(&ws, run, "notes_unpublish", consent.clone())?;
+    let meeting = super::ai::proposed(
+        &ws,
+        run,
+        "meetings_tasks",
+        json!({ "page_id": note, "tasks": [{ "title": "Buy beans" }] }),
+    )?;
     let answer = env.insert(
         sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, context, transcript, reply, status, created_at, updated_at) VALUES ($1, $2, $3, $1, 'When do I sow?', '{\"search_first\": true}', $4, 'Sow beans in May.', 'done', now(), now()) RETURNING id")
             .bind(Uuid::new_v4())
@@ -1259,16 +1297,131 @@ fn encryption_clears_changes(env: &Env) -> Outcome {
     if kept != json!([]) {
         return Err(format!("changes kept the notes' text: {kept}"));
     }
-    let left: Value = env.scalar(
-        sqlx::query_scalar("SELECT arguments FROM ai_actions WHERE id = $1").bind(waiting),
-    )?;
-    if left != moves {
-        return Err(format!("the move that waits kept {left}, not {moves}"));
+    for (id, want) in [
+        (waiting, moves),
+        (takedown, consent),
+        (meeting, json!({ "page_id": note })),
+    ] {
+        let left: Value = env.scalar(
+            sqlx::query_scalar("SELECT arguments FROM ai_actions WHERE id = $1").bind(id),
+        )?;
+        if left != want {
+            return Err(format!("a change that waits kept {left}, not {want}"));
+        }
     }
     ws.get(&format!("/ai/runs/{answer}"))?.same(
         "/blocks",
         json!([{ "type": "text", "text": "Removed: this answer read Aquamarine records that are now end-to-end encrypted." }]),
     )
+}
+
+/// A tool that reads several kinds of record counts only with a record of
+/// the collection that is encrypted.
+fn encryption_removes_shared_reads(env: &Env) -> Outcome {
+    let task = json!({ "kind": "task", "id": "1", "changes": [] });
+    let events = json!({ "tasks": [], "events": [{ "id": "1", "title": "Dentist" }] });
+    for (collection, tool, read, other) in [
+        (
+            "pages",
+            "records_history",
+            json!({ "kind": "page", "id": "1", "changes": [] }),
+            &task,
+        ),
+        (
+            "calendar_events",
+            "records_history",
+            json!({ "kind": "event", "id": "1", "changes": [] }),
+            &task,
+        ),
+        (
+            "calendar_events",
+            "search",
+            events,
+            &json!({ "tasks": [{ "id": "1" }], "events": [] }),
+        ),
+    ] {
+        let ws = env.workspace()?;
+        let run = |result: &Value| -> Result<Uuid, String> {
+            env.insert(
+                sqlx::query("INSERT INTO ai_runs (id, user_id, account_id, conversation_id, prompt, context, transcript, reply, status, created_at, updated_at) VALUES ($1, $2, $3, $1, 'What changed?', '{}', $4, 'Done.', 'done', now(), now()) RETURNING id")
+                    .bind(Uuid::new_v4())
+                    .bind(ws.user_id)
+                    .bind(ws.account_id)
+                    .bind(json!([
+                        { "role": "assistant", "content": [{ "type": "tool_use", "id": "c", "name": tool }] },
+                        { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "c", "content": result.to_string() }] },
+                    ])),
+            )
+        };
+        let (reader, other) = (run(&read)?, run(other)?);
+        encrypt_core(env, &ws, collection)?;
+        for (id, removed) in [(reader, true), (other, false)] {
+            let reply: String =
+                env.scalar(sqlx::query_scalar("SELECT reply FROM ai_runs WHERE id = $1").bind(id))?;
+            if reply.starts_with("Removed: ") != removed {
+                return Err(format!("{collection}, {tool}: the reply is {reply}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reminders already sent lose the titles of the workspace's own events, and
+/// so does a digest that lists them. A Google event stays plain.
+fn encryption_clears_reminders(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let event = ws.create(
+        "/calendar_events",
+        json!({ "title": "Dentist", "starts_at": "2026-12-28T10:00:00Z", "ends_at": "2026-12-28T11:00:00Z" }),
+    )?;
+    let google = env.insert(
+        sqlx::query("INSERT INTO calendar_events (account_id, title, source, starts_at, ends_at, created_at, updated_at) VALUES ($1, 'Swim', 'google', now(), now(), now(), now()) RETURNING id")
+            .bind(ws.account_id),
+    )?;
+    let sent = |kind: &str, title: &str, body: &str, data: Value| {
+        env.insert(
+            sqlx::query("INSERT INTO notifications (account_id, user_id, kind, title, body, data, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, now(), now()) RETURNING id")
+                .bind(ws.account_id)
+                .bind(ws.user_id)
+                .bind(kind.to_string())
+                .bind(title.to_string())
+                .bind(body.to_string())
+                .bind(data),
+        )
+    };
+    let of = |id: &str| json!({ "event_id": id });
+    let own = sent("event_reminder", "Dentist", "10:00", of(&event))?;
+    let gone = sent(
+        "event_reminder",
+        "Dentist",
+        "10:00",
+        of(&Uuid::new_v4().to_string()),
+    )?;
+    let swim = sent("event_reminder", "Swim", "11:00", of(&google.to_string()))?;
+    let digest = sent(
+        "digest",
+        "Digest, 2 notifications",
+        "Dentist, Swim",
+        json!({}),
+    )?;
+    encrypt_core(env, &ws, "calendar_events")?;
+    for (id, want) in [
+        (own, json!(["Event", "10:00"])),
+        (gone, json!(["Event", "10:00"])),
+        (swim, json!(["Swim", "11:00"])),
+        (digest, json!(["Digest, 2 notifications", null])),
+    ] {
+        let kept: Value = env.scalar(
+            sqlx::query_scalar(
+                "SELECT jsonb_build_array(title, body) FROM notifications WHERE id = $1",
+            )
+            .bind(id),
+        )?;
+        if kept != want {
+            return Err(format!("a notification says {kept}, not {want}"));
+        }
+    }
+    Ok(())
 }
 
 fn encryption_refusals(env: &Env) -> Outcome {

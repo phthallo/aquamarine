@@ -11,7 +11,7 @@ use crate::auth::CAPTURE;
 use crate::routes::tasks::Ws;
 use crate::{ApiError, params, recurrence, time};
 
-pub(super) const RECORDS_HISTORY: &str = "records_history";
+pub(crate) const RECORDS_HISTORY: &str = "records_history";
 pub(super) const HISTORY_LIMIT: i64 = 20;
 const DEFAULT_LIMIT: i64 = 10;
 /// How much of a field's current text is answered.
