@@ -323,6 +323,7 @@ describe("calendar screen", () => {
       Object.defineProperties(e, { pointerId: { value: 1 }, pointerType: { value: "touch" } });
       return e;
     };
+    let began = 0;
     const minutes = async () => {
       const times = await vi.waitFor(() => {
         const inputs = [...document.querySelectorAll<HTMLInputElement>("#event-start-time, #event-end-time")];
@@ -331,6 +332,7 @@ describe("calendar screen", () => {
       const [start, end] = times.map((i) => /^(\d+):(\d+)/.exec(i.value)!).map(([, h, m]) => Number(h) * 60 + Number(m));
       document.querySelector<HTMLElement>(".event-editor")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       await vi.waitFor(() => expect(document.querySelector(".event-editor")).toBeNull());
+      began = start;
       return end - start;
     };
 
@@ -340,10 +342,11 @@ describe("calendar screen", () => {
     await wait(450);
     expect(document.querySelector(".event-editor")).toBeNull();
 
-    col.dispatchEvent(finger("pointerdown", 480));
-    window.dispatchEvent(finger("pointerup", 480));
+    // The first hour shown is 8:00, so this is 18:50, which starts at 18:30.
+    col.dispatchEvent(finger("pointerdown", 520));
+    window.dispatchEvent(finger("pointerup", 520));
     col.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-    expect(await minutes()).toBe(60);
+    expect([await minutes(), began]).toEqual([60, 1110]);
 
     col.dispatchEvent(finger("pointerdown", 480));
     await wait(450);
