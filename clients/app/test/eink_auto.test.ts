@@ -20,10 +20,10 @@ afterEach(() => {
 });
 
 describe("turning the e-ink look on at start", () => {
-  it("turns the look on and motion off once on an e-ink reader, and Undo keeps them off", async () => {
+  it("turns the look on once on an e-ink reader without changing the stored motion setting, and Undo keeps it off", async () => {
     slowScreen(false);
     startEink(true);
-    expect([einkOn(), motionSettingOff()]).toEqual([true, true]);
+    expect([einkOn(), motionSettingOff()]).toEqual([true, false]);
     expect(noteText()).toBe("E-ink look turned on for this device");
 
     noteButton("Undo")!.click();
@@ -40,7 +40,7 @@ describe("turning the e-ink look on at start", () => {
     expect(einkOn()).toBe(false);
     expect(noteText()).toBe("This looks like an e-ink screen");
     noteButton("Use e-ink look")!.click();
-    expect([einkOn(), motionSettingOff()]).toEqual([true, true]);
+    expect([einkOn(), motionSettingOff()]).toEqual([true, false]);
 
     saveEink(false);
     document.getElementById("note")!.hidden = true;

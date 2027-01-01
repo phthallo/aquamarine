@@ -39,9 +39,9 @@ export function EinkDisplay() {
       <SwitchRow label="E-ink look" hint="Black and white, with larger buttons." checked={display.eink()} onChange={saveEink} />
       <SwitchRow
         label="Motion"
-        hint={systemStill() ? "Off while your system reduces motion." : null}
-        checked={display.motion() && !systemStill()}
-        disabled={systemStill()}
+        hint={display.eink() ? "Off while the e-ink look is on." : systemStill() ? "Off while your system reduces motion." : null}
+        checked={display.motion() && !display.eink() && !systemStill()}
+        disabled={display.eink() || systemStill()}
         onChange={(on) => saveMotionOff(!on)}
       />
       <Show when={(display.eink(), hapticsExist())}>

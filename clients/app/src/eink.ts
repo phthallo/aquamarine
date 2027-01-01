@@ -40,16 +40,17 @@ export function onDisplayChange(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
-// Motion is off when this device turned it off or the system asks for less.
+// Motion is off when this device turned it off, while the e-ink look is on
+// (every frame flickers there), or when the system asks for less.
 export function motionOff() {
-  return state.still || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+  return state.still || state.eink || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
 
 // The root element's attributes and the sheet for these settings. Values
 // are always set, never left out, because applying a dataset only adds keys.
 export function einkLook(): { dataset: Record<string, string>; css: string } {
   return {
-    dataset: { eink: state.eink ? "on" : "off", motion: state.still ? "off" : "on", bold: state.bold ? "on" : "off" },
+    dataset: { eink: state.eink ? "on" : "off", motion: state.still || state.eink ? "off" : "on", bold: state.bold ? "on" : "off" },
     css: (state.eink ? EINK_CSS : "") + (state.bold ? BOLD_CSS : "")
   };
 }

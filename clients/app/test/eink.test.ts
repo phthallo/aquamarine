@@ -77,4 +77,13 @@ describe("motion", () => {
     expect(motionOff()).toBe(off);
     expect(themeLook({}).dataset.motion).toBe(off ? "off" : "on");
   });
+
+  it("is off while the e-ink look is on, whatever is stored", () => {
+    reduce(false);
+    saveMotionOff(false);
+    saveEink(true);
+    expect([motionOff(), themeLook({}).dataset.motion]).toEqual([true, "off"]);
+    saveEink(false);
+    expect([motionOff(), themeLook({}).dataset.motion]).toEqual([false, "on"]);
+  });
 });
