@@ -21,7 +21,7 @@
 [data-motion="off"] :is(.spin, .spinner) { animation: none; }
 .gate .error { color: var(--danger); font-size: var(--text-sm); }
 .gate .list button { width: 100%; display: flex; align-items: center; justify-content: space-between; text-align: left; min-height: 44px; padding: 10px 12px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); color: var(--ink); font: inherit; margin-bottom: 4px; cursor: pointer; }
-@media (hover: hover) and (pointer: fine) { .gate .list button:hover { background: var(--surface-2); } }
+@media (hover: hover) and (pointer: fine) { .gate .list button:hover { background: var(--state-hover); } }
 /* Dashed: it waits on a decision, as a proposal row does. */
 .workspace-invitation { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg); margin-bottom: 4px; }
 .workspace-invitation .name { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }

@@ -19,7 +19,6 @@
    templates, then each extension's under its name. */
 .template-list { margin: 0; padding: 0; list-style: none; max-height: 50vh; overflow-y: auto; }
 .template-list button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; background: none; border-radius: var(--radius); text-align: left; }
-.template-list button:focus-visible { background: var(--surface-2); }
-@media (hover: hover) and (pointer: fine) { .template-list button:hover { background: var(--surface-2); } }
+@media (hover: hover) and (pointer: fine) { .template-list button:hover { background: var(--state-hover); } }
 @media (pointer: coarse) { .template-list button { min-height: 44px; } }
 .template-group h3 { margin: 12px 0 2px; padding: 0 8px; }
