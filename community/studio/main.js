@@ -190,12 +190,11 @@ function money(amount, currency) {
   }
 }
 
-const dayText = (iso) => (iso ? new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "");
-const timeText = (iso) => new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
-// Two facts at most in a line.
+// Two facts at most in a line, set apart by space as the app's are.
 const joined = (...parts) => {
   const facts = parts.filter(Boolean);
-  return html`${facts.slice(0, 2).join(", ")}${facts[2] ? html`<br>${facts[2]}` : ""}`;
+  const line = (of) => html`<span class="ext-facts">${of.map((f, n) => html`${n ? " " : ""}<span>${f}</span>`)}</span>`;
+  return html`${facts.length ? line(facts.slice(0, 2)) : ""}${facts[2] ? line(facts.slice(2)) : ""}`;
 };
 
 function postEvent(data) {
@@ -391,13 +390,13 @@ const parts = {
   }),
   commissions: crud(PARTS[3], {
     views: ["board", "table"], group: "status",
-    subtitle: (r) => joined(r.data.due && `Due ${dayText(r.data.due)}`, money(r.data.price, r.data.currency), r.data.deposit_paid && "Deposit paid"),
+    subtitle: (r) => joined(r.data.due && html`due ${aquamarine.ui.date(r.data.due, { weekday: true })}`, money(r.data.price, r.data.currency), r.data.deposit_paid && "Deposit paid"),
     sorts: [{ id: "due", label: "Due", key: (r) => r.data.due || "9999" }, { id: "recent", label: "Recently changed", key: (r) => r.updated_at, desc: true }]
   }),
   posts: crud(PARTS[4], {
     views: ["list", "board"], group: "status",
     defaults: { status: "draft" },
-    subtitle: (r) => joined(r.data.post_at && timeText(r.data.post_at), r.data.where, POST_STATUS[r.data.status]),
+    subtitle: (r) => joined(r.data.post_at && aquamarine.ui.date(r.data.post_at, { weekday: true }), r.data.where, POST_STATUS[r.data.status]),
     sorts: [{ id: "soon", label: "Post date", key: (r) => r.data.post_at || "" }, { id: "recent", label: "Recently changed", key: (r) => r.updated_at, desc: true }],
     actions: (r) => (r.data.status === "posted" ? [] : [{ label: "Mark as posted", icon: "check", action: "studio:posted", value: r.id }])
   }),
