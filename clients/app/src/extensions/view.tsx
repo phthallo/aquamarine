@@ -161,6 +161,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
   // The frame dropped the last render, so the next one is posted even when
   // its HTML is the same.
   let undrawn = false;
+  // The frame's actions that haven't ended, with those that wait for a confirm.
+  let acting = 0;
   // The last load that leaves an action's or command's error on the screen.
   let keeps = 0;
   let generation = 0;
@@ -368,7 +370,9 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           const yes = ask ? confirm(ask.title, { body: ask.body ?? undefined, action: ask.label ?? undefined, danger: ask.danger }) : Promise.resolve(true);
           // A finished action renders the view again; anything else hands
           // the frame its submit button back, with why a form's save failed.
+          acting++;
           yes.then((ok) => (ok ? act(action, data, sent) : false)).then((done) => {
+            acting--;
             if (done === true) return;
             frame?.post({ t: "idle", n: sent.n, ...(typeof done === "string" ? { error: done } : {}) });
             // A render that waited for this answer.
@@ -415,7 +419,10 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
           frame?.el.focus({ preventScroll: true });
           frame?.post({ t: "focus-form" });
         },
-        undrawn: () => { undrawn = recordsMoved = true; },
+        undrawn: () => {
+          undrawn = recordsMoved = true;
+          if (!acting && !formWaits()) loadDropped();
+        },
         unsaved: (dirty, editing) => {
           // An update draws the view again, so it also waits while an emptied
           // form is in use.
@@ -462,7 +469,8 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
     undrawn = false;
     posted = { path: framePath(), tabs: view ? listTabs(markup, framePath()) : [] };
     const list = view && (posted.tabs.length || isList(posted.path));
-    ensureFrame(h).post({ t: "render", html: list ? underTabs(markup, posted.path, view.listing.form?.path) : markup, path: posted.path });
+    const to = ensureFrame(h);
+    to.post({ t: "render", told: link!.told(), html: list ? underTabs(markup, posted.path, view.listing.form?.path) : markup, path: posted.path });
     setSlots({ path: framePath(), list: slotsOf(markup) });
   }
   createEffect(on([html, listed], ([markup, view]) => post(markup, view)));

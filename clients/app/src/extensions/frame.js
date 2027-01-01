@@ -1215,10 +1215,17 @@ export function runFrame(root, port, keys, own) {
   var markChanged = (form) => {
     if (!form || !form.hasAttribute("data-guard") || changed.has(form)) return;
     changed.add(form);
+    var before = told;
     report();
+    if (told > before) tickTold = told;
   };
   var changedForms = () => [...root.querySelectorAll("form[data-guard]")].filter((f) => changed.has(f));
   var changedForm = () => changedForms()[0] || null;
+  // Numbers what the app has to know before its next render. Each render carries
+  // the last number that had reached the app; one sent before `tickTold` would
+  // undo a tick.
+  var told = 0;
+  var tickTold = 0;
   // Sends an action under its own number, which the app's "idle" or "done"
   // for it carries back.
   var acts = 0;
@@ -1226,10 +1233,10 @@ export function runFrame(root, port, keys, own) {
   // still held: that render is the answer, with what was sent and any errors.
   var answers = false;
   var act = (m) => {
+    if (releasing !== null && (m.form || m.inside) && !m.quiet) answers = true;
+    port.post({ t: "act", n: ++acts, told: ++told, ...m });
     // Older than the action, whose answer draws the page.
     if (held) dropHeld();
-    if (releasing !== null && (m.form || m.inside) && !m.quiet) answers = true;
-    port.post({ t: "act", n: ++acts, ...m });
     return acts;
   };
   // For an action's `inside`: `el` is in the only form with changes. Left out
@@ -1283,7 +1290,7 @@ export function runFrame(root, port, keys, own) {
     var state = `${open}:${dirty}:${editing}`;
     if (state === lastState) return;
     lastState = state;
-    port.post({ t: "state", open, dirty, editing });
+    port.post({ t: "state", open, dirty, editing, told: ++told });
     if (held && !open && !pointerDown && !composing) release();
   };
   root.addEventListener("focusin", report);
@@ -1683,6 +1690,8 @@ export function runFrame(root, port, keys, own) {
   function draw(m) {
     var path = typeof m.path === "string" ? m.path : null;
     var samePage = path === shownPath;
+    // The answer to a form that was sent always shows.
+    if (samePage && !submitted && m.told < tickTold) { dropHeld(); return; }
     // A form open in a menu would close and lose what was ticked, so only the
     // answer to it is drawn before it closes.
     var menuForm = !submitted && root.querySelector("details.ext-more[open] > .ext-more-items > form");
@@ -1882,6 +1891,7 @@ export function runFrame(root, port, keys, own) {
     var data = { value: input.type === "checkbox" ? input.checked : input.value };
     if (input.dataset.value != null) data.item = input.dataset.value;
     act({ action: input.dataset.action, data, inside: inChanged(input) });
+    tickTold = told;
     sendSearch();
   });
   root.addEventListener("submit", (e) => {

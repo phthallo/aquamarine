@@ -4842,7 +4842,11 @@ describe("extension tabs", () => {
           if (name === "order") steps = data.order;
         } });
     `);
-    host.makeFrame = inlineFrame;
+    let late: (() => void)[] | null = null;
+    host.makeFrame = (kind) => {
+      const frame = inlineFrame(kind), { post } = frame;
+      return { ...frame, post: (m) => void (late ? late.push(() => post(m)) : post(m)) };
+    };
     let held: Promise<void> = Promise.resolve();
     const run = host.viewAction.bind(host);
     const acted = vi.spyOn(host, "viewAction").mockImplementation(async (...args) => { const next = await run(...args); await held; return next; });
@@ -4858,6 +4862,8 @@ describe("extension tabs", () => {
       state: () => screen.el.querySelector(".state")?.textContent,
       calls: () => acted.mock.calls.map((c) => [c[2], (c[3] as { value?: string }).value]),
       saved: () => acted.mock.calls.filter((c) => c[2] === "next").map((c) => (c[3] as { next: string }).next),
+      // What the app sends the frame arrives once the function it returns is called.
+      delay: () => { const sent: (() => void)[] = late = []; return () => { late = null; for (const post of sent) post(); }; },
       hold: () => { let end = () => {}; held = new Promise((r) => { end = r; }); return end; },
       // Leaves the field too, as a render gives back the text of the one in use.
       type: (name: string, value: string) => { field(name).focus(); field(name).value = value; field(name).dispatchEvent(new Event("input", { bubbles: true })); field(name).blur(); },
@@ -4970,6 +4976,19 @@ describe("extension tabs", () => {
     const view = await anaView();
     await pressDuringDraw(view, view.screen.el.querySelector<HTMLElement>('button[data-action="fail"]')!);
     expect([view.state(), view.screen.el.querySelector(".ext-view-body > .ext-error")?.textContent]).toEqual(["book+scarf true Call one+two", "The server is busy. Try again."]);
+  });
+
+  it("keeps a box ticked when a render sent before the tick arrives after it, and draws once the form is put back", async () => {
+    const view = await anaView();
+    const arrive = view.delay();
+    await view.press("star");
+    view.field("yearly").click();
+    arrive();
+    await view.settled();
+    expect(view.field("yearly").checked).toBe(true);
+
+    view.field("yearly").click();
+    await vi.waitFor(() => expect(view.state()).toBe("book+scarf true Call one+two"));
   });
 
   it("ends a field's save when a form is changed or a button is pressed during it, and when the view draws the same page", async () => {
