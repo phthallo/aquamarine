@@ -62,7 +62,6 @@
 .routine-widget .routine-tl .tl-title { cursor: inherit; }
 .routine-widget .routine-tl .tl-title:hover { text-decoration: none; }
 .routine-widget { container-type: inline-size; }
-.routine-widget > :is(.routine-open, .routine-foot) { max-width: 560px; }
 @container (max-width: 260px) {
   .routine-widget .routine-tl { --tl-time: 0px; }
   .routine-widget .routine-tl time { visibility: hidden; overflow: hidden; }
@@ -80,16 +79,14 @@
 [data-tile="compact"] > .widget-body .prose h2 { font-size: var(--note-text); }
 [data-tile="compact"] > .widget-body .prose h3 { font-size: var(--text-sm); }
 /* Task list: under a heading per day in a full tile; the detailed list's groups as columns. */
-.simple-tasks.grouped { max-width: 720px; }
 .simple-tasks.grouped section + section { margin-top: 12px; }
 .simple-tasks.grouped .widget-heading { margin: 0 0 2px; }
 /* Task widget: the title as heading, its date and tags, then notes and subtasks. */
 .task-widget { display: flex; flex-direction: column; gap: 8px; }
 .task-widget .task-head { display: flex; gap: 10px; align-items: flex-start; }
 .task-widget .task-head .check-btn { margin-top: 1px; }
-.task-widget .task-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-md); font-weight: 500; color: var(--ink); text-align: left; overflow-wrap: break-word; cursor: pointer; }
+.task-widget .task-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-base); font-weight: 600; color: var(--ink); text-align: left; overflow-wrap: break-word; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { .task-widget .task-title:hover { text-decoration: underline; } }
-[data-tile="full"] > .task-widget .task-title { font-size: var(--text-lg); }
 .task-widget :is(.task-source, .task-meta, .task-notes, .task-subtasks) { margin: 0 0 0 30px; }
 .task-widget .task-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--ink-2); font-size: var(--text-xs); }
 .task-widget .task-notes { color: var(--ink-2); }
