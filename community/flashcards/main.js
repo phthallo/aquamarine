@@ -303,7 +303,7 @@ async function reviewPage(base, revealed) {
   const q = queue(shownCards);
   const home = course ? { label: course.data.name, go: `${STUDY}/${id}` } : { label: courses ? "Study" : "Flashcards", go: "" };
   const back = aquamarine.ui.back(home);
-  if (!q.length) return html`${back}<header><h1>Review</h1></header>${aquamarine.ui.empty("Nothing due", course ? { label: `Back to ${course.data.name}`, go: home.go } : { label: "Back to decks", go: "" })}`;
+  if (!q.length) return html`${back}<header><h1>Review</h1></header>${aquamarine.ui.empty("Nothing due")}`;
   const card = q.find((r) => r.id === revealed) || q[0];
   const { front, back: answer } = sides(card.data);
   const shown = revealed === card.id;
