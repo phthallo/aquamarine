@@ -11,7 +11,7 @@ import { COARSE, NARROW, useMedia } from "~/ui/responsive";
 import { Tabs } from "~/ui/tabs";
 import { WhoPicture } from "~/ui/who";
 import { channelPanel } from "../channel_panel";
-import { channelsOf, GENERAL, MAX_CHARS, placeFor, subagentAt, type Author, type Brief, type Channel, type Channels, type Left, type Mentionable, type Message, type MessageTask, type People, type Question, type Row, type Unsent, type Waiting } from "../channels";
+import { channelsOf, GENERAL, MAX_CHARS, placeFor, subagentAt, type Author, type Brief, type Channel, type Channels, type Left, type Mentionable, type Message, type MessageTask, type People, type Question, type Quote, type Row, type Unsent, type Waiting } from "../channels";
 import { timeOf, watchClaims } from "../claims";
 import { followBottom } from "../follow_bottom";
 import { dayLabel } from "../format";
@@ -36,6 +36,7 @@ import { DecidedInChannel, PlanView, WaitingCard } from "./channel_cards";
 import type { AccessAnswered, AccessCard as Card } from "../access_words";
 import AccessCard, { AccessDone } from "./access_card";
 import { AgentsButton, AgentsLine } from "./channel_agents";
+import { QuoteBar } from "./channel_quote";
 import { SinceYouLeft } from "./channel_left";
 import { LoadState } from "./load_state";
 import type { Nav } from "./shell";
@@ -279,7 +280,7 @@ function ChannelView(props: { store: Store; nav: Nav; channels: Channels; id: st
         <div class="channel-panel" {...(project() && { role: "tabpanel", id: "channel-panel", "aria-labelledby": `channel-${board() ? "board" : "chat"}` })}>
           <Show when={board()} fallback={
             <Show when={props.channel.on} fallback={off()}>
-              <Talk store={props.store} nav={props.nav} channels={props.channels} channel={props.id} thread={null} open={thread()} onThread={openThread} onTask={props.channel.read_only ? undefined : makeTask} onConnect={props.channel.read_only ? undefined : connect} />
+              <Talk store={props.store} nav={props.nav} channels={props.channels} channel={props.id} thread={null} quotes={!props.channel.read_only} open={thread()} onThread={openThread} onTask={props.channel.read_only ? undefined : makeTask} onConnect={props.channel.read_only ? undefined : connect} />
               <AskedAbove store={props.store} channels={props.channels} channel={props.id} onThread={openThread} onShown={setAbove} />
               <p class="channel-waiting"><Show when={!props.channel.read_only && !store().offline && people()}>{(people) => <AgentsLine store={props.store} channels={props.channels} channel={props.channel} people={people()} />}</Show></p>
               <Write store={props.store} channels={props.channels} channel={props.channel} thread={null} mention={people()?.mention ?? []} above={above} />
@@ -321,7 +322,7 @@ function Thread(props: { store: Store; nav: Nav; channels: Channels; channel: Ch
       <Show when={task()}>{(task) => <TaskHead store={props.store} nav={props.nav} task={task()} known={known()} />}</Show>
       <Show when={props.channel.on && log.standing[0]()}>{(standing) => <WhereItStands standing={standing()} from={standingFrom(standing(), store())} />}</Show>
       <Show when={props.channel.on} fallback={<p class="channel-line">{props.channel.read_only ? ARCHIVED : "This channel is off."}</p>}>
-        <Talk store={props.store} nav={props.nav} channels={props.channels} channel={props.channel.id} thread={props.id} mark={props.mark} onAnswer={() => { if (!coarse()) el.querySelector("textarea")?.focus({ preventScroll: true }); }} />
+        <Talk store={props.store} nav={props.nav} channels={props.channels} channel={props.channel.id} thread={props.id} quotes={!props.channel.read_only && !deleted()} mark={props.mark} onAnswer={() => { if (!coarse()) el.querySelector("textarea")?.focus({ preventScroll: true }); }} />
         <Show when={!deleted()} fallback={<p class="channel-line">This task was deleted.</p>}>
           <Write store={props.store} channels={props.channels} channel={props.channel} thread={props.id} mention={props.mention} />
         </Show>
@@ -420,7 +421,7 @@ function TaskHead(props: { store: Store; nav: Nav; task: MessageTask; known: Tas
 }
 
 // The messages of a channel or a thread, the newest at the bottom.
-function Talk(props: { store: Store; nav: Nav; channels: Channels; channel: string; thread: string | null; open?: string | undefined; mark?: number | undefined; onThread?: (id: string, reply?: boolean) => void; onTask?: ((m: Message) => void) | undefined; onConnect?: (() => void) | undefined; onAnswer?: () => void }) {
+function Talk(props: { store: Store; nav: Nav; channels: Channels; channel: string; thread: string | null; quotes?: boolean; open?: string | undefined; mark?: number | undefined; onThread?: (id: string, reply?: boolean) => void; onTask?: ((m: Message) => void) | undefined; onConnect?: (() => void) | undefined; onAnswer?: () => void }) {
   const store = useStore(props.store);
   const log = props.channels.log(props.channel, props.thread);
   const rows = createMemo(() => log.rows[0]().filter((row) => !props.channels.undone(row.message[0]())), [], { equals: (a, b) => a.length === b.length && a.every((row, i) => row === b[i]) });
@@ -433,6 +434,13 @@ function Talk(props: { store: Store; nav: Nav; channels: Channels; channel: stri
   const reply = (question: Question) => {
     props.channels.replying[1](question);
     if (props.onThread) props.onThread(question.thread ?? question.id, true);
+    else props.onAnswer?.();
+  };
+  const quote = (id: string, text: string) => {
+    const message = log.rows[0]().find((row) => row.id === id)?.message[0]();
+    if (!message) return;
+    props.channels.quote(props.channel, threadOf(message), { message: id, text, name: message.author.name });
+    if (props.onThread) props.onThread(threadOf(message), true);
     else props.onAnswer?.();
   };
   let list!: HTMLDivElement;
@@ -694,6 +702,7 @@ function Talk(props: { store: Store; nav: Nav; channels: Channels; channel: stri
           <For each={unsent()}>{(one) => <UnsentView store={props.store} one={one} retry={() => void props.channels.send(props.channel, props.thread, one)} discard={() => props.channels.discard(props.channel, props.thread, one)} />}</For>
         </Show>
       </div>
+      <Show when={props.quotes && !store().offline}><QuoteBar log={() => list} onQuote={quote} /></Show>
       <Show when={missed() || unseen() || log.gap[0]()}><Button size="sm" variant="outline" class="channel-newer" onClick={() => void newest()}><ArrowDown aria-hidden="true" />New messages</Button></Show>
     </div>
   );
@@ -715,7 +724,7 @@ function MessageView(props: { store: Store; channels: Channels; onReply: (questi
     return task?.status ? COLUMNS[columnOf({ status: task.status, ...(task.board_column != null && { board_column: task.board_column }) })] : null;
   };
   return (
-    <article class="message" data-message={props.message.id} data-open={props.open ? "" : undefined}>
+    <article class="message" data-message={props.message.id} data-agent={author().kind === "agent" ? "" : undefined} data-open={props.open ? "" : undefined}>
       <WhoPicture name={author().name} agent={author().kind === "agent"} />
       <div class="message-main">
         <header>
@@ -735,6 +744,7 @@ function MessageView(props: { store: Store; channels: Channels; onReply: (questi
           </Show>
         </header>
         <Show when={props.to && props.message.subagent && !props.message.subagent.answers && props.message.subagent}>{(to) => <p class="message-to">To {to().name}, run by {to().agent}</p>}</Show>
+        <Show when={props.message.quote}>{(quote) => <QuoteView quote={quote()} />}</Show>
         <Show when={question()} fallback={
           <Show when={props.message.brief} fallback={
             // A choice is the asking agent's words, so it is only text.
@@ -761,6 +771,11 @@ function MessageView(props: { store: Store; channels: Channels; onReply: (questi
   );
 }
 
+// An agent's words that the message is about.
+const QuoteView = (props: { quote: Quote }) => (
+  <div class="message-text prose"><blockquote><span class="sr-only">{props.quote.name} wrote: </span>{props.quote.text}</blockquote></div>
+);
+
 // What an agent was given to do, as plain text: the chat has the goal, the task's
 // thread all of it. A member gives only the goal.
 function BriefView(props: { brief: Brief; short: boolean }) {
@@ -784,6 +799,7 @@ function UnsentView(props: { store: Store; one: Unsent; retry: () => void; disca
       <WhoPicture name={name()} agent={false} />
       <div class="message-main">
         <header><b>{name()}</b></header>
+        <Show when={props.one.quote}>{(quote) => <QuoteView quote={quote()} />}</Show>
         <Text text={props.one.text} names={[]} />
         <Show when={props.one.error[0]()}>{(why) => (
           <div class="draft-error" role="alert">
@@ -901,6 +917,7 @@ function Write(props: { store: Store; channels: Channels; channel: Channel; thre
     const question = id ? props.channels.question(id) : undefined;
     return question?.channel === props.channel.id && (question.thread ?? question.id) === props.thread ? question : undefined;
   };
+  const quote = () => (props.thread && !props.to && !answering() ? channels.quoted(props.channel.id, props.thread) : undefined);
   createEffect(() => {
     const question = answering();
     if (question && question.state !== "waiting" && !untrack(draft[0]).trim()) props.channels.replying[1](null);
@@ -933,12 +950,15 @@ function Write(props: { store: Store; channels: Channels; channel: Channel; thre
     if (one) return answerIt(one, text);
     const question = answering();
     if (question) return props.channels.answer(question, { text });
-    props.channels.post(props.channel.id, props.thread, text);
+    const about = quote();
+    props.channels.post(props.channel.id, props.thread, text, undefined, about);
+    if (about) channels.quote(props.channel.id, props.thread!, null);
   };
   const label = () => (props.to ? `Message ${props.to}` : above() ?`Reply to ${above()!.agent}` : answering() ? "Answer" : props.thread ? "Reply" : "Message");
   const stop = () => {
     const q = above();
     if (q) asMessage(q);
+    else if (quote()) channels.quote(props.channel.id, props.thread!, null);
     else channels.replying[1](null);
     input.focus();
   };
@@ -947,8 +967,9 @@ function Write(props: { store: Store; channels: Channels; channel: Channel; thre
       <fieldset class="channel-write" data-bottom-chrome disabled={store().offline || !!props.closed}>
         <Composer placeholder={label()} label={above() ? `${label()}: ${above()!.text}` : props.thread ? label() : `Message ${nameOf(store(), props.channel)}`} text={text()} onStart={start} onSend={send as (text: string) => Promise<boolean>} onChange={changed}
           ref={(el) => { input = el; el.addEventListener("keydown", keys); el.addEventListener("blur", () => setTyped(null)); }}
-          onEscape={(answering() ?? above()) && stop}
-          context={context(store().offline, count(), props.closed) ??((answering() ?? above()) && <><p><Show when={above()} fallback={answering()?.text}>{(q) => <><span class="write-asked">{q().text}</span><Show when={q().state !== "waiting"}><span role="alert">{GONE}</span></Show></>}</Show></p><IconButton label="Stop answering" size="sm" onClick={stop}><X size={16} aria-hidden="true" /></IconButton></>)} />
+          onEscape={(answering() ?? above() ?? quote()) && stop}
+          context={context(store().offline, count(), props.closed) ??((answering() ?? above()) && <><p><Show when={above()} fallback={answering()?.text}>{(q) => <><span class="write-asked">{q().text}</span><Show when={q().state !== "waiting"}><span role="alert">{GONE}</span></Show></>}</Show></p><IconButton label="Stop answering" size="sm" onClick={stop}><X size={16} aria-hidden="true" /></IconButton></>)
+            ?? (quote() && <><p>“{quote()!.text}”</p><IconButton label="Remove quote" size="sm" onClick={stop}><X size={16} aria-hidden="true" /></IconButton></>)} />
       </fieldset>
       <Show when={choices().length}>
         <Portal>
