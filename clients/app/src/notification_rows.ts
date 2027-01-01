@@ -12,6 +12,7 @@ export interface Words { source: NoticeSource; name: string; result?: string; to
 const SENTENCES: [string, RegExp, (m: RegExpMatchArray) => Omit<Words, "source" | "name">][] = [
   ["workflow_review", /^(.+) has (\d+) changes? to review$/, (m) => ({ result: `${m[2]} to review`, tone: "review" })],
   ["workflow_review", /^(.+) has nothing left to review$/, () => ({ result: "Nothing to review", tone: "quiet" })],
+  ["workflow_review", /^(.+) has (\d+) changes? that failed$/, (m) => ({ result: `${m[2]} failed`, tone: "failed" })],
   ["workflow_failed", /^(.+) failed$/, () => ({ result: "Failed", tone: "failed" })],
   ["workflow_failed", /^(.+) didn't run$/, () => ({ result: "Didn't run", tone: "failed" })],
   ["workflow_paused", /^(.+) was paused after \d+ failures$/, () => ({ result: "Paused", tone: "failed" })],

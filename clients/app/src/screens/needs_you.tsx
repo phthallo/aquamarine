@@ -357,7 +357,9 @@ function Waiting(props: NeedsProps) {
     const undone = await bulkWithUndo(props.store, key, actions, verb);
     if (undone === false || props.store.stale(generation)) return false;
     const failed = props.store.ai.bulks.get(key)?.failed ?? [];
-    if (failed.length) notice({ kind: "failed", text: failed[0].error });
+    // A change that the server took and couldn't make leaves the list too.
+    const unmade = verb === "apply" ? actions.map((a) => props.store.ai.latest(a)).find((a) => a.status === "failed") : undefined;
+    if (failed.length || unmade) notice({ kind: "failed", text: failed[0]?.error ?? unmade!.error ?? "That didn't work." });
     return failed.length === 0;
   };
   const accept = async (key: string, actions: AiAction[]) => {
