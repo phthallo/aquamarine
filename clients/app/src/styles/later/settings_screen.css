@@ -37,13 +37,12 @@
   /* In the group's padding, so tabs that wrap line up under the first tab rather than the heading. */
   .settings-tab-heading { width: 96px; margin-left: -96px; padding: 0; }
 }
-/* The section list and back link that replace the tabs on phones and in compact tiles. */
+/* The section list and back button that replace the tabs on phones and in compact tiles. */
 .settings .settings-list { position: static; display: flex; flex-flow: column nowrap; gap: 24px; }
 .settings-list li + li { border-top: 1px solid var(--line); }
-.page > header.settings-section-head { flex-direction: column; align-items: flex-start; gap: 4px; }
-.settings-back { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin-left: -10px; padding: 0 10px 0 4px; border-radius: var(--radius); color: var(--accent-text); font-size: var(--text-base); text-decoration: none; }
-@media (hover: hover) and (pointer: fine) { .settings-back:hover { background: var(--state-hover); } }
-.settings-back:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.page > header.settings-section-head { align-items: center; justify-content: flex-start; gap: 4px; }
+.settings-section-head > .settings-title-row { flex: 1; min-width: 0; }
+.settings-back { margin-left: -8px; }
 .failure-log { list-style: none; margin: 8px 0 0; padding: 0; font-family: var(--font-mono); font-size: var(--text-xs); color: var(--ink-2); max-height: 320px; overflow: auto; overflow-wrap: anywhere; }
 .failure-log li { padding: 2px 0; }
 .failure-log .at, .failure-log .id { color: var(--ink-3); }

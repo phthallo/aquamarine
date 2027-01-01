@@ -88,7 +88,7 @@ A small list of kinds opens where the user points: Text, Note, Task, Project, Pe
 - With cards or arrows selected, Shift+F10 opens their own menu.
 - Text goes exactly where asked from a double-click or a right-click. Any other card that would cover one there moves the shortest way that clears it, 12 px off.
 - Link opens a field for an address, "Paste an address". Enter or "Add <host>" adds the card. An address typed without `https://` gets it. Anything else says "Not a web address".
-- Every other kind but Text opens a search held to that kind, at the same place. Before anything is typed it lists the notes last edited, the open tasks by due date, the projects, the people by name, or the events from today on. "Search every kind" lists the notes and tasks opened lately, and also finds routines and other extensions' records. Arrow keys and Enter pick; Backspace in the empty field, or Back to kinds, returns to the list; Escape closes it.
+- Every other kind but Text opens a search held to that kind, at the same place. Before anything is typed it lists the notes last edited, the open tasks by due date, the projects, the people by name, or the events from today on. "Search every kind" lists the notes and tasks opened lately, and also finds routines and other extensions' records. Arrow keys and Enter pick; Backspace in the empty field, or Back, returns to the list; Escape closes it.
 - On a phone the list is a sheet along the bottom, with Paste, and the rest of the canvas menu under More. The search is the palette's dialog.
 - Adding a card is one change that Ctrl+Z undoes.
 - A read-only canvas has no kinds: a right-click shows Select all and Zoom to fit.
