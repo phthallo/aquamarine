@@ -446,6 +446,7 @@ describe("a day on a line", () => {
     expect(makes(["call the landlord on friday. "])).toBe("task");
     expect(makes(["I need to renew the lease on friday. "])).toBe("task");
     expect(makes(["The landlord comes on friday. "])).toBe("event");
+    expect(makes(["Every team demos something on friday morning. "])).toBe("event");
     expect(makes(["Dentist on friday. "])).toBe("event");
     // A plan on a day without words of an errand is a task, less sure.
     expect(makes(["before the move i need to:", "landlord on friday. "], true)).toBe("task");

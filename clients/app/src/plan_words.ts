@@ -3,7 +3,7 @@
 
 // Appointments and occasions, which are events on their day even without a
 // time.
-export const OCCASION = /\b(?:appts?|appointments?|dentist|doctors?|dr|gp|vet|physio|therapy|therapist|haircut|class|classes|lecture|seminar|lesson|tutorial|flight|exam|exams|midterm|quiz|party|bday|birthday|wedding|funeral|housewarming|reservation|dinner|concert|gig|conf|conference|offsite|retreat|interview|gym|yoga|rehearsal|standup|stand-up|webinar|visit|visiting|trip|holiday|vacation)\b/i;
+export const OCCASION = /\b(?:appts?|appointments?|dentist|doctors?|dr|gp|vet|physio|therapy|therapist|haircut|class|classes|lecture|seminar|lesson|tutorial|flight|exam|exams|midterm|quiz|party|bday|birthday|wedding|funeral|housewarming|reservation|dinner|concert|gig|conf|conference|hackathon|offsite|retreat|interview|gym|yoga|rehearsal|standup|stand-up|webinar|visit|visiting|trip|holiday|vacation)\b/i;
 
 export const INTENT = /\b(?:needs?\s+(?:to|2)|gotta|have\s+(?:to|2)|has\s+to|must|should|dont\s+forget|do\s+not\s+forget|remember\s+to|pls|plz|please|todo|tbd|asap|due)\b/;
 // "you must be joking", "should have called", "i have to say".
