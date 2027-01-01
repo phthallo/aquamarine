@@ -362,6 +362,26 @@ describe("attachments", () => {
     expect(doc.text).toBe("");
   });
 
+  it("deletes a file from the server when it is discarded after its answer was lost, also while it waits again", async () => {
+    const { srv, attachments } = setUp();
+    srv.loseAnswers(true);
+    const [failed, waiting] = ["a.png", "b.png"].map((name) => attachments.add(png(name), note().edit, null, { inTurn: true }));
+    await vi.waitFor(() => expect(attachments.uploads.every((u) => u.error != null)).toBe(true));
+    expect(srv.rows).toHaveLength(2);
+    const answer = srv.holdAnswers();
+    attachments.add(png("c.png"), note().edit, null, { inTurn: true });
+    attachments.retry(waiting.id);
+    expect(waiting.waiting).toBe(true);
+    attachments.discard(waiting.id);
+    attachments.discard(failed.id);
+    await vi.waitFor(() => expect(srv.rows.map((r) => r.name)).toEqual(["c.png"]));
+    srv.loseAnswers(false);
+    answer();
+    // Undo sends it under another id, which the delete doesn't reach.
+    attachments.restart(failed);
+    await vi.waitFor(() => expect(srv.rows.map((r) => r.name)).toEqual(["c.png", "a.png"]));
+  });
+
   it("keeps the file key the server stored when a sealed upload is tried again after a lost answer", async () => {
     const { srv, attachments } = setUp(sealedKeys());
     srv.loseAnswers(true);
