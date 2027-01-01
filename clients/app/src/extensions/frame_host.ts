@@ -58,6 +58,9 @@ const FRAME_CSS: Record<FrameKind, string> = {
   card: `${GROWS} body > .widget-body { padding: 0; overflow: visible; }`
 };
 
+// Without the wait for a double tap, a tap's click comes at once.
+const TAPS = "html { touch-action: manipulation; }";
+
 // The size attributes of the tile holding `el` (see ui/responsive.ts), for
 // the frame's stylesheet, which cannot see the app's elements.
 // `phone` mirrors the root's data-phone, read from the query itself so that
@@ -111,7 +114,7 @@ function appStylesheet() {
 function styleMessage(kind: FrameKind, ownCss: string) {
   if (!look) return null;
   const plain = typeof globalThis.CSS?.supports === "function" && !CSS.supports(COLOR_MIX) ? withoutColorMix : (css: string) => css;
-  return { t: "style", dataset: look.dataset, sheets: [appStylesheet(), ...(ownCss ? [plain(ownCss)] : []), ...look.sheets.map(plain), FRAME_CSS[kind]], own: !!ownCss, rows: plain(suggestCss + factsCss) };
+  return { t: "style", dataset: look.dataset, sheets: [appStylesheet(), ...(ownCss ? [plain(ownCss)] : []), ...look.sheets.map(plain), TAPS + FRAME_CSS[kind]], own: !!ownCss, rows: plain(suggestCss + factsCss) };
 }
 
 // After an extension's `ui.style` sheet changes.
