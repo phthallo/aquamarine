@@ -102,7 +102,8 @@ export function NoteFind(props: { finder: Finder | null; prose: HTMLElement | nu
     const box = scroller();
     const over = card.getBoundingClientRect();
     const top = visibleTop();
-    const bottom = Math.min(box.getBoundingClientRect().bottom, phone() ? over.top : innerHeight) - GAP;
+    // The lines under the end of a page are there but hidden (ui/pager.tsx).
+    const bottom = Math.min(box.getBoundingClientRect().bottom - Number(box instanceof HTMLElement && box.dataset.paged || 0), phone() ? over.top : innerHeight) - GAP;
     const covered = (m: DOMRect) => !phone() && m.right > over.left - GAP && m.left < over.right + GAP && m.top < over.bottom + GAP && m.bottom > over.top - GAP;
     if (at.top >= top + GAP && at.bottom <= bottom && !covered(at)) return;
     // Where the card stays once the note is scrolled under it.

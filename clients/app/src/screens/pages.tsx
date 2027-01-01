@@ -40,6 +40,7 @@ import { PathLine } from "./path_crumbs";
 import { notesView, saveNotesView, type NotesView } from "../notes_view";
 import { WidgetMenu } from "./widgets";
 import { einkOn, onDisplayChange } from "../eink";
+import { PanePageBar } from "~/ui/pane_page_bar";
 import { properties, setProperties, outline, characterCount, wordCount, withoutFrontmatter, propertyFields } from "../markdown";
 import { render } from "../markdown_render";
 import { LIST_MARK, listBlocks, listText, markedLists } from "../live_list";
@@ -1282,6 +1283,7 @@ function PageEditor(props: PageViewProps) {
         <span>{wordCount(body())} {wordCount(body()) === 1 ? "word" : "words"}</span>
         <span>{characters()} {characters() === 1 ? "character" : "characters"}</span>
       </footer>
+      <PanePageBar from={headEl} pane=".main, .widget-body" />
       </>
     );
   }

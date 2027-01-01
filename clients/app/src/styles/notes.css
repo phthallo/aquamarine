@@ -31,6 +31,8 @@
    its own line, and nothing in the pane lies over the text. */
 [data-paged] { overflow-anchor: none; }
 [data-paged]::after { content: ""; display: block; flex: none; height: var(--page-room, 0px); }
+[data-paged] .doc .doc-status { position: static; }
+[data-paged] .rich-host.docked { padding-bottom: 0; }
 /* A sheet or dialog over the page: the page can't be turned under it. */
 .app:has(> .today-tray.docked) .scroll-page-bar { display: none; }
 body:has(.app > .today-tray.docked, [role="alertdialog"], [role="dialog"]:not([data-popover-content])) .app .page-bar { visibility: hidden; }
