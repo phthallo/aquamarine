@@ -1,7 +1,0 @@
-@media (hover: hover) and (pointer: fine) {
-  :is(details.ext-more > summary.ext-more-button, :is([data-tile="compact"] .ext-adaptive[data-icon-only], [data-tile="medium"] .ext-adaptive[data-icon-only="medium"]):is(.btn, .btn-danger):not([aria-pressed="true"])):hover { background: var(--state-hover); color: var(--ink); filter: none; }
-}
-
-/* A screen's heading takes focus after a change of screen (focus_return.ts). */
-main h1[tabindex="-1"]:focus { outline: none; }
-

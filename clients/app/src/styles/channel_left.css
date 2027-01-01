@@ -1,9 +1,0 @@
-/* Since you left (screens/channel_left.tsx): its text is under the messages' text. */
-.channel-left { flex: none; min-width: 0; padding: 8px 12px 8px 60px; font-size: var(--text-sm); line-height: var(--text-line); color: var(--ink-3); }
-.channel-left > :is(p, ul) { margin: 0; padding: 0; list-style: none; }
-.channel-left > ul > li { display: flex; }
-.channel-left .link { min-width: 0; max-width: 100%; margin-left: -1px; font-weight: inherit; }
-/* A question waits for the member. */
-.channel-left [data-kind="asked"] .link { color: var(--ink); font-weight: 500; }
-.channel-left .link > span { overflow: hidden; text-overflow: ellipsis; }
-@media (pointer: coarse) { .channel-left .link { min-height: 44px; } }
