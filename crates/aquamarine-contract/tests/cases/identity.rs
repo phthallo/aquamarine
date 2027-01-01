@@ -1060,8 +1060,9 @@ fn delete_undone(env: &Env) -> Outcome {
             return Err("a deleted person is still given out".into());
         }
     }
+    // With the space, since base64 ciphertext can contain "Ana" by chance.
     let readable: i64 = env.scalar(sqlx::query_scalar(
-        "SELECT count(*) FROM deleted_merges d WHERE to_jsonb(d)::text ~ 'Ana|Baker'",
+        "SELECT count(*) FROM deleted_merges d WHERE to_jsonb(d)::text ~ 'Ana |Baker'",
     ))?;
     expect("rows with a name", json!(readable), json!(0))?;
     // The app deletes the photo of a deleted person after two minutes.
