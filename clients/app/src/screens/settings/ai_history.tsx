@@ -94,10 +94,8 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
     const counts = c.outcomes ?? {};
     const made = counts.applied ?? 0;
     return [
-      fmtTime(c.created_at, props.store.timeFormat),
-      c.runs > 1 && `${c.runs} messages`,
+      counts.proposed && `${counts.proposed} to review`,
       made > 0 && `${made} ${made === 1 ? "change" : "changes"} made`,
-      counts.proposed && `${counts.proposed} waiting`,
       counts.failed && `${counts.failed} ${counts.failed === 1 ? "change" : "changes"} failed`,
       counts.undone && `${counts.undone} undone`,
       counts.rejected && `${counts.rejected} dismissed`,
@@ -122,7 +120,8 @@ export function AiHistory(props: { store: Store; run?: string | undefined }) {
             <div class="history-row">
               <button type="button" class="history-open" aria-expanded={open() === c.id} onClick={() => toggle(c)}>
                 <span class="history-prompt">{c.prompt}</span>
-                <span class="hint"><Facts of={facts(c)} /></span>
+                <span class="hint history-time">{fmtTime(c.created_at, props.store.timeFormat)}</span>
+                <Show when={facts(c).some(Boolean)}><span class="hint" data-asks={c.outcomes?.proposed ? "" : undefined}><Facts of={facts(c)} /></span></Show>
                 <Show when={c.failed}><span class="history-failed">Failed</span></Show>
               </button>
               <MoreMenu label="Conversation actions" actions={[{ label: "Delete", run: () => remove(c) }]} />
