@@ -1640,7 +1640,9 @@ fn asks(text: &str, words: &[Word]) -> bool {
         ["explain", _, .., "to", "me"] => true,
         ["explain", first, _, ..] if QUESTION.contains(first) => !to_someone(),
         ["explain", first, ..] if THESE.contains(first) => !to_someone(),
-        ["tell" | "show", "me", first, _, _, ..] => QUESTION.contains(first),
+        ["tell" | "show", "me", first, _, _, ..] if QUESTION.contains(first) => true,
+        ["show", "me", "step", "by", "step", "how", _, ..]
+        | ["explain", "step", "by", "step", "how", _, ..] => true,
         ["give", "me", "a" | "an", what, "of", _, ..] => {
             ["summary", "overview", "recap", "list"].contains(what)
         }

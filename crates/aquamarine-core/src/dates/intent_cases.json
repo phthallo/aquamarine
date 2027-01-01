@@ -989,6 +989,13 @@
       ]
     },
     {
+      "text": "show me step by step how a pump works",
+      "readings": [
+        {"score": 80, "kind": "ask"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "show me step by step how a pump works", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+      ]
+    },
+    {
       "text": "show me how the budget changed",
       "readings": [
         {"score": 80, "kind": "ask"},
