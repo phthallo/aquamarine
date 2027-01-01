@@ -47,10 +47,6 @@
 .image-menu .btn-quiet { height: calc(28px * var(--text-scale)); padding: 0 8px; font-size: var(--text-sm); }
 @media (pointer: coarse) { .image-menu :is(.icon-btn, .btn-quiet) { min-width: 44px; height: 44px; } }
 .linked-chips .chip.project .dot { background: var(--c); }
-/* A record's linked page */
-.page-link { display: flex; gap: 6px; align-items: center; min-width: 0; }
-.page-link select { flex: 1; min-width: 0; }
-.routine-editor .step .page-link { grid-column: 2 / -1; }
 /* Records that link to a page */
 /* Also in a canvas's Linked popover, which is outside .doc. */
 /* Set apart from the text by space, as the reader's Linked from is. */

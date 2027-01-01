@@ -105,6 +105,21 @@
 .routine-editor .steps { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .routine-editor .step { display: grid; grid-template-columns: calc(52px * var(--text-scale)) 1fr calc(76px * var(--text-scale)) auto auto auto auto; gap: 6px; align-items: center; width: 100%; }
 .routine-editor .step .check { white-space: nowrap; }
+.routine-editor .step .page-link { grid-column: 2 / -1; }
+/* A record's linked page */
+.page-link { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.page-link select { flex: 1; min-width: 0; }
+/* Two rows a step: the name with Remove, then the minutes, Optional and the arrows. */
+@media (max-width: 559.98px) {
+  .routine-editor .step { grid-template-columns: calc(52px * var(--text-scale)) calc(76px * var(--text-scale)) minmax(0, 1fr) auto auto; }
+  .routine-editor .step + .step { margin-top: 12px; }
+  .routine-editor .step > :nth-child(2) { grid-column: 2 / 5; }
+  .routine-editor .step > :nth-child(3) { grid-area: 2 / 2; }
+  .routine-editor .step > :nth-child(4) { grid-area: 2 / 3; }
+  .routine-editor .step > :nth-child(5) { grid-area: 2 / 4; }
+  .routine-editor .step > :nth-child(6) { grid-area: 2 / 5; }
+  .routine-editor .step > :nth-child(7) { grid-area: 1 / 5; }
+}
 
 /* Tag screen */
 .project-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
