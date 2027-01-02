@@ -32,6 +32,9 @@ pub const CASES: &[Case] = &[
     case("moved-dates/other-date-cancelled", cancelled),
     case("moved-dates/decided-twice-at-once", at_once),
     case("moved-dates/counted-once", counted_once),
+    case("moved-dates/undone-in-either-order", undone_in_order),
+    case("moved-dates/restored-and-moved", restored_and_moved),
+    case("moved-dates/series-changed-since", series_changed),
 ];
 
 const TITLE: &str = "Toy library swap";
@@ -430,9 +433,17 @@ fn two_dates(env: &Env) -> Outcome {
     )
 }
 
-/// On Auto each half is saved at once, as a change of its own.
+/// On Auto each half is saved at once. The lists then show the two as one, whose
+/// Undo takes back both, or only the skipped date once the new event was edited.
 fn auto(env: &Env) -> Outcome {
-    for skip_first in [true, false] {
+    for (skip_first, since) in [
+        (true, "nothing"),
+        (false, "nothing"),
+        (true, "new event edited"),
+        (true, "new event deleted"),
+        (false, "series renamed"),
+        (true, "series ended"),
+    ] {
         let ws = with_model(env)?;
         let (series, workflow) = quiet(env, &ws, "auto")?;
         let calls = halves(&series, "2027-01-16", "2027-01-18", skip_first);
@@ -443,16 +454,77 @@ fn auto(env: &Env) -> Outcome {
             call(env, &ws, &workflow, &calls[1])?.ok()
         })?;
         let both = json!([["2027-01-16"], ["2027-01-16"]]);
-        is(&calendar(&ws, &series)?, both, "saved")?;
+        is(&calendar(&ws, &series)?, both.clone(), "saved")?;
         let shown = actions(&ws, &run)?;
         let found: Vec<Value> = shown
             .iter()
-            .map(|a| json!([a["status"], a["moves"]]))
+            .map(|a| json!([a["status"], a["moves"]["from"], a["moves"]["to"]]))
             .collect();
-        let own = json!(["applied", null]);
-        is(&json!(found), json!([own, own]), "the changes")?;
+        let line = json!([["applied", "2027-01-16", "2027-01-18"]]);
+        is(&json!(found), line, "the changes")?;
+
+        let new = ws.get(&format!("/calendar_events?series_id={series}"))?;
+        let new = format!(
+            "/calendar_events/{}",
+            new.body[0]["id"].as_str().unwrap_or_default()
+        );
+        let changed = match since {
+            "new event edited" => ws.patch(&new, json!({ "location": "Hall" }))?.ok(),
+            "new event deleted" => ws.delete(&new)?.status(204),
+            "series renamed" => ws
+                .patch(
+                    &format!("/calendar_events/{series}"),
+                    json!({ "title": "Book swap" }),
+                )?
+                .ok(),
+            "series ended" => ws
+                .patch(
+                    &format!("/calendar_events/{series}"),
+                    json!({ "recurrence": "FREQ=DAILY;UNTIL=20270112" }),
+                )?
+                .ok(),
+            _ => Ok(()),
+        };
+        changed?;
+        let undone = decide(&ws, &shown[0], "undo")?;
+        let left = match since {
+            "new event edited" => {
+                let kept = format!("{} record", shown[0]["id"].as_str().unwrap_or_default());
+                undone.same("/left", json!([kept]))?;
+                json!([[], ["2027-01-16"]])
+            }
+            "series ended" => {
+                undone.status(409)?;
+                both
+            }
+            _ => {
+                undone.status(200)?;
+                json!([[], []])
+            }
+        };
+        is(&calendar(&ws, &series)?, left, since)?;
     }
-    Ok(())
+    // A later run that asks moves another date, and its list leaves out the first.
+    let ws = with_model(env)?;
+    let (series, workflow) = quiet(env, &ws, "auto")?;
+    let first = halves(&series, "2027-01-16", "2027-01-19", true);
+    run(&ws, &workflow, json!(first), || Ok(()))?;
+    ws.patch(&format!("/workflows/{workflow}"), json!({ "level": "ask" }))?
+        .ok()?;
+    let then = halves(&series, "2027-01-17", "2027-01-20", true);
+    run(&ws, &workflow, json!(then), || Ok(()))?;
+    let left = waiting(&ws)?;
+    is(
+        &moves(&left),
+        json!([["2027-01-17", "2027-01-20"]]),
+        "waiting",
+    )?;
+    decide(&ws, &left[0], "apply")?.same("/status", json!("applied"))?;
+    is(
+        &days(&ws, &series)?,
+        json!(["2027-01-18", "2027-01-19", "2027-01-20"]),
+        "both dates moved",
+    )
 }
 
 /// On Auto a later update of the run isn't overwritten by an earlier skip.
@@ -752,26 +824,30 @@ fn two_messages(env: &Env) -> Outcome {
 /// also with another title or without the skip, which waits already.
 fn same_date(env: &Env) -> Outcome {
     let ws = enabled(env)?;
-    for sent in ["no skip", "all dates"] {
+    for sent in ["no skip", "all dates", "no skip, from another conversation"] {
         let series = series(&ws)?;
         let mut first = halves(&series, "2027-01-16", "2027-01-19", true);
         first.extend([
             skip(&series, &["2027-01-16", "2027-01-17"]),
             replace(&series, "2027-01-17", "2027-01-20"),
         ]);
-        let (_, conversation) = message(&ws, &first, None)?;
+        let (shown, conversation) = message(&ws, &first, None)?;
+        let elsewhere = sent.ends_with("conversation");
         let mut then = halves(&series, "2027-01-16", "2027-01-21", true);
         for call in &mut then {
             if call["name"] == "events_create" {
                 call["arguments"]["title"] = json!("Toy swap");
+                if elsewhere {
+                    call["arguments"]["replaces_change"] = shown[0]["id"].clone();
+                }
             }
         }
-        if sent == "no skip" {
+        if sent.starts_with("no skip") {
             then.remove(0);
         } else {
             then[0] = skip(&series, &["2027-01-16", "2027-01-17"]);
         }
-        message(&ws, &then, Some(&conversation))?;
+        message(&ws, &then, Some(&conversation).filter(|_| !elsewhere))?;
         let left = waiting(&ws)?;
         is(
             &moves(&left),
@@ -885,4 +961,112 @@ fn counted_once(env: &Env) -> Outcome {
         json!(1),
         "the workflow",
     )
+}
+
+/// Two accepted moves of one series are undone in either order, and the dates
+/// that the member skipped or brought back since stay as they are.
+fn undone_in_order(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    for (first_undone, edited) in [(0, false), (1, false), (0, true), (1, true)] {
+        let series = series(&ws)?;
+        let mut calls = halves(&series, "2027-01-16", "2027-01-19", true);
+        calls.extend([
+            skip(&series, &["2027-01-16", "2027-01-17"]),
+            replace(&series, "2027-01-17", "2027-01-20"),
+        ]);
+        let (shown, _) = message(&ws, &calls, None)?;
+        for change in &shown {
+            decide(&ws, change, "apply")?.same("/status", json!("applied"))?;
+        }
+        if edited {
+            let skipped = json!({ "excluded_dates": ["2027-01-12", "2027-01-16", "2027-01-17"] });
+            ws.patch(&format!("/calendar_events/{series}"), skipped)?
+                .ok()?;
+        }
+        for at in [first_undone, 1 - first_undone] {
+            decide(&ws, &shown[at], "undo")?
+                .same("/status", json!("undone"))
+                .map_err(|e| format!("{at} of {first_undone}, edited {edited}: {e}"))?;
+        }
+        let kept = if edited { vec!["2027-01-12"] } else { vec![] };
+        is(&calendar(&ws, &series)?, json!([kept, []]), "both undone")?;
+        decide(&ws, &shown[0], "undo")?.status(409)?;
+    }
+    Ok(())
+}
+
+/// One update brings a moved date back and skips another: both show, and the
+/// date comes back.
+fn restored_and_moved(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    let series = series(&ws)?;
+    let (first, conversation) = message(
+        &ws,
+        &halves(&series, "2027-01-16", "2027-01-19", true),
+        None,
+    )?;
+    decide(&ws, &first[0], "apply")?.same("/status", json!("applied"))?;
+    let moved = ws.get(&format!("/calendar_events?series_id={series}"))?;
+    let moved = moved.body[0]["id"].clone();
+    for deleted_first in [true, false] {
+        let mut calls = vec![
+            json!({ "name": "events_delete", "arguments": { "id": moved } }),
+            skip(&series, &["2027-01-17"]),
+            replace(&series, "2027-01-17", "2027-01-20"),
+        ];
+        if !deleted_first {
+            calls.rotate_left(1);
+        }
+        let (shown, _) = message(&ws, &calls, Some(&conversation))?;
+        is(&json!(shown.len()), json!(3), "changes")?;
+        if deleted_first {
+            continue;
+        }
+        for change in &shown {
+            decide(&ws, change, "apply")?.same("/status", json!("applied"))?;
+        }
+    }
+    is(
+        &calendar(&ws, &series)?,
+        json!([["2027-01-17"], ["2027-01-17"]]),
+        "one date back and the other moved",
+    )
+}
+
+/// The series got another name, or another end, after a move was accepted.
+fn series_changed(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    for (change, works) in [
+        (json!({ "title": "Book swap" }), true),
+        (json!({ "recurrence": "FREQ=DAILY;UNTIL=20270301" }), true),
+        (json!({ "recurrence": "FREQ=DAILY;UNTIL=20270112" }), false),
+    ] {
+        let series = series(&ws)?;
+        let calls = halves(&series, "2027-01-16", "2027-01-18", true);
+        let (shown, _) = message(&ws, &calls, None)?;
+        let applied = decide(&ws, &shown[0], "apply")?;
+        applied.same("/moves/title", json!(TITLE))?;
+        ws.patch(&format!("/calendar_events/{series}"), change.clone())?
+            .ok()?;
+        let run = applied.body["run_id"].as_str().unwrap_or_default();
+        is(
+            &actions(&ws, run)?[0]["moves"]["title"],
+            json!(TITLE),
+            "title",
+        )?;
+        let undone = decide(&ws, &shown[0], "undo")?;
+        let left = if works {
+            undone.same("/status", json!("undone"))?;
+            json!([[], []])
+        } else {
+            undone.refused(409, "The repeating event no longer has this date.")?;
+            json!([["2027-01-16"], ["2027-01-16"]])
+        };
+        is(&calendar(&ws, &series)?, left, &change.to_string())?;
+        let event = ws.get(&format!("/calendar_events/{series}"))?;
+        for (key, value) in change.as_object().into_iter().flatten() {
+            is(&event.body[key], value.clone(), key)?;
+        }
+    }
+    Ok(())
 }

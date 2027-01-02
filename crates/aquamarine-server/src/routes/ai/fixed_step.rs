@@ -1174,6 +1174,9 @@ pub(super) async fn save_now(
         Ok(events) => {
             tx.commit().await?;
             events.send(pool);
+            if row.tool.starts_with("events_") {
+                super::moved_dates::join_saved(pool, ws, by.0).await;
+            }
             if let Some(claimed) = claimed {
                 executor::call_claimed(pool, claimed).await?;
             }
