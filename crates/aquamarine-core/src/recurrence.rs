@@ -926,11 +926,22 @@ pub(crate) fn joined_days(
         LazyLock::new(|| Regex::new(r"(?i)\sor\s").expect("a valid pattern"));
     // Two days with a comma or only a space between them may belong to two
     // things ("report due friday, monday call bank"), and "sat" and "wed" may
-    // be verbs ("sam and priya wed saturday").
+    // be verbs ("sam and priya wed saturday"), "sun" a noun.
     static LOOSE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)^(?:(?P<verb>sun\s+sat|wed\s+(?:sat|sun)[a-z]*|sat\s+(?:mon|tue|wed|thu|fri)[a-z]*)|[a-z]+\s*[,\s]\s*[a-z]+)$")
             .expect("a valid pattern")
     });
+    // "Gym wed sat 9am" is a list all the same, unless the words before it make
+    // "wed" a verb or "sun" a noun: someone who did it, or "the".
+    static WORD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)(?:\b(?:and|n)\s|[&+]).*$|\b(?:i|we|they|he|she|you|it|who|that|to|will|got|get|just|all|both|everyone|everybody|finally|then|never|the|a|an|my|some|more|no|in|full|morning|evening|january|february|march|april|may|june|july|august)\s+$",
+        )
+        .expect("a valid pattern")
+    });
+    // "Call Sat Singh wed sat 9am", "dinner when Priya wed sat 9am".
+    static NAME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\S\s+\p{Lu}\p{Ll}+\s+$").expect("a valid pattern"));
     static TIME_THEN_DAY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(r"(?i)^{CLOCK}\s*(,)\s*{SHORT_DAY}\b")).expect("a valid pattern")
     });
@@ -964,6 +975,13 @@ pub(crate) fn joined_days(
         let joined = line[..days.start].ends_with(['-', '–', '—', '/', '_', '@', '#', '.']);
         !ends || joined
     };
+    // A clock time right after the days; the last of them may be read with it.
+    let timed = |end: usize| {
+        phrases(line).iter().any(|found| {
+            let gap = || line[end..found.from].trim_matches([' ', '\t', ',']);
+            found.time.is_some() && found.to > end && (found.from <= end || gap().is_empty())
+        })
+    };
     let literal = past::literal(line);
     let (kept, found): (Vec<_>, Vec<_>) = p
         .joined_days
@@ -976,8 +994,11 @@ pub(crate) fn joined_days(
     let found: Vec<_> = found
         .into_iter()
         .filter(|(whole, days)| {
+            let before = &line[..whole.start()];
             let apart = LOOSE.captures(days.as_str()).is_some_and(|pair| {
-                DUE.is_match(&line[..whole.start()]) || pair.name("verb").is_some()
+                DUE.is_match(before)
+                    || pair.name("verb").is_some()
+                        && (WORD.is_match(before) || NAME.is_match(before) || !timed(days.end()))
             });
             let between = BETWEEN.is_match(&line[..whole.start()]);
             !(possessive(line, whole.end()) || apart || between)
