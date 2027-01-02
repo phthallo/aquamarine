@@ -1,0 +1,13 @@
+[package]
+name = "fz"
+version = "0.0.0"
+edition = "2024"
+[workspace]
+[dependencies]
+new = { package = "aquamarine-core", path = "@REPO@/crates/aquamarine-core", features = ["dates"] }
+base = { package = "aquamarine-core", path = "@BASE@/crates/aquamarine-core", features = ["dates"] }
+comrak = { version = "=1.5.0", default-features = false }
+serde_json = "1"
+[[bin]]
+name = "fz"
+path = "src/main.rs"
