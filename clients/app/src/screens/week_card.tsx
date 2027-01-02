@@ -4,7 +4,7 @@ import type { Store } from "../store";
 import type { Report } from "../types";
 import { Button } from "~/ui/button";
 import { Stepper } from "~/ui/stepper";
-import { WidgetEmpty, WidgetHeading } from "~/ui/widget";
+import { WidgetEmpty, WidgetFailed, WidgetHeading } from "~/ui/widget";
 import { LoadState } from "./load_state";
 import { fmtDay, fmtDayMonth, fmtMinutes, fmtSecondsShort, fmtWeekday, localDay } from "../format";
 import { todayOf } from "../needs";
@@ -18,16 +18,16 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
   // Undefined means this week in the workspace's timezone; the server picks it.
   const [anchor, setAnchor] = createSignal<string | undefined>(undefined);
   const [data, setData] = createSignal<Report | null>(null);
-  const [error, setError] = createSignal("");
+  const [failed, setFailed] = createSignal(false);
 
   let generation = 0;
   async function load() {
     const mine = ++generation;
     try {
       const next = await props.store.api.report(anchor());
-      if (mine === generation) { setData(next); setError(""); }
-    } catch (e) {
-      if (mine === generation) setError((e as Error).message);
+      if (mine === generation) { setData(next); setFailed(false); }
+    } catch {
+      if (mine === generation) setFailed(true);
     }
   }
   // A memo, as `on` reruns whenever an accessor's sources change, and this one reads store().
@@ -48,7 +48,7 @@ export function WeekCard(props: { store: Store; detailed?: boolean }) {
           </Button>
         </Stepper>
       </div>
-      <Show when={data()} fallback={<LoadState error={error()} retry={load} />}>{(r) => (
+      <Show when={data()} fallback={<Show when={failed()} fallback={<LoadState retry={load} />}><WidgetFailed text="The week report didn't load" retry={load} /></Show>}>{(r) => (
         <Show when={!r().empty} fallback={<WidgetEmpty text="Nothing recorded. Finished tasks and focus sessions show here." />}>
           <dl class="week-figures">
             <div><dt>Time in focus sessions</dt><dd>{fmtMinutes(r().focus_minutes) || "0 min"}</dd></div>

@@ -151,7 +151,7 @@ describe("Working now widget", () => {
 
   it("says that a first load failed, and keeps the last rows when a later one does", async () => {
     const { el, page, send } = await openWidget({ working: true }, { items: [], finished: [], fails: true });
-    expect(el.textContent).toBe("Working now didn't load");
+    expect(el.textContent).toBe("Working now didn't loadTry again");
 
     page.fails = false;
     page.items = [run("r1", "First")];

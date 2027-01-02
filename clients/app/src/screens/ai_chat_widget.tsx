@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, on, Show, Suspe
 import { Button } from "~/ui/button";
 import { Composer } from "~/ui/composer";
 import { DropdownMenuItem } from "~/ui/dropdown-menu";
-import { WidgetBody, WidgetEmpty } from "~/ui/widget";
+import { WidgetBody, WidgetEmpty, WidgetFailed } from "~/ui/widget";
 import { draftOf } from "../ai_drafts";
 import { hasContent, mergeContext, type Thread } from "../ai_session";
 import { chatFocus, setChatFocus } from "../ask_mode";
@@ -30,14 +30,13 @@ export function AiChatWidget(props: WidgetProps) {
   }
 
   async function load() {
-    setFailed(false);
     const saved = props.config.conversation;
     try {
-      if (saved && await props.store.ai.resumeChat(saved)) return;
+      if (saved && await props.store.ai.resumeChat(saved)) return void setFailed(false);
     } catch {
-      setFailed(true);
-      return;
+      return void setFailed(true);
     }
+    setFailed(false);
     remember(undefined);
     props.store.ai.openInChat();
   }
@@ -58,7 +57,7 @@ export function AiChatWidget(props: WidgetProps) {
       </WidgetMenu>
       <Show when={thread()?.id} keyed fallback={
         <WidgetBody class={failed() ? undefined : "ai-chat-loading"}><Show when={failed()} fallback={<WidgetEmpty text="Loading" />}>
-          <WidgetEmpty text="Couldn't load the conversation" action={<Button variant="link" size="sm" onClick={() => void load()}>Try again</Button>} />
+          <WidgetFailed text="The conversation didn't load" retry={load} />
         </Show></WidgetBody>
       }>{(id) => <Chat {...props} id={id} />}</Show>
     </Show>

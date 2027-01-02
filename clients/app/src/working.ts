@@ -179,6 +179,9 @@ let askAgain = false;
 
 const visible = () => document.visibilityState === "visible";
 
+// Reads the list again after it didn't load.
+export const retryWorking = () => tick();
+
 // One request at a time. A change told of during one may be missing from its
 // answer, so another follows it.
 async function tick() {

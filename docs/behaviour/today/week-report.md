@@ -75,7 +75,7 @@ The email covers the week that ends on the sending Sunday. With "Week starts" on
 | Work days and hours | Decide the flow share. | Same. |
 | Current week or past week | The widget's "This week" button is disabled until the user steps. | Stepping changes it. |
 | Where it shows | Today has no week report. The "This week" widget is only the seven-day agenda and has no report. | The "Week report" pane widget works in any pane. |
-| Offline | The widget cannot read; it keeps the last figures on screen or shows "Loading" or the error. | The next read after reconnecting fills it. |
+| Offline | The widget cannot read; it keeps the last figures on screen, or shows "Loading" and then "The week report didn't load" with "Try again". | The next read after reconnecting fills it. |
 | Narrow window or compact widget | The figure list fits the widget's width. The By day bars and the By project and Routines tables show only in a full-size tile, so compact and medium tiles show the figure list alone. | Follows the tile size. |
 | Encrypted workspace | Figures only; task titles are not shown. | No effect. |
 | Weekly email off for this member (on by default) | No email for them. | No effect. |
@@ -89,7 +89,7 @@ The email covers the week that ends on the sending Sunday. With "Week starts" on
 | Navigate away | The widget closes; nothing is kept. | A pending answer is ignored. |
 | Switch workspace | The widget reads the new workspace after the switch (not confirmed). | An old answer is ignored. |
 | Window hidden or closed | Nothing to lose. | Same. |
-| Server unreachable | The widget shows the error message, or the last figures. | Same. |
+| Server unreachable | The widget shows "The week report didn't load" with "Try again", or the last figures. | Same. |
 | Signed out | The widget is gone. | Same. |
 | Key unavailable | No effect: the figures do not use note text. | No effect. |
 | Changed elsewhere | The next sync triggers a read, so the figures follow. | Same. |

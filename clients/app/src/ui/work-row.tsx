@@ -154,7 +154,7 @@ export function WorkRow(props: WorkRowProps) {
       <p class="uc-work-name">
         <span class="uc-work-called">
           <Show when={props.onOpen} fallback={<span class="uc-work-title">{props.name}</span>}>
-            <button type="button" class="uc-work-title uc-work-open" onClick={() => props.onOpen?.()}>{props.name}</button>
+            <button type="button" class="uc-work-title uc-work-open" onClick={() => props.onOpen?.()}><span>{props.name}</span></button>
           </Show>
         </span>
         <For each={props.facts}>{(fact) => <span class="uc-work-fact">{fact}</span>}</For>

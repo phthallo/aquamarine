@@ -7,7 +7,7 @@ import { overdueWords } from "../views/slipped";
 import { needRows } from "../needs_rows";
 import { rowsThatFit, useBox } from "~/ui/responsive";
 import { textScale } from "../text_size";
-import { WidgetBody, WidgetEmpty } from "~/ui/widget";
+import { WidgetBody, WidgetEmpty, WidgetFailed } from "~/ui/widget";
 import { ReceiptLine } from "./receipts";
 import { OpenButton, type WidgetProps } from "./widgets";
 
@@ -21,15 +21,17 @@ export function ActivityWidget(props: WidgetProps) {
   const store = useStore(props.store);
   const [root, setRoot] = createSignal<HTMLDivElement>();
   const box = useBox(root);
-  const [page, { mutate }] = createResource(() => store().generation, () => fetchActivity(props.store.api, { limit: 20 }).then((p) => p.receipts));
+  // Null when it didn't load.
+  const [page, { mutate, refetch }] = createResource(() => store().generation, () => fetchActivity(props.store.api, { limit: 20 }).then((p) => p.receipts, () => null));
   const shown = () => (page() ?? []).slice(0, rowsThatFit(box().height - PAD, ROW * textScale(), 6));
-  const replace = (next: Receipt) => mutate((all) => all?.map((r) => (r.id === next.id ? next : r)));
+  const replace = (next: Receipt) => mutate((all) => all && all.map((r) => (r.id === next.id ? next : r)));
   return (
     <WidgetBody class="activity-widget" ref={setRoot}>
       <OpenButton head={props.head} label="Open Activity" onOpen={() => props.nav.open("activity")} />
-      <Show when={!page.loading || page()}>
+      <Show when={page() === null}><WidgetFailed text="Activity didn't load" retry={refetch} /></Show>
+      <Show when={page()}>
         <ul class="uc-receipt-list">
-          <For each={shown()} fallback={<WidgetEmpty text={page.error ? "Activity didn't load" : "No changes yet"} />}>{(r) => (
+          <For each={shown()} fallback={<WidgetEmpty text="No changes yet" />}>{(r) => (
             <ReceiptLine store={props.store} nav={props.nav} receipt={r} onChange={replace} />
           )}</For>
         </ul>

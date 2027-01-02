@@ -119,7 +119,7 @@ The user is left on Activity, with the list as it was.
 
 **Encryption.** The server sends a title only where the record is not sealed. For a sealed note or event it names the changed text as `encrypted_text`, which shows as "changed text", and not which part of the text changed. A sealed record's title in a receipt comes from this device's own copy ([privacy model](../../privacy-model.md)). A deleted sealed event reads "an encrypted event" and comes back sealed.
 
-**Offline and sync.** The list is a request, not a record: it is not queued, not kept and not shown offline. The widget shows "Activity didn't load" and the screen "Try again".
+**Offline and sync.** The list is a request, not a record: it is not queued, not kept and not shown offline. The widget shows "Activity didn't load", and both it and the screen have "Try again".
 
 **Other devices and members.** Receipts of other devices and members are listed with their names. They arrive when the list is loaded, not through the change feed.
 
