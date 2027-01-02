@@ -4,7 +4,8 @@
 //! event's meeting notes (`clients/app/src/action_items.ts`), merges two
 //! records (`clients/app/src/merging.ts`), and saves the records of end-to-end
 //! encrypted collections made without an extension
-//! (`clients/app/src/extensions/own_sealed.ts`). Values are JSON; input that
+//! (`clients/app/src/extensions/own_sealed.ts`), and finds what comes close to a
+//! search on this device (`clients/app/src/close_matches.ts`). Values are JSON; input that
 //! can't be read finds nothing.
 use std::collections::HashMap;
 
@@ -14,6 +15,7 @@ use aquamarine_core::folder_habits::{Habits, Opened};
 use aquamarine_core::identity::{self, Later, Merges, Record, Shared, Why};
 use aquamarine_core::meetings::{self, Made};
 use aquamarine_core::note_agents::{in_place, passes};
+use aquamarine_core::note_search::{self, Query, Scan};
 use aquamarine_core::own_collections::{self, Kind, Shape, Step};
 use aquamarine_core::people;
 use aquamarine_core::pictures::{self, Opened as OpenedPicture};
@@ -21,6 +23,42 @@ use chrono::{DateTime, NaiveDate};
 use serde_json::{Map, Value, json};
 use wasm_bindgen::JsError;
 use wasm_bindgen::prelude::wasm_bindgen;
+
+/// The records that come close to `query`, as `GET /search` finds them on the
+/// server (views/close.rs). Records come as their `titles` and `texts`, one
+/// section after another, with the number in each as `sections`, each in the
+/// order that equal matches keep. `daily` is 1 for a note, which a date for a
+/// title makes a daily note. Answers JSON: for each section the best `limit` as
+/// `{n, words}`, the record's place among all and the words of its text that
+/// matched, empty when the title has as many of the query's.
+#[wasm_bindgen]
+pub fn close_matches(
+    query: &str,
+    order: &str,
+    limit: usize,
+    sections: Vec<u32>,
+    titles: Vec<String>,
+    texts: Vec<String>,
+    daily: Vec<u8>,
+) -> String {
+    let Some(query) = Query::close(query, DateOrder::of_format(order)) else {
+        return "[]".into();
+    };
+    let mut records = titles.iter().zip(&texts).zip(&daily).enumerate();
+    let found = sections.into_iter().map(|count| {
+        let mut scan = Scan::new(&query);
+        for (n, ((title, text), daily)) in records.by_ref().take(count as usize) {
+            scan.add(n, title, text, *daily == 1);
+        }
+        let (found, weights) = scan.ranked();
+        let found = found.into_iter().take(limit).map(|n| {
+            let words = note_search::matched(&query, &weights, &titles[n], &texts[n]);
+            json!({ "n": n, "words": words.join(" ") })
+        });
+        found.collect::<Value>()
+    });
+    found.collect::<Value>().to_string()
+}
 
 /// The open action items of a note as `meetings_tasks` reads them
 /// (action_items.ts): `members` is a JSON array of `{user_id, name}`, and
