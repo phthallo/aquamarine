@@ -399,6 +399,37 @@ pub(crate) async fn sent(conn: &mut PgConnection, task: Uuid) -> Result<Sent, sq
     .await
 }
 
+/// Adds the times that `row`, a deleted task as [`withdraw_merged`] left it,
+/// was reminded of to the task made again from it, when that reminds the same
+/// member. Every member had a reminder that named nobody.
+pub(crate) async fn add_kept(
+    conn: &mut PgConnection,
+    task: Uuid,
+    row: &Value,
+) -> Result<(), sqlx::Error> {
+    let times = match &row["reminded_for"] {
+        Value::Array(times) => times.iter().filter_map(Value::as_str),
+        _ => return Ok(()),
+    };
+    let times: Vec<String> = times.map(str::to_string).collect();
+    if times.is_empty() {
+        return Ok(());
+    }
+    let id = |field: &str| Uuid::parse_str(row[field].as_str()?).ok();
+    let user = match id("assignee_id").or_else(|| id("reminder_user_id")) {
+        Some(user) => Some(user),
+        None => {
+            sqlx::query_scalar(
+                "SELECT COALESCE(assignee_id, reminder_user_id) FROM tasks WHERE id = $1",
+            )
+            .bind(task)
+            .fetch_one(&mut *conn)
+            .await?
+        }
+    };
+    add_sent(conn, task, &Sent { user, times }).await
+}
+
 /// Adds the times of `sent` to the task's own when it reminds the same
 /// member.
 pub(crate) async fn add_sent(

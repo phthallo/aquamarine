@@ -110,6 +110,9 @@ pub(crate) async fn keep_outside_from(
     } else {
         deleted_items::EVENT
     };
+    if record_type == deleted_items::TASK {
+        deleted_items::keep_sent(conn, account, id, &from).await?;
+    }
     deleted_items::made_again(conn, account, record_type, &from).await
 }
 
