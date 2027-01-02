@@ -8,6 +8,7 @@ import { CONFLICT_COPY, relink, type Sealable, KEY_WAIT, KEY_LOST, DROPPED, DROP
 import { StoreSync } from "./sync";
 import type { Store } from "../store";
 import { timeEdits } from "../task_times";
+import { isClosed } from "../task_status";
 
 type QueuedNotes = Extract<Entry, { kind: "task.update" | "ext_record" }> & { base_notes: string };
 const editsNotes = (e: Entry): e is QueuedNotes => (e.kind === "task.update" || e.kind === "ext_record") && e.base_notes != null;
@@ -229,11 +230,14 @@ export abstract class StoreOutbox extends StoreSync {
     const asked = new Set<Entry>();
     const firstSent = new Map<Entry, number>();
     const held = new Set<Entry>();
+    let answers = true;
     while (!this.stale(generation) && !this._flushHalted) {
-      const stray = this.strays().find((e) => !asked.has(e));
+      // A task the server gave no answer about is asked for again at the next
+      // sync, so the other writes don't wait for one lookup after another.
+      const stray: TaskCreate | false | undefined = answers && this.strays().find((e) => !asked.has(e) && !this.unanswered.has(this.parentThere.get(e.attrs.parent_id!) === false ? e.uid : e.attrs.parent_id!));
       if (stray) {
         asked.add(stray);
-        await this.settleStray(stray, generation);
+        answers = !(await this.settleStray(stray, generation) instanceof ApiError);
         continue;
       }
       const drafts = new Set([...this.draftIds(), ...this.keyWaitIds(), ...this.heldStrays()]);
@@ -511,10 +515,15 @@ export abstract class StoreOutbox extends StoreSync {
   // false when the parent is there, and the error when that can't be told now.
   private async settleStray(create: TaskCreate, generation: number, refused = false): Promise<boolean | ApiError> {
     const parent = create.attrs.parent_id!;
-    const has = (id: string) => this.api.task(id).then(() => true, (e) => {
-      if (e instanceof ApiError && e.status === 404) return false;
-      throw e;
-    });
+    const has = async (id: string) => {
+      const error = this.unanswered.get(id);
+      if (error && !staysQueued(error)) throw error;
+      return this.api.task(id).then(() => true, (e) => {
+        if (e instanceof ApiError && e.status === 404) return false;
+        if (e instanceof ApiError && !this.stale(generation)) this.unanswered.set(id, e);
+        throw e;
+      });
+    };
     let copy = false;
     try {
       if (this.parentThere.get(parent) !== false) {
@@ -549,18 +558,29 @@ export abstract class StoreOutbox extends StoreSync {
 
   private outliveParent(create: TaskCreate) {
     const { parent_id: _, ...attrs } = create.attrs;
-    const known = [...this.subtasks.values()].flat().find((t) => t.id === create.id);
-    // With no list of the parent's here, only the queue has the subtask's state.
-    const edits = this.outbox.flatMap((e): Partial<Task>[] => {
-      if (!("id" in e) || e.id !== create.id) return [];
-      if (e.kind === "task.update") return [{ ...(!known && e.attrs.scheduled_at !== undefined && { status: e.attrs.scheduled_at ? "planned" : "inbox" }), ...e.attrs }];
-      const status = e.kind === "task.complete" ? "done" : e.kind === "task.wont_do" ? "wont_do" : e.kind === "task.reopen" ? "inbox" : null;
-      return status && !known ? [{ status }] : [];
-    });
+    const task = this.queuedTask(create);
     create.attrs = attrs;
     create.refused ??= "The task it was under was deleted";
     this.dropSubtask(create.id);
-    this.tasks.set(create.id, Object.assign({ status: "inbox", position: 1e9, tags: [], ...attrs, ...known }, ...edits, { id: create.id, parent_id: null }));
+    this.tasks.set(create.id, { ...task, parent_id: null });
+  }
+
+  // A subtask not saved yet as the writes queued for it leave it. With no list
+  // of its parent's here, only the queue has its state, and a list kept from
+  // before a crash can lack some of them.
+  private queuedTask(create: TaskCreate): Task {
+    const known = [...this.subtasks.values()].flat().find((t) => t.id === create.id);
+    const task = { status: "inbox", position: 1e9, tags: [], ...create.attrs, ...known, id: create.id } as unknown as Task;
+    for (const e of this.outbox) {
+      if (!("id" in e) || e.id !== create.id) continue;
+      if (e.kind === "task.update") Object.assign(task, e.attrs);
+      else if (e.kind === "task.unschedule") task.scheduled_at = null;
+      else if (e.kind === "task.complete") task.status = "done";
+      else if (e.kind === "task.wont_do") task.status = "wont_do";
+      // A time plans an open task only, as on the server.
+      if (e.kind === "task.reopen" || (!isClosed(task) && (e.kind === "task.unschedule" || (e.kind === "task.update" && e.attrs.scheduled_at !== undefined && !e.attrs.status)))) task.status = task.scheduled_at ? "planned" : "inbox";
+    }
+    return task;
   }
 
   // Forgets a task that the server no longer has. Its unsent subtasks stay in
