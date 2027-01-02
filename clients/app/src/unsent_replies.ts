@@ -34,6 +34,9 @@ export interface ReplyDraft {
   back: Back[];
   // This tab changed it, so what it holds replaces what is kept.
   changed?: boolean;
+  // What of it this tab wrote last. Until it changes again, another tab's newer
+  // one stays, and one that was cleared there stays cleared.
+  written?: string;
 }
 interface Kept { to: ReplyTo; words: string; error: string | null; sent: Sent[]; back: Back[] }
 // `open`: the question the box was turned to.
@@ -376,11 +379,20 @@ function keep(store: Store) {
     const sealed = await notesSealed(store).catch(() => true);
     if (store.stale(generation)) return;
     chat.keepingReplies = false;
-    const mine = chat.replies.filter((d) => d.changed).map((d): Kept => ({ to: d.to, words: untrack(d.words[0]), error: untrack(d.error[0]), sent: [...d.sent], back: [...d.back] }));
+    const written = new Map<ReplyDraft, string>();
+    const mine = chat.replies.filter((d) => d.changed).flatMap((d): Kept[] => {
+      const now: Kept = { to: d.to, words: untrack(d.words[0]), error: untrack(d.error[0]), sent: [...d.sent], back: [...d.back] };
+      const text = JSON.stringify(now);
+      if (text === d.written) return [];
+      written.set(d, text);
+      return [now];
+    });
     const items = [...stored.items.filter((k) => !mine.some((m) => isTo(m.to, k.to))), ...mine.filter((m) => m.words.trim() || m.sent.length)].slice(-REPLIES_MAX);
     const list: KeptReplies = { items, open: chat.replyOpen };
     const text = !items.length ? null : sealed ? JSON.stringify({ sealed: await keysFor(store).seal(CORE, "pages", REPLIES_ID, { ...list }) }) : JSON.stringify(list);
-    if (!store.stale(generation)) await store.writeKept(key, text);
+    if (store.stale(generation)) return;
+    await store.writeKept(key, text);
+    for (const [draft, text] of written) draft.written = text;
   })).catch((e) => {
     if (!store.stale(generation)) chat.keepingReplies = false;
     console.warn("A reply could not be kept on this device", e);

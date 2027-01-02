@@ -14,7 +14,7 @@ import { summaryText } from "./ai_session";
 import { closedWith, openNeeds } from "./needs";
 import { retries } from "./note_words";
 import { isClosed } from "./task_status";
-import { DRAFTS, keepText, openText, unstored } from "./stored_text";
+import { DRAFTS, dropText, keepText, nextOrder, openText } from "./stored_text";
 
 export const WAIT_MS = 5000;
 // A wait that ends this much later than it should ran in a page the system
@@ -67,7 +67,8 @@ export const conversationOf = (id: string) => conversations().get(id);
 // still being typed. `sealed` (stored_text.ts) in place of `text` unless the
 // notes of its workspace, `account`, are known to be plain: the AI may have
 // quoted them. An earlier build's draft has no `account`. One with neither
-// text was cleared: another window's older one, stored late, stays out.
+// text was cleared: another window's older one, stored late, stays out. `at`:
+// its nextOrder.
 // `to`: the conversation, by the service's ids, where a newer draft can take
 // the place of the one edited.
 export interface StoredDraft { text?: string; sealed?: string; account?: string; at: number; to?: string }
@@ -81,9 +82,8 @@ function loadDrafts(): Record<string, StoredDraft> {
 function storeDraft(id: string, draft: StoredDraft) {
   // Read again: another tab may have added one.
   const { [id]: stored, ...next } = loadDrafts();
-  // One stored late doesn't replace another tab's newer one. A time still to
-  // come is from before the clock was set back.
-  if (stored && stored.at > draft.at && stored.at <= Date.now()) return;
+  // One stored late doesn't replace another tab's newer one.
+  if (stored && stored.at > draft.at) return;
   localStorage.setItem(DRAFTS, JSON.stringify({ ...next, [id]: draft }));
 }
 const [drafts, setDrafts] = createSignal<ReadonlyMap<string, string>>(new Map());
@@ -115,20 +115,22 @@ function storeCleared() {
   }
 }
 retries.add(storeCleared);
+const orderOf = (id: string) => nextOrder(loadDrafts()[id]?.at);
+function clear(id: string) {
+  const at = orderOf(id);
+  dropText(id, at);
+  cleared.set(id, at);
+  storeCleared();
+}
 export function setDraft(store: Store, action: AiAction, text: string | null) {
   const { id } = action;
   const account = store.accountId ?? "";
-  const at = Date.now();
   const kept = text !== action.reply!.text ? text : null;
   setDrafts((all) => put(all, id, kept));
-  if (kept == null) {
-    unstored.delete(id);
-    cleared.set(id, at);
-    storeCleared();
-    return;
-  }
+  if (kept == null) return clear(id);
   cleared.delete(id);
-  void keepText(store, account, id, kept, (value) => storeDraft(id, { ...(value === kept ? { text: kept } : { sealed: value }), account, at, to: placeOf(action) }))
+  const at = orderOf(id);
+  void keepText(store, account, id, kept, at, (value) => storeDraft(id, { ...(value === kept ? { text: kept } : { sealed: value }), account, at, to: placeOf(action) }))
     // No room in storage: it stays in `unstored`.
     .catch(() => {});
 }
@@ -144,8 +146,7 @@ export function takeOver(store: Store, action: AiAction): boolean {
   if (!old) return false;
   setDraft(store, action, drafts().get(old[0])!);
   setDrafts((all) => put(all, old[0], null));
-  cleared.set(old[0], Date.now());
-  storeCleared();
+  clear(old[0]);
   return old[0] === leftOpen;
 }
 // The card that went last with its box open.
