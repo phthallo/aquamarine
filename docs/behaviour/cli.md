@@ -65,7 +65,7 @@ The app has no undo for focus sessions, so neither does aq: stopping is the way 
 
 ### Search
 
-`aq search <query>` prints the matches of `GET /search`, grouped into notes (with the matching line), tasks, projects, events and routines. The server cannot read encrypted notes, so it cannot search them; with no matches aq says "No matches. Encrypted notes are searched only in the app."
+`aq search <query>` prints the matches of `GET /search`, grouped into notes (with the matching line), tasks, projects, events and routines. When nothing matches, "No exact matches." comes first and then what [comes close](search/search.md). The server cannot read encrypted notes, so it cannot search them; with no matches aq says "No matches. Encrypted notes are searched only in the app."
 
 ### Undo
 
