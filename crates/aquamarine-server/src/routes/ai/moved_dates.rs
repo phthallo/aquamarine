@@ -545,7 +545,8 @@ pub(super) async fn skips(
 /// The days a title names, and the times where they change: `at` for new clock
 /// times, `all_day` for an event that had times, `until` for a last day when it
 /// lasts another number of days. With `at` or `all_day`, `was` has the clock
-/// times until now, none for an event that was all day.
+/// times until now, none for an event that was all day. `old` and `new` are the
+/// times themselves, but of an all-day event, for a calendar shown in another zone.
 fn moved(series: &Series, was: Times, args: &Map<String, Value>, home: Tz) -> Option<Value> {
     let own = args.get("timezone").and_then(Value::as_str);
     let zone = recurrence::zone(own, home);
@@ -565,6 +566,13 @@ fn moved(series: &Series, was: Times, args: &Map<String, Value>, home: Tz) -> Op
     let (from, was_last) = days(was, series.all_day, series.timezone.as_deref());
     let (to, last) = days((start, end), all_day, own);
     let mut out = json!({ "from": from.to_string(), "to": to.to_string() });
+    let times = |(start, end): Times| [start, end].map(|at| time::json(at, Tz::UTC));
+    if !series.all_day {
+        out["old"] = json!(times(was));
+    }
+    if !all_day {
+        out["new"] = json!(times((start, end)));
+    }
     let length = |first: NaiveDate, last: NaiveDate| -> TimeDelta { last - first };
     let clock = |(start, end): Times| {
         [start, end].map(|at| time::wall(at, home).format("%H:%M").to_string())

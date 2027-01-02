@@ -1164,6 +1164,23 @@ fn workflow_fixed_step(env: &Env) -> Outcome {
         accepted.same("/result/created_by", json!("Workflow: Morning"))?;
         accepted.same("/result/created_by_kind", json!("workflow"))?;
 
+        // A time in a step is on the workspace's clock, whatever zone its event has.
+        let event = ws.create(
+            "/calendar_events",
+            json!({ "title": "Standup", "starts_at": "2027-01-10T15:00:00Z",
+                    "ends_at": "2027-01-10T16:00:00Z", "timezone": "America/New_York" }),
+        )?;
+        let times =
+            json!({ "id": event, "starts_at": "2027-01-12T09:00", "ends_at": "2027-01-12T10:00" });
+        let moving = ws.create("/workflows", step("events_update", times))?;
+        ws.post(&format!("/workflows/{moving}/run"), json!({}))?
+            .status(201)?;
+        let moved = step_run(&ws, &moving, 1)?;
+        let moved = moved["actions"][0]["id"].as_str().ok_or("no change")?;
+        ws.post(&format!("/ai/actions/{moved}/apply"), json!({}))?
+            .same("/result/starts_at", json!("2027-01-12T09:00:00.000Z"))?;
+        ws.delete(&format!("/workflows/{moving}"))?.ok()?;
+
         // The step's own task is a change of the kind the workflow watches.
         ws.patch(
             &path,

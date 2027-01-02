@@ -1,12 +1,9 @@
 // Wall clocks in an IANA timezone. An unset tz means the browser's own.
+import { createSignal } from "solid-js";
 
 // The zone an open calendar shows its times in, so a request made beside it
-// reads and writes times in that zone too.
-let shown: string | undefined;
-export const calendarZone = () => shown;
-export function showCalendarZone(tz: string | undefined) {
-  shown = tz;
-}
+// reads and writes times in that zone too, and the rows of AI changes show it.
+export const [calendarZone, showCalendarZone] = createSignal<string>();
 
 // Making an Intl.DateTimeFormat takes far longer than using one, and a
 // calendar week asks for hundreds, so one is kept per named zone. The
