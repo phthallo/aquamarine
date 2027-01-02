@@ -2462,7 +2462,21 @@ mod tests {
                 None,
                 Some(5),
             ),
+            // Words that may be days, and are here.
+            ("gym wed sat 9am", "gym wed sat", None, Some(4)),
+            ("gym sat mon at noon", "gym sat mon", None, Some(7)),
+            ("gym wed sun 6-8pm", "gym wed sun", None, Some(4)),
             // Not a list of days.
+            ("gym wed sat", "gym wed sat", None, None),
+            ("we sat wed 3pm", "we sat", None, Some(4)),
+            ("the sun sat 3pm", "the sun", None, Some(7)),
+            ("April wed sat 3pm", "April wed", None, Some(7)),
+            (
+                "call Sat Singh wed sat 9am",
+                "call Sat Singh wed",
+                None,
+                Some(7),
+            ),
             ("the sun sat low", "the sun sat low", None, None),
             (
                 "read from 3 may be hard",
