@@ -185,6 +185,11 @@ pub(crate) fn named_day(text: &str, today: NaiveDate, zone: Tz) -> Option<NaiveD
     parse_line(text, at, &[]).due_on
 }
 
+/// The title that the quick-add parser gives `line`, which names no project.
+pub(crate) fn title_of(line: &str, ws: &Ws) -> String {
+    parse_line(line, Reading::of(ws), &[]).title
+}
+
 /// "@word", "@word word" after a space or at the start of a line.
 static MENTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
