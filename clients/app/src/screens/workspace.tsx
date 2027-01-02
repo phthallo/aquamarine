@@ -1361,9 +1361,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       }
       if (e.key === "Escape" && full()) {
         e.preventDefault();
-        // A held key only does the first step. A drag ends on its own listener,
-        // which runs after this one.
-        if (!e.repeat && !dragging() && !closeOver?.()) setFull(null);
+        if (!closeOver?.()) setFull(null);
         return true;
       }
       // A bar that the pointer opened covers part of its widget, so Escape

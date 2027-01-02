@@ -1,6 +1,14 @@
 // Keyboard handling shared by the list screens and Focus.
 import { listShortcut } from "./shortcuts";
 
+// Escape held down does the first step and no more: the key's repeats reach
+// nothing. Added before any other listener on the window.
+globalThis.window?.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !e.repeat || e.isComposing) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
+
 // Rows that arrow keys move between. Each must be focusable.
 export const ROW = ".task, .project-row, .routine-row, .page-row, [data-row]";
 
