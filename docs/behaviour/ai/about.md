@@ -2,7 +2,7 @@
 
 ## Summary
 
-`about` answers what is connected to one record: the notes, tasks, events, projects, routines and extension records that link it, and those it links. One query serves the `about` tool of the assistant, workflows and MCP clients, the "Links here" and "Linked from" lists in the app (`GET /about`), the "Related" list, and the connections in a run's first message. It goes one step from the record and uses only stored links, with no model involved.
+`about` answers what is connected to one record: the notes, tasks, events, projects, routines and extension records that link it, those it links, and those that hold the same web address. One query serves the `about` tool of the assistant, workflows and MCP clients, the "Links here" and "Linked from" lists in the app (`GET /about`), the "Related" list, and the connections in a run's first message. It goes one step from the record and uses only what the records hold, with no model involved, and never opens an address.
 
 ## The simple case
 
@@ -23,7 +23,7 @@ The member asks the assistant "What is planned with Lee Park?". The model calls 
 
 ### Starting
 
-`record` is a reference as notes store it (`people/<id>`, `aquamarine/note-<id>`), a short form (`note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`), or a name.
+`record` is a reference as notes store it (`people/<id>`, `aquamarine/note-<id>`), a short form (`note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`), a web address, or a name.
 
 A name is compared with titles, with notes' aliases, with projects' other names and with the title field of extension records. An exact match comes before a name that only contains the words, and a project's own name before the same words as another project's other name. When several records fit, or the name is only part of a word in the title ("Ann" in "Planning"), the answer has `candidates`, at most 10, and no connections; `more` counts the others.
 
@@ -34,11 +34,24 @@ Connections come from:
 - the links in notes, and the references that notes, tasks and events store;
 - a project's note and tasks, a task's note, and the notes of a routine's steps;
 - a task's [Blocked by](../tasks/task-editor.md#blocked-by), its parent and its [subtasks](../tasks/subtasks.md), from either task;
-- the fields of extension records whose collection says in its schema that they link a record.
+- the fields of extension records whose collection says in its schema that they link a record;
+- the web addresses in notes, canvases, tasks, events and extension records ([below](#the-same-web-address)).
 
 Each has its kind, id, title, date and `how` it is connected. A task has its `status`. A task or event that repeats has `repeats`, and its next day as `date`. A note that links the record also has the passage around the link.
 
 Of each kind, what is coming up is first, nearest first. Then come open tasks without a day, and then the rest, newest first: done and overdue tasks, past events and records without a day ahead. There are at most 20 of each kind (200 in the app's lists), and `more` counts the others by kind. When a task has more connected tasks than that, those that are only its subtasks take at most half the places, or as many as the other tasks leave. The tasks that block it take places before the other tasks that are not only its subtasks, such as those it blocks. The order stays the same.
+
+### The same web address
+
+A note, a task, an event and a saved page with the same address are connected to each other: each has the others with the `how` "has the same web address" and `through: "address"`. Asked about the address itself, `about` gives all of them, and the passage of a note.
+
+Two addresses are the same without regard to `http` or `https`, capital letters in the host, a user name, the part after "#" (but not one that starts with "#/" or "#!", which some sites use for pages), a slash at the end, and the parameters `utm_…`, `fbclid` and `gclid`. Capital letters in the path, the port, "www." and every other parameter tell two pages apart. The rule is the one by which Saved finds a page that is saved already.
+
+- They are read from a note's or canvas's text, a task's title and notes, an event's title, description, location and meeting link, and the fields of an extension record that hold an address: those with the format `uri`, a pattern that starts with `^http`, or the name `url` or `…_url`.
+- A bracket, a quote or a full stop around an address is no part of it. One in a code block or inline code isn't read, nor one longer than 2,000 characters. Of one record, the first 100 count.
+- An address that more than 50 records of a kind have, such as a home page, connects none of them. Asked about itself, it still gives them.
+- These come after all others of their kind, so they never take the place of a link, and `more` counts those left out.
+- A user name or password in an address is never given.
 
 ### A run's first message
 
@@ -82,7 +95,7 @@ With `me` as the record, the answer has what the caller wrote about themselves, 
 | Record out of scope, deleted or unknown | "Not found", the same answer for each. |
 | Extension the caller turned off | Its records are left out, for that member only. |
 | Archived note, project or routine | Left out of the connections. |
-| End-to-end encrypted notes, events or collections | Left out, and their kinds are named in `encrypted`. The app adds those that this device can open. |
+| End-to-end encrypted notes, events or collections | Left out, and their kinds are named in `encrypted`. The app adds those that this device can open, also where they hold the same web address. It doesn't ask the server for an address in an encrypted record, so a readable extension record with the same one isn't listed there. |
 | Record that a public form filled in, or that is end-to-end encrypted | Its fields give no facts, and an encrypted one has none at all. |
 | A clip, or a record that a public form filled in | The row has `untrusted: true`, and the run counts as having read outside text. |
 | A task or an event whose text a connected service or a calendar feed wrote | The run counts as having read outside text, as with [any other read](proposed-actions.md). The row looks like any other. |
@@ -95,11 +108,13 @@ With `me` as the record, the answer has what the caller wrote about themselves, 
 
 **Offline and sync.** Offline, the app's lists show what this device can find.
 
-**AI and MCP.** `search` finds words and `about` finds links. The logic is in `src/routes/about.rs`.
+**AI and MCP.** `search` finds words and `about` finds links. The logic is in `src/routes/about.rs`: one table has each kind, its scope and how its links are read in both directions. What records share is in `src/routes/about/shared.rs`.
 
 ## Edge cases
 
 - A record that links itself is not listed among its own connections.
+- A record that links this one and has the same address is one row, and counts as a link.
+- An address that no record has, as far as the caller may read, is "Not found".
 - A task connected in two ways is one row, with both reasons in `how`: "is a subtask of it; is blocked by it".
 - The app's lists leave out a task's blockers, the tasks it blocks, its parent and its subtasks.
 - An extension record that has no page of its own, such as a gift, has `of`: the record it belongs to.

@@ -377,6 +377,10 @@ collection's schema, so the app knows what it links to:
 [`ui.form`](components.md#uiform) lists the values it takes. Bump `version`
 after adding it.
 
+A property that holds a web address connects the record to the notes, tasks,
+events and records with the same one. Give it `"format": "uri"`, or a name
+that is `url` or ends in `_url`.
+
 To show records of your extension that hold refs on the linked record's
 page, add `links` to the manifest:
 

@@ -60,6 +60,8 @@ pub mod typo;
 pub mod untrusted;
 #[cfg(feature = "dates")]
 pub mod views;
+#[cfg(feature = "browser")]
+pub mod web_address;
 pub mod workflow_steps;
 
 pub use error::{Error, Result};

@@ -1,9 +1,10 @@
 //! `GET /related?ref=task:<id>` or `?ref=event:<id>`: up to 3 notes
 //! related to a task or event, for Resurfacing's strip on Today (G33).
 //! Plain rules, no model, so it works with AI off: notes the item links or
-//! that link it, notes that share its people, notes of its project, then
-//! notes matching its title's words. Answers nothing unless the member
-//! added Resurfacing and its workflow isn't Off.
+//! that link it, notes that have the same web address, notes that share its
+//! people, notes of its project, then notes matching its title's words.
+//! Answers nothing unless the member added Resurfacing and its workflow isn't
+//! Off.
 use std::collections::HashMap;
 
 use axum::extract::{Query, State};
@@ -38,6 +39,7 @@ pub(crate) const SLUG: &str = "resurfacing";
 pub(crate) const LIMIT: usize = 3;
 
 const LINKED: i64 = 100;
+const SAME_THING: i64 = 40;
 const SAME_PERSON: i64 = 30;
 const SAME_PROJECT: i64 = 20;
 const TITLE_WORDS: i64 = 12;
@@ -209,7 +211,12 @@ pub(crate) async fn rank(
         Some(project) => about::notes_holding(conn, account, project).await?,
         None => Vec::new(),
     };
-    for (ids, score) in [(linked, LINKED), (of_project, SAME_PROJECT)] {
+    let sharing = about::notes_sharing(conn, account, &item.own_ref).await?;
+    for (ids, score) in [
+        (linked, LINKED),
+        (sharing, SAME_THING),
+        (of_project, SAME_PROJECT),
+    ] {
         for row in sqlx::query(&format!(
             "SELECT {columns} FROM pages p WHERE {SHOWN} AND p.id = ANY($2)"
         ))

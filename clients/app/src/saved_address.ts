@@ -19,6 +19,50 @@ export function keyOf(address: string): string {
   return `${url.host}${url.pathname.replace(/\/$/, "")}${url.search}${HASH_PAGE.test(url.hash) ? url.hash : ""}`;
 }
 
+const MAX = 2000;
+const START = /(?<![a-z\d])https?:\/\//gi;
+const ENDS = /[.,;:!?'*_~…’”]+$/;
+
+// The length of the address that `text` starts with, without the bracket or
+// the punctuation behind it.
+function addressLength(text: string): number {
+  const open = { ")": 0, "]": 0 };
+  let end = text.search(/[\s\p{Cc}<>"`\\|]/u);
+  if (end < 0) end = text.length;
+  for (let i = 0; i < end; i++) {
+    const c = text[i];
+    if (c === "(") open[")"]++;
+    else if (c === "[") open["]"]++;
+    else if ((c === ")" || c === "]") && open[c]-- === 0) end = i;
+  }
+  return text.slice(0, end).replace(ENDS, "").length;
+}
+
+// The key (keyOf) of each web address in Markdown or plain text, once each. One in
+// code is an example, not a link. The server has the same rules
+// (crates/aquamarine-core/src/web_address.rs), tested on the same cases.
+export function addressesIn(markdown: string): string[] {
+  const found = new Set<string>();
+  let fence = "";
+  for (const line of markdown.split("\n")) {
+    const [, run = "", rest = ""] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    if (fence) {
+      if (run.startsWith(fence) && !rest.trim()) fence = "";
+      continue;
+    }
+    if (run && !(run[0] === "`" && rest.includes("`"))) { fence = run; continue; }
+    const text = line.replace(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g, " ");
+    START.lastIndex = 0;
+    for (let at = START.exec(text); at; at = START.exec(text)) {
+      const after = text.slice(at.index);
+      const address = after.slice(0, addressLength(after));
+      START.lastIndex = at.index + Math.max(address.length, at[0].length);
+      if (address.length <= MAX && URL.canParse(address)) found.add(keyOf(address));
+    }
+  }
+  return [...found];
+}
+
 const partsOf = (url: URL) => url.pathname.split("/").map((p) => p.replace(/\.\w+$/, "")).filter((p) => p && !/^(amp|index|default|home)$/i.test(p));
 // A part that tells one page of a site from another, not a word such as "view".
 const TELLING = /[-_\d]/;

@@ -357,6 +357,18 @@ pub fn search_text(body: &str) -> String {
     lines.join("\n")
 }
 
+/// What a canvas holds that other records may hold too: its text cards, and
+/// the address or file of each other card.
+pub fn held_text(body: &str) -> String {
+    let (nodes, _) = nodes(body);
+    let held = nodes.iter().map(|n| match field(n, "type") {
+        "file" => format!("[[{}]]", field(n, "file")),
+        "link" => field(n, "url").to_string(),
+        _ => field(n, "text").to_string(),
+    });
+    held.collect::<Vec<_>>().join("\n\n")
+}
+
 /// The titles of the notes a canvas links: each note card's file name, then
 /// the links in its text cards. Edges link nothing.
 pub fn link_titles(body: &str) -> Vec<String> {

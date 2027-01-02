@@ -5,6 +5,7 @@ use std::sync::{Arc, LazyLock};
 
 use aquamarine_core::markdown::percent_decode;
 use aquamarine_core::untrusted;
+use aquamarine_core::web_address::{hash_page, key_of};
 use axum::http::StatusCode;
 use chrono::SecondsFormat;
 use regex::Regex;
@@ -91,42 +92,6 @@ pub(super) fn problem_of(refused: &str) -> &'static str {
         Some(status) if status == "401" || status == "402" => "sign-in",
         _ => "error",
     }
-}
-
-/// Some sites have each page after `#/` or `#!`.
-fn hash_page(url: &Url) -> Option<&str> {
-    url.fragment().filter(|part| part.starts_with(['/', '!']))
-}
-
-/// The form in which two addresses of one page are equal: `keyOf` in
-/// `clients/app/src/saved_address.ts`.
-fn key_of(url: &Url) -> String {
-    let tracks = |name: &str| {
-        let name = name.to_ascii_lowercase();
-        name.starts_with("utm_") || name == "fbclid" || name == "gclid"
-    };
-    let mut url = url.clone();
-    if url.query_pairs().any(|(name, _)| tracks(&name)) {
-        let kept: Vec<(String, String)> = url
-            .query_pairs()
-            .filter(|(name, _)| !tracks(name))
-            .map(|(name, value)| (name.into_owned(), value.into_owned()))
-            .collect();
-        url.query_pairs_mut().clear().extend_pairs(kept);
-    }
-    let mut key = url.host_str().unwrap_or_default().to_string();
-    if let Some(port) = url.port() {
-        key.push_str(&format!(":{port}"));
-    }
-    let path = url.path();
-    key.push_str(path.strip_suffix('/').unwrap_or(path));
-    if let Some(query) = url.query().filter(|query| !query.is_empty()) {
-        key.push_str(&format!("?{query}"));
-    }
-    if let Some(part) = hash_page(&url) {
-        key.push_str(&format!("#{part}"));
-    }
-    key
 }
 
 fn random(text: &str) -> bool {
