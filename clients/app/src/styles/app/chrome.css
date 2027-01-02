@@ -98,7 +98,7 @@
 /* The More sheet: what the desktop status bar holds, along the bottom edge.
    :root outranks the kit's utilities, which load after this sheet. */
 :root :is(.more-sheet, .workspace-sheet) { top: auto; bottom: 0; left: 0; translate: none; width: 100%; max-width: none; max-height: 85dvh; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px max(16px, var(--safe-right)) calc(16px + var(--safe-bottom)) max(16px, var(--safe-left)); border-radius: var(--radius-xl) var(--radius-xl) 0 0; border-width: 1px 0 0; }
-:root :is(.more-sheet, .workspace-sheet) > [aria-label="Close"] { right: calc(8px + var(--safe-right)); }
+:root :is(.more-sheet, .workspace-sheet) > [aria-label="Close"] { top: 24px; right: calc(8px + var(--safe-right)); translate: 0 -50%; }
 .more-list { display: flex; flex-direction: column; }
 .more-list hr { margin: 8px 0; }
 .more-note { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
