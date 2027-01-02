@@ -15,15 +15,37 @@ const devices = deviceKeys();
 
 // Text in memory only so far, by id: the device key can't be read, or the
 // device has none and it isn't known yet whether the notes are plain.
-interface Unstored { store: Store; account: string; text: string; write: (kept: string) => void; trying?: Promise<void> | undefined }
+// `at`: its nextOrder.
+interface Unstored { store: Store; account: string; text: string; at: number; write: (kept: string) => void; trying?: Promise<void> | undefined }
 export const unstored = new Map<string, Unstored>();
 retries.add(() => { for (const [id, one] of unstored) tryStore(id, one).catch(() => {}); });
+
+// The place of a change among those of every window, later than the one `after`.
+// It starts from the time and only goes up, also when the clock is set back.
+const ORDER = "aquamarine.order";
+let latest = 0;
+export function nextOrder(after = 0) {
+  let stored = 0;
+  try { stored = Number(localStorage.getItem(ORDER)) || 0; } catch { /* storage unavailable */ }
+  latest = Math.max(Date.now(), stored + 1, latest + 1, after + 1);
+  try { localStorage.setItem(ORDER, String(latest)); } catch { /* storage full or unavailable */ }
+  return latest;
+}
+
+// Text removed at `at`. What another window still holds in memory from before
+// goes there too, as storage may have no room to say so.
+const removals = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("aquamarine:stored-text");
+if (removals) removals.onmessage = ({ data: { id, at } }) => { if ((unstored.get(id)?.at ?? at) < at) unstored.delete(id); };
+export function dropText(id: string, at = nextOrder()) {
+  unstored.delete(id);
+  removals?.postMessage({ id, at });
+}
 
 // Gives `write` the text as it may be stored: plain where the workspace's
 // notes are known to be plain, sealed otherwise. Tried again until it is
 // stored, replaced, or taken out of `unstored`.
-export async function keepText(store: Store, account: string, id: string, text: string, write: (kept: string) => void) {
-  const one: Unstored = { store, account, text, write };
+export async function keepText(store: Store, account: string, id: string, text: string, at: number, write: (kept: string) => void) {
+  const one: Unstored = { store, account, text, at, write };
   unstored.set(id, one);
   retries.forEach((retry) => retry());
   await tryStore(id, one);

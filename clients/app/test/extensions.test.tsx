@@ -2174,7 +2174,7 @@ describe("the aquamarine object", () => {
     await call("settings.set", { last: "good" });
     const good = store.read(key)!;
     const form = JSON.parse(good.slice("sealed:".length));
-    for (const damaged of ["sealed:{", "sealed:null", `sealed:${JSON.stringify({ device: form.device })}`, good.replace(form.ciphertext, `${form.ciphertext.slice(0, -8)}AAAAAAAA`)]) {
+    for (const damaged of ["null", "5", "[1]", "sealed:{", "sealed:null", `sealed:${JSON.stringify({ device: form.device })}`, good.replace(form.ciphertext, `${form.ciphertext.slice(0, -8)}AAAAAAAA`)]) {
       expect(damaged).not.toBe(good);
       store.write(key, damaged);
       expect(await call("settings.get"), damaged).toEqual({});

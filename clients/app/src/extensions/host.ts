@@ -9,7 +9,7 @@
 // `ext_origin:<account>:<id>` (the custom index it came from), `ext_index_url`.
 // The server binds an extension's token to one workspace, so enabling and
 // settings are per workspace: `ext_settings:<account>:<id>`,
-// `ext_settings_at:<account>:<id>` (when they were saved), `ext_enabled:<account>`, `ext_token:<account>:<id>`,
+// `ext_settings_at:<account>:<id>` (their nextOrder), `ext_enabled:<account>`, `ext_token:<account>:<id>`,
 // `ext_device:<account>:<id>`, `ext_scopes:<account>:<id>` (the scopes the
 // person granted), `ext_registered:<account>:<id>` (the manifest version
 // whose collections and tools the server last took),
@@ -42,7 +42,7 @@ import { coreLabel, parseCoreRef, type Backlink } from "../links";
 import { notesLinking } from "../link_search";
 import { linkIndexFor, refsIn } from "../link_index";
 import { changeRows, noteWords } from "../note_words";
-import { keepText, openText, unstored } from "../stored_text";
+import { dropText, keepText, nextOrder, openText, unstored } from "../stored_text";
 import * as cc from "../collection_crypto";
 import { builtIn, hostFor, registerHost } from "./hosts";
 import { parseExtRoute } from "../ext_routes";
@@ -232,7 +232,7 @@ const TRAY_NOT_NOW_LIMIT = 2;
 type StatePart = "state" | "sealed" | "tray";
 
 const NO_VIEW: View = { route: "", pageId: null };
-// When the settings under `key` were saved.
+// The nextOrder of the settings under `key`.
 const settingsAt = (key: string) => key.replace("ext_settings:", "ext_settings_at:");
 const TOKEN_KEYS = ["ext_token", "ext_device", "ext_scopes", "ext_choice"];
 
@@ -1409,7 +1409,7 @@ export class ExtensionHost extends EventTarget {
   }
 
   private dropSettings(key: string) {
-    unstored.delete(key);
+    dropText(key);
     this.store.write(key, null);
     this.store.write(settingsAt(key), null);
   }
@@ -3572,22 +3572,23 @@ const HANDLERS: Record<string, Handler> = {
   },
   async "settings.get"(ext) {
     const key = this.key("ext_settings", ext.manifest.id);
-    const kept = unstored.get(key)?.text ?? this.store.read(key);
+    const held = unstored.get(key);
+    // Another window can have saved newer ones since.
+    const kept = held && !(Number(this.store.read(settingsAt(key))) > held.at) ? held.text : this.store.read(key);
     const text = kept && await openText(this.store.accountId!, key, kept);
-    try { return JSON.parse(text || "{}"); } catch { return {}; }
+    try { return obj(JSON.parse(text || "{}"), "settings"); } catch { return {}; }
   },
   async "settings.set"(ext, [values]) {
     const json = JSON.stringify(obj(values, "settings"));
     if (json.length > SETTINGS_LIMIT) throw new Error(`settings are larger than ${SETTINGS_LIMIT / 1024} KB`);
     const key = this.key("ext_settings", ext.manifest.id);
     // An extension that reads notes may copy their text into its settings.
-    const at = Date.now();
-    await keepText(this.store, this.store.accountId!, key, json, (kept) => {
+    const at = nextOrder(Number(this.store.read(settingsAt(key))) || 0);
+    await keepText(this.store, this.store.accountId!, key, json, at, (kept) => {
       // Stored late, they don't replace another window's newer ones; as in storeDraft (reply_send.ts).
-      const stored = Number(this.store.read(settingsAt(key)));
-      if (stored > at && stored <= Date.now()) return;
+      if (Number(this.store.read(settingsAt(key))) > at) return;
       this.store.write(key, kept);
-      // The settings are saved even when their time doesn't fit in storage.
+      // The settings are saved even when their order doesn't fit in storage.
       try { this.store.write(settingsAt(key), at); } catch { /* storage full */ }
     });
     return JSON.parse(json);
