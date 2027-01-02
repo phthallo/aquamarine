@@ -691,9 +691,10 @@ describe("words from notes in this device's plain storage", () => {
   });
 
   it.each([
-    ["with an older one stored", true],
-    ["with none stored", false]
-  ])("does not bring back a draft another window cleared while the device key could not be read, %s", async (_, stored) => {
+    ["with an older one stored", true, 0],
+    ["with none stored", false, 0],
+    ["by a clock that ran ahead", false, 60_000]
+  ])("does not bring back a draft another window cleared while the device key could not be read, %s", async (_, stored, ahead) => {
     await begin();
     const warned = quiet();
     localStorage.setItem(PINNED, JSON.stringify({ a1: pages }));
@@ -709,7 +710,9 @@ describe("words from notes in this device's plain storage", () => {
     app.setDraft(app.store, reply("r2"), "kept secret");
     await vi.waitFor(() => expect(warned).toHaveBeenCalledWith(expect.stringContaining("r2 is in memory only")));
     await later();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + ahead);
     other.setDraft(other.store, reply("r1"), "Hi");
+    clock.mockRestore();
     device.locked = false;
     await app.store.sync();
     await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(DRAFTS)!).r2).toBeDefined());
@@ -755,9 +758,11 @@ describe("words from notes in this device's plain storage", () => {
     await vi.waitFor(() => expect(full).toHaveBeenCalledWith(DRAFTS, expect.anything()));
     await new Promise((done) => setTimeout(done, 5));
     other.setDraft(other.store, reply("r1"), "Hi");
+    await new Promise((done) => setTimeout(done, 5));
     full.mockRestore();
     await app.store.sync();
-    await vi.waitFor(() => expect(JSON.parse(localStorage.getItem(DRAFTS) ?? "{}")).toHaveProperty("r1.sealed"));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(JSON.parse(localStorage.getItem(DRAFTS) ?? "{}")).not.toHaveProperty("r1.sealed");
     await other.store.sync();
     expect(JSON.parse(localStorage.getItem(DRAFTS)!)).toEqual({ r1: { at: expect.any(Number) } });
   });
