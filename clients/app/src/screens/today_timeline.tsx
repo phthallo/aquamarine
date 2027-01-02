@@ -225,6 +225,12 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
     setTodayTab("timeline");
     (arrow?.isConnected ? arrow : title1).focus();
   };
+  // The link goes with the other day, so the focus moves to the next day's arrow.
+  const toToday = (e: MouseEvent & { currentTarget: HTMLElement }) => {
+    const next = e.currentTarget.parentElement!.querySelector<HTMLElement>(".day-nav > :last-child");
+    setOffset(0);
+    next?.focus();
+  };
   createEffect(() => { if (cardToShow()) setOffset(0); });
   // The page has its own Escape once it has loaded (needs_you.tsx).
   createEffect(() => {
@@ -245,7 +251,7 @@ export function TimelineScreen(props: { store: Store; nav: Nav; actions: (date: 
         <Show when={isToday() && store().today}><QuestionLink store={props.store} dismissed={dismissed()} dismiss={(id) => setDismissed(new Set([...dismissed(), id]))} restore={(id) => setDismissed(new Set([...dismissed()].filter((d) => d !== id)))} /></Show>
         <div class="actions tl-head-menu">
           <OverflowMenu actions={props.actions(date(), isToday())} />
-          <Show when={!isToday()}><Button variant="link" size="sm" class="back-today h-auto p-0" aria-label="Back to today" onClick={() => setOffset(0)}>Today</Button></Show>
+          <Show when={!isToday()}><Button variant="link" size="sm" class="back-today h-auto p-0" aria-label="Back to today" onClick={toToday}>Today</Button></Show>
           {/* Last: the actions differ between today and other days. */}
           <Stepper class="day-nav" unit="day" onStep={(d) => { setTodayTab("timeline"); setOffset(offset() + d); }} />
         </div>
