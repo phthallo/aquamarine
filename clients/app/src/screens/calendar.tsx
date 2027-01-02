@@ -136,6 +136,7 @@ const MIN_COLUMN = 80;
 const gutter = () => 48 * textScale();
 // The least height of a block on a touch screen, a finger's target.
 const TOUCH_BLOCK = 44;
+const EINK_BLOCK = 48;
 // All-day items shown per day before "+N more".
 const ALLDAY_SHOWN = 3;
 function fittingMode(mode: Mode, width: number): Mode {
@@ -567,8 +568,10 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const shownDates = createMemo(() => dates().slice(shownDayPage() * daysPerPage(), (shownDayPage() + 1) * daysPerPage()), [], { equals: (a, b) => a.join() === b.join() });
   // Lanes a day column has room for; before the first measure, the most.
   const maxLanes = () => (width() ? lanesThatFit((width() - gutter()) / Math.max(1, shownDates().length)) : Infinity);
-  const coarse = useMedia(COARSE);
-  const least = () => (coarse() ? TOUCH_BLOCK : MIN_BLOCK_HEIGHT * textScale());
+  const touch = useMedia(COARSE);
+  const coarse = () => touch() || eink();
+  const touchBlock = () => (eink() ? EINK_BLOCK : TOUCH_BLOCK);
+  const least = () => (coarse() ? touchBlock() : MIN_BLOCK_HEIGHT * textScale());
   // The rows that each page of hours ends at: without pages, only the last.
   const pageEnds = () => Array.from({ length: hourPages() }, (_, page) => Math.min((page + 1) * hoursPerPage(), hours().length));
   type Fitted = ReturnType<typeof fitLanes<Item>>;
@@ -608,7 +611,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     const shown = height - above - below;
     return (above || below) && shown >= EINK_LINE * textScale() ? { above, below, shown } : null;
   };
-  const short = (block: Timed<unknown>) => (cutOf(block)?.shown ?? Infinity) < 2 * EINK_LINE * textScale() || isShort(block, hourHeight() / textScale(), coarse() ? TOUCH_BLOCK / textScale() : undefined);
+  const short = (block: Timed<unknown>) => (cutOf(block)?.shown ?? Infinity) < 2 * EINK_LINE * textScale() || isShort(block, hourHeight() / textScale(), coarse() ? touchBlock() / textScale() : undefined);
 
   const title = () => {
     const a = localDay(range().from);
