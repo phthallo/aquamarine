@@ -4,7 +4,7 @@ import type { AiAction } from "../types";
 import { diffText, labelled } from "../text_diff";
 import { fmtDay, noteTitle, workspaceToday } from "../format";
 import { CORE, makesView } from "../ai_session";
-import { changeClock, labelOf, moment, taskDetail } from "../change_detail";
+import { changeClock, fieldValue, isBlank, labelOf, moment, taskDetail } from "../change_detail";
 import { changeTime } from "../event_times";
 import { openNoteLine } from "../journal_link";
 import { addedNow } from "../note_log";
@@ -100,6 +100,9 @@ function recordName(store: Store | undefined, id: string) {
   return page ? noteTitle(page) : store?.tasks.get(id)?.title ?? store?.cachedEvents().find((e) => e.id === id)?.title;
 }
 
+// The fields of an event whose values are codes.
+const IN_CODE = new Set(["recurrence", "reminder", "excluded_dates", "record_refs"]);
+
 // The title of a new task that is too long for the summary.
 function cutTitle(action: AiAction): string | null {
   const title = action.tool === "tasks_create" && typeof action.arguments.title === "string" ? action.arguments.title.trim().split(/\s+/).join(" ") : "";
@@ -112,9 +115,10 @@ export const taskText = (action: AiAction) => (isTask(action) && typeof action.a
 export const isTask = (action: AiAction) => !action.remote && (action.tool === "tasks_create" || action.tool === "tasks_update");
 
 // The arguments listed by name: all of them for another server, else those
-// that neither the diff nor `hidden` covers.
-const listed = (action: AiAction, inDiff: boolean) => Object.entries((!action.memory && action.arguments) || {})
-  .filter(([k, v]) => action.remote || (!hidden(k, v, action.tool) && (!inDiff || k !== NOTE_TEXT[action.tool])));
+// that neither the diff nor `hidden` covers, without the id of a repeating
+// event that this device doesn't have.
+const listed = (action: AiAction, inDiff: boolean, store: Store | undefined) => Object.entries((!action.memory && action.arguments) || {})
+  .filter(([k, v]) => action.remote || (!hidden(k, v, action.tool) && (!inDiff || k !== NOTE_TEXT[action.tool]) && (k !== "series_id" || !v || !!recordName(store, String(v)))));
 
 // Whether ActionArgs shows anything for the action.
 export function hasDetails(action: AiAction, store: Store | undefined): boolean {
@@ -123,7 +127,7 @@ export function hasDetails(action: AiAction, store: Store | undefined): boolean 
   if (isTask(action)) return !!(taskLine(action, store) || cutTitle(action));
   if (action.collection?.parts.length) return true;
   const change = noteChange(action, store);
-  return !!(change && (change.before || change.after)) || !!unread(action, store) || listed(action, !!change).length > 0;
+  return !!(change && (change.before || change.after)) || !!unread(action, store) || listed(action, !!change, store).length > 0;
 }
 
 // What an action sends when accepted: a task as one line, a note's change as
@@ -152,7 +156,7 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
   const own = createMemo(() => ownOf(props.store, props.action));
   const rest = () => {
     const at = (key: string) => own()?.order.indexOf(key) ?? 0;
-    return listed(props.action, !!change()).sort(([a], [b]) => at(a) - at(b));
+    return listed(props.action, !!change(), props.store).sort(([a], [b]) => at(a) - at(b));
   };
   // The link itself goes to the note.
   const findLine = (page: string) => { const { quote } = props.action.arguments; if (typeof quote === "string") openNoteLine(() => {}, page, quote); };
@@ -160,6 +164,7 @@ function OwnArgs(props: { action: AiAction; store?: Store | undefined; class?: s
   const taskRow = (args: Record<string, unknown>) => [args.title, ...taskDetail(props.store, { ...props.action, tool: "tasks_create", arguments: args })].join(", ");
   const shown = (key: string, value: unknown) => {
     if (props.action.tool === "meetings_tasks" && key === "tasks" && Array.isArray(value) && value.length) return value.map(taskRow).join("\n");
+    if (props.action.tool.startsWith("events_") && IN_CODE.has(key) && !isBlank(value) && value !== "off") return fieldValue(props.store, key, value);
     if (typeof value !== "string" || !value) return asText(value);
     const person = own() && ownPerson(props.store!, value);
     if (person !== undefined) return person;

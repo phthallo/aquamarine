@@ -7,7 +7,7 @@ export const FIELD_LABELS: Record<string, string> = {
   recurrence: "Repeat", reminder_minutes: "Reminder", reminder: "Reminder", assignee_id: "Assignee", snoozed_until: "Snooze", blocked_by: "Blocked by",
   // The assistant's `tasks_update` names a member here.
   assignee: "Assignee",
-  body: "Text", note_date: "Date", color: "Colour",
+  domain_id: "Domain", body: "Text", note_date: "Date", color: "Colour",
   starts_at: "Start", ends_at: "End", meeting_url: "Meeting link", excluded_dates: "Skipped dates", series_id: "Repeating event", done_start: "Done", use_custom_css: "Custom CSS"
 };
 // Labels that need more words inside a sentence.
