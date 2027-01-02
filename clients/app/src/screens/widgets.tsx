@@ -6,6 +6,7 @@ import type { Nav } from "./shell";
 import { leaves, normalizeLayout, type Widget } from "../layout";
 import { noteTitle } from "../format";
 import { ArrowUpRight, Ellipsis } from "lucide-solid";
+import { focusName, settingsAnchor } from "~/ui/bar_title";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { IconButton } from "~/ui/icon-button";
 import type { TileSize } from "~/ui/responsive";
@@ -163,9 +164,9 @@ export function WidgetMenu(props: { head: () => HTMLElement | undefined; label?:
   return (
     <Show when={props.head()}>{(el) => (
       <Portal mount={el()}>
-        <DropdownMenu>
+        <DropdownMenu getAnchorRect={settingsAnchor}>
           <DropdownMenuTrigger as={IconButton} class="widget-settings" label={props.label ?? "View settings"}><Ellipsis size={16} aria-hidden="true" /></DropdownMenuTrigger>
-          <DropdownMenuContent class="widget-settings-menu"><Suspense>{props.children}</Suspense></DropdownMenuContent>
+          <DropdownMenuContent class="widget-settings-menu" onCloseAutoFocus={focusName}><Suspense>{props.children}</Suspense></DropdownMenuContent>
         </DropdownMenu>
       </Portal>
     )}</Show>
