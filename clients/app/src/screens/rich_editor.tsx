@@ -186,7 +186,8 @@ export function RichEditor(props: { store?: Store | undefined; body: string; onB
       });
       const hit = found.find((f) => f.at >= near) ?? found[0];
       if (!hit) return;
-      const { tr } = view.state;
+      // Read at once, so a short one isn't taken for typing.
+      const tr = view.state.tr.setMeta(richSuggestKey, true);
       const end = hit.at + hit.size;
       if (!was) { view.dispatch(markPulse(tr.insertText(text, hit.at, end))); return; }
       // A link beside other words, and not over them, came with a space.
