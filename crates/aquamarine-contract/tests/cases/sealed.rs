@@ -40,6 +40,7 @@ pub const CASES: &[Case] = &[
     ),
     case("sealed/key-token-creates-again", key_token_creates_again),
     case("sealed/key-token-edits-canvas-cards", key_token_canvas_edit),
+    case("sealed/undo-of-what-a-client-made", undo_of_made),
     case(
         "sealed/no-version-of-an-edited-note-is-kept",
         no_version_kept,
@@ -336,6 +337,123 @@ fn key_token_canvas_edit(env: &Env) -> Outcome {
     let back = ws.get(&format!("/pages/{made}"))?;
     back.same("/parent_id", Value::Null)?;
     back.same("/ciphertext", json!(newer))?;
+    Ok(())
+}
+
+/// Undo takes back a note and an event that a client made in an encrypted
+/// workspace, once, and not when they were edited since. What is kept for it
+/// holds none of their text.
+fn undo_of_made(env: &Env) -> Outcome {
+    let Sealed {
+        ws,
+        kim,
+        pages,
+        events,
+    } = sealed_workspace(env)?;
+    let token = new_token(
+        &ws,
+        &kim,
+        &[
+            "read:notes",
+            "write:notes",
+            "read:calendar",
+            "write:calendar",
+        ],
+        &[
+            (CORE, "pages", pages.as_slice()),
+            (CORE, "calendar_events", events.as_slice()),
+        ],
+    );
+    let header = token.header(&token.send(&ws)?)?;
+    let note = json!({ "title": "Oncology", "body": "Ask about Friday" });
+    let event = json!({ "title": "Oncology", "description": "Ask about Friday",
+        "location": "Ward 7", "starts_at": "2027-03-01T09:00:00Z", "ends_at": "2027-03-01T10:00:00Z" });
+    let edit_note = json!({ "text": "Bring the letter" });
+    let edit_event = json!({ "title": "Oncology, bring the letter" });
+    for (create, args, edit, change, path) in [
+        ("notes_create", note, "notes_append", edit_note, "pages"),
+        (
+            "events_create",
+            event,
+            "events_update",
+            edit_event,
+            "calendar_events",
+        ),
+    ] {
+        let make = || -> Result<(String, String), String> {
+            let made = mcp_tool(&ws, &header, create, args.clone())?;
+            let row: String = env
+                .scalar(
+                    sqlx::query_scalar(
+                        "SELECT concat_ws(' ', id, arguments->>'id') FROM ai_actions \
+                         WHERE account_id = $1 AND tool = $2 ORDER BY created_at DESC LIMIT 1",
+                    )
+                    .bind(ws.account_id)
+                    .bind(create),
+                )
+                .map_err(|e| format!("{create} answered {made}: {e}"))?;
+            let (action, id) = row.split_once(' ').ok_or("no id")?;
+            Ok((format!("/ai/actions/{action}/undo"), id.to_string()))
+        };
+        let (undo, id) = make()?;
+        ws.post(&undo, json!({}))?.ok()?;
+        let left = ws.get(&format!("/{path}/{id}"))?;
+        if path == "pages" {
+            if left.at("/archived_at").is_null() {
+                return Err(format!("{create} undone left {}", excerpt(&left.body)));
+            }
+        } else {
+            left.status(404)?;
+        }
+        ws.post(&undo, json!({}))?.status(409)?;
+
+        let (undo, id) = make()?;
+        let mut change = change;
+        change["id"] = json!(id);
+        mcp_tool(&ws, &header, edit, change)?;
+        let edited = ws.get(&format!("/{path}/{id}"))?;
+        ws.post(&undo, json!({}))?.status(409)?;
+        let kept = ws.get(&format!("/{path}/{id}"))?;
+        kept.same("/ciphertext", edited.at("/ciphertext").clone())?;
+        kept.same("/archived_at", edited.at("/archived_at").clone())?;
+    }
+
+    // Deleting a repeating event deletes the occurrences that were changed.
+    let weekly = json!({ "title": "Oncology", "recurrence": "FREQ=WEEKLY",
+        "starts_at": "2027-03-01T09:00:00Z", "ends_at": "2027-03-01T10:00:00Z" });
+    mcp_tool(&ws, &header, "events_create", weekly)?;
+    let row: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT concat_ws(' ', id, arguments->>'id') FROM ai_actions \
+             WHERE account_id = $1 ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(ws.account_id),
+    )?;
+    let (action, series) = row.split_once(' ').ok_or("no id")?;
+    let own = Uuid::new_v4().to_string();
+    let text = json!({ "title": "Moved by hand" });
+    ws.post(
+        "/calendar_events",
+        json!({ "id": own, "key_version": 1, "series_id": series, "original_date": "2027-03-08",
+                "ciphertext": seal(&events, &ws, "calendar_events", &own, text)?,
+                "starts_at": "2027-03-08T11:00:00Z", "ends_at": "2027-03-08T12:00:00Z" }),
+    )?
+    .status(201)?;
+    ws.post(&format!("/ai/actions/{action}/undo"), json!({}))?
+        .status(409)?;
+    ws.get(&format!("/calendar_events/{own}"))?.status(200)?;
+
+    let kept: String = env.scalar(
+        sqlx::query_scalar(
+            "SELECT string_agg(a::text, ' ') FROM ai_actions a WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    for text in ["Oncology", "Friday", "Ward", "letter"] {
+        if kept.contains(text) {
+            return Err(format!("the changes keep {text}: {kept}"));
+        }
+    }
     Ok(())
 }
 
