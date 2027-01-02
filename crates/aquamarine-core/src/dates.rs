@@ -526,7 +526,7 @@ fn parse_rest(
 fn leads_to_length(after: &str, first: bool, today: NaiveDate, order: Option<DateOrder>) -> bool {
     static NO_NOUN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?i)^(?:about|after|alone|and|around|at|before|by|during|each|every|from|in|inside|last|max|near|next|on|online|or|outside|per|then|this|to|today|together|tonight|total|until|w|while|with)\b",
+            r"(?i)^(?:about|after|alone|and|around|at|before|by|during|each|every|for|from|in|inside|last|max|near|next|on|online|or|outside|per|then|this|to|today|together|tonight|total|until|w|while|with)\b",
         )
         .expect("a valid pattern")
     });
@@ -2655,6 +2655,11 @@ mod tests {
             ("gym for 45 min every monday", "gym", 45),
             ("gym for 45 min @ PureGym", "gym", 45),
             ("for 45 min gym", "gym", 45),
+            (
+                "book room for 2 hours for party",
+                "book room for party",
+                120,
+            ),
         ] {
             let r = parsed(line);
             if (r.title.as_str(), r.duration_minutes) != (title, Some(minutes)) {
