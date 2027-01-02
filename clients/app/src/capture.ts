@@ -414,6 +414,7 @@ export class CaptureChat {
     this.runningWaiting = false;
     this.phoneTasks = [];
     this.quickEdited.clear();
+    this.tookLine.clear();
     this.channel?.close();
     this.channel = null;
     this.channelKey = null;
@@ -2122,9 +2123,12 @@ export class CaptureChat {
         const back = undone.filter((u) => ids.includes(u.id));
         undone = undone.filter((u) => !back.includes(u));
         for (const { pageId, rows } of back) if (pageId) removeDecisions(store, pageId, rows);
+        for (const { message } of back) void this.takeLineAgain(message).catch(failed);
         count(back.map((u) => u.message), 1);
       });
-      undone = before.filter(({ id }) => !store.knownTask(store.serverId(id))).map(({ id, message, line, task }) => ({ id, message, task, ...dismissLine(store, message, line, task) }));
+      const gone = before.filter(({ id }) => !store.knownTask(store.serverId(id)));
+      for (const { message } of gone) await this.putLineBack(message);
+      undone = gone.map(({ id, message, line, task }) => ({ id, message, task, ...dismissLine(store, message, line, task) }));
       count(undone.map((u) => u.message), -1);
       return new Partly(kept, said(undone.length));
     }, redo: async () => {
@@ -2132,9 +2136,25 @@ export class CaptureChat {
       // Redo makes only a task that this device knew.
       const redone = undone.filter((u) => u.task);
       for (const { pageId, rows } of redone) if (pageId) removeDecisions(store, pageId, rows);
+      for (const { message } of redone) await this.takeLineAgain(message);
       count(redone.map((u) => u.message), 1);
       return redone.length ? new Partly(0, said(redone.length)) : NOTHING;
     } } });
+  }
+
+  // Lone checkbox lines that left the note once their task was made, by message
+  // id, and whether Undo of the task has put the line back.
+  private tookLine = new Map<string, "out" | "back">();
+  private async putLineBack(message: CaptureMessage) {
+    if (this.tookLine.get(message.id) !== "out") return;
+    this.tookLine.set(message.id, "back");
+    message.leftOut = true;
+    await this.keep(message.id);
+  }
+  private async takeLineAgain(message: CaptureMessage) {
+    if (this.tookLine.get(message.id) !== "back" || !message.written) return;
+    await this.unjournal(message.id);
+    if (!message.written) this.tookLine.set(message.id, "out");
   }
 
   // Not awaited: the read can wait on the network, and the message's tasks must not.
@@ -2358,7 +2378,10 @@ export class CaptureChat {
       const held = !!message.written;
       await this.unjournal(message.id);
       // An entry edited in the note stays there, so there's nothing to keep.
-      if (request && held && !message.written) message.leftOut = true;
+      if (held && !message.written) {
+        if (oneCheckbox) this.tookLine.set(message.id, "out");
+        if (request) message.leftOut = true;
+      }
     } else if (journal && message.pageId && message.written) {
       const pageId = store.serverId(message.pageId);
       const links = savedAutonomy(store).link === "off" ? [] : await entryLinks(store, journal.links ?? [], pageId);

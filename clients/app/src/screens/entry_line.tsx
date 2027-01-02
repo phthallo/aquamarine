@@ -273,6 +273,7 @@ export function EntryLine(props: {
     || (rest().get(run.id)?.length ?? 0) > 0 || store().ai.draftIds(run).length > 0 || blocksOf(run).some((b) => shows(b) && !skip(run, b))));
   const sent = () => latest().filter(isSentNotification);
   const uncounted = () => (props.tasks.length ? 0 : props.made);
+  const tasksAdded = () => (uncounted() === 1 ? "Task added" : `${uncounted()} tasks added`);
 
   // What the closed line says: first what waits for the member.
   const line = createMemo((): ResultsProps["line"] => {
@@ -299,7 +300,6 @@ export function EntryLine(props: {
     if (text && "text" in text && text.text) return { icon: MessageSquare, name: plainText(text.text).replace(/\s+/g, " ") };
     return { icon: MessageSquare, state: sent().length ? sentText(sent().length) : latest().some((a) => a.status === "rejected") || run?.question ? "Dismissed" : "Reply" };
   });
-  const tasksAdded = () => (uncounted() === 1 ? "Task added" : `${uncounted()} tasks added`);
   const reply = () => props.fold?.reply();
   const guess = () => { const f = props.message?.filed; return f?.guess && !f.task && !f.recipe ? f : undefined; };
   const foot = () => undos().length > 1 || !!reply() || !!guess();

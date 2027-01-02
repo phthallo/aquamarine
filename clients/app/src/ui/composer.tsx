@@ -1,4 +1,4 @@
-import { children, createEffect, createMemo, createSignal, ErrorBoundary, Show, Suspense, type JSX, type Signal } from "solid-js"
+import { children, createEffect, createMemo, createSignal, ErrorBoundary, on, Show, Suspense, type JSX, type Signal } from "solid-js"
 import { lazy } from "~/lazy"
 import { ArrowUp } from "lucide-solid"
 
@@ -25,6 +25,10 @@ export function addText(box: HTMLTextAreaElement, text: string) {
   box.dispatchEvent(new Event("input", { bubbles: true }))
   box.focus()
 }
+
+// The draft typed in last and its caret, which a box that takes the draft over
+// starts at: setting a field's value moves its caret to the end.
+let typedLast = { text: "", at: 0 }
 
 // The address a paste holds and nothing else, on a line with no words.
 function pastedAddress(data: DataTransfer | null, box: HTMLTextAreaElement) {
@@ -100,8 +104,20 @@ export function Composer(props: {
   const text = () => signal()[0]()
   const setText = (value: string) => signal()[1](value)
   let input!: HTMLTextAreaElement
-  const changed = () => props.onChange?.(input.value, input.selectionStart ?? input.value.length)
+  const changed = () => {
+    const at = input.selectionStart ?? input.value.length
+    typedLast = { text: input.value, at }
+    props.onChange?.(input.value, at)
+  }
+  // The draft can have joined words that the box had, on a line of its own.
+  const placeCaret = () => {
+    const { value, selectionStart } = input, { text, at } = typedLast
+    const from = value.length - text.length
+    if (!text || document.activeElement !== input || selectionStart !== value.length || !`\n${value}`.endsWith(`\n${text}`)) return
+    input.setSelectionRange(from + at, from + at)
+  }
   createEffect(() => { text(); fitText(input) })
+  createEffect(on(() => signal()[0], placeCaret, { defer: true }))
   const over = createMemo(() => overLimit(props.pieces ?? []))
   const waiting = () => (props.pieces?.length ?? 0) + (props.links?.length ?? 0)
   const empty = () => !text().trim() && !props.links?.length && !props.pieces?.some((p) => !over().has(p.id))
@@ -181,6 +197,7 @@ export function Composer(props: {
           onCompositionStart={() => speech?.leave()}
           onKeyUp={(e) => { if (e.key.startsWith("Arrow") || e.key === "Home" || e.key === "End") changed() }}
           onClick={changed}
+          onFocus={placeCaret}
           onPaste={(e) => {
             const files = pastedFiles(e.clipboardData)
             if (files.length && props.onAdd) {
