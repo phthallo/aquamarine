@@ -3,7 +3,7 @@
    text inside that scroll; the page would scroll for it otherwise. */
 .ai-answer { position: relative; margin: 0 0 8px; padding: 12px 16px 4px; border: 1px solid transparent; border-radius: var(--radius-lg); background: var(--surface); max-height: min(45dvh, 420px); overflow-y: auto; overscroll-behavior: contain; }
 .ai-answer:has(.ai-drawing) { max-height: min(70dvh, 640px); }
-.ai-answer:focus { outline: none; }
+@media not (pointer: coarse) { :root:not([data-eink="on"]) .ai-answer:focus { outline: none; } }
 /* Stays as a long conversation scrolls under it. */
 .ai-answer-head { position: sticky; top: -12px; z-index: 1; margin: -12px -4px 4px 0; padding-top: 12px; background: var(--surface); }
 :is(.ai-answer-head, .ai-card-head) { display: flex; align-items: center; }

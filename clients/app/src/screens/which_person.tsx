@@ -30,16 +30,15 @@ function search(people: Person[], title: string) {
   ));
 }
 
-// `later`: how many entries are after this one. The next one closes it to a line. `answered`: once
-// the choices are gone.
-export function WhichPerson(props: { store: Store; which: Which; of: string; later: number; answered: () => void }) {
+// `later`: how many entries are after this one. The next one closes it to a line.
+export function WhichPerson(props: { store: Store; which: Which; of: string; later: number }) {
   // The buttons stay enabled, as a disabled one loses the focus.
   let busy = false;
   const open = () => !props.later || opened().get(keyOf(props.which)) === props.later;
   const choose = async (person: string) => {
     if (busy) return;
     busy = true;
-    try { if (await attempt(() => answer(props.store, props.which, person))) props.answered(); } finally { busy = false; }
+    try { await attempt(() => answer(props.store, props.which, person)); } finally { busy = false; }
   };
   const find = () => void attempt(async () => {
     const id = await search(await choices(props.store), props.which.title);
@@ -58,6 +57,6 @@ export function WhichPerson(props: { store: Store; which: Which; of: string; lat
   );
 }
 
-export const WhichPeople = (props: { store: Store; list: Which[]; of: string; later: number; answered: () => void }) => (
-  <For each={props.list.map(keyOf)}>{(key) => <Show when={props.list.find((w) => keyOf(w) === key)}>{(which) => <WhichPerson store={props.store} which={which()} of={props.of} later={props.later} answered={props.answered} />}</Show>}</For>
+export const WhichPeople = (props: { store: Store; list: Which[]; of: string; later: number }) => (
+  <For each={props.list.map(keyOf)}>{(key) => <Show when={props.list.find((w) => keyOf(w) === key)}>{(which) => <WhichPerson store={props.store} which={which()} of={props.of} later={props.later} />}</Show>}</For>
 );

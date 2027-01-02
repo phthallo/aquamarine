@@ -55,7 +55,7 @@ body:has(.channel-write textarea:not(:placeholder-shown)) .ai-pill-ask:not(:focu
 /* A drawing gets room to be read. */
 .ai-card:has(.ai-drawing) { width: min(440px, 100vw - 32px); max-height: min(640px, 80vh, var(--ai-card-room, 100vh)); }
 .ai-card:focus-within { border-color: var(--line-strong); }
-.ai-card:focus { outline: none; }
+@media not (pointer: coarse) { :root:not([data-eink="on"]) .ai-card:focus { outline: none; } }
 @keyframes ai-card-in { from { opacity: 0; } }
 .ai-card-head { padding: 8px 12px 0 16px; cursor: grab; user-select: none; touch-action: none; }
 .ai-card-head .ctx:has(+ .ai-others) { flex: 0 1 auto; }

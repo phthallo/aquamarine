@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, type JSX, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, type JSX, Show } from "solid-js";
 import { CircleCheck, CircleHelp, FilePen, FileText, Folder, Link2, MessageSquare, User, Workflow } from "lucide-solid";
 import { ApiError } from "../api";
 import { askedWords, followAsked } from "../asked_run";
@@ -255,11 +255,6 @@ export function EntryLine(props: {
   // What the last Undo left in place, and why.
   const kept = () => runs().flatMap((run) => [...store().ai.bulks].flatMap(([key, b]) => (key.startsWith(`${run.id}:`) && b.verb === "undo" && !b.running ? b.failed : [])))
     .filter((f) => store().ai.latest(f.action).status === "applied");
-  // An accepted change goes to its row, and the focus with it.
-  createEffect(on(() => inRows().length, (n, was = 0) => {
-    if (n > was && root?.contains(pressed) && !pressed?.isConnected) root.querySelector<HTMLElement>(".uc-result-act")?.focus({ preventScroll: true });
-  }, { defer: true }));
-  let pressed: Element | null = null;
 
   // The changes of each run that are no rows, for today's own card of them.
   const rest = createMemo(() => {
@@ -310,7 +305,7 @@ export function EntryLine(props: {
   const foot = () => undos().length > 1 || !!reply() || !!guess();
 
   return (
-    <div class="tray-done" ref={root} onPointerDown={(e) => { pressed = e.target as Element; }} onKeyDown={(e) => { pressed = e.target as Element; }}>
+    <div class="tray-done" ref={root}>
       <Show when={!props.alone || list().length}><Results open={props.open} onToggle={() => props.onToggle()} line={line()} of={entry()} listed={list().length > 0}
         rows={<For each={keys()}>{(key) => {
           const row = createMemo<Row>((had) => list().find((r) => r.key === key) ?? had!);
@@ -332,7 +327,7 @@ export function EntryLine(props: {
         <Show when={kept().length}><p class="tray-quiet tray-kept" role="status">Couldn't undo {kept().map((f) => `“${changeText(store().ai.latest(f.action))}”`).join(", ")}: {kept()[0]!.error}</p></Show>
         <Show when={talks()}><div class="tray-reply">{props.fold!.talk(skip, (run) => rest().get(run.id))}</div></Show>
       </Results></Show>
-      <WhichPeople store={props.store} list={props.which.filter((w) => !w.answer)} of={entry()} later={props.later} answered={() => root.querySelector<HTMLElement>(".uc-result-act")?.focus({ preventScroll: true })} />
+      <WhichPeople store={props.store} list={props.which.filter((w) => !w.answer)} of={entry()} later={props.later} />
     </div>
   );
 }
