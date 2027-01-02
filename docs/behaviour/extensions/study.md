@@ -47,6 +47,8 @@ On every visit to the tab, and after each save, Study brings each assessment's t
 - **An exam's event moved in the Calendar:** the assessment takes over its date, time and length. A length under 5 minutes or over 10 hours isn't taken over, and the event goes back to the one in Study. A new title or location, or making it all day, is undone. When the time changed in both places since the last visit, the one in Study is kept.
 - **No due date:** neither. Removing a due date or adding a time deletes an open task, and removing a time deletes the event. A finished task is kept and the assessment stays under "Done". Setting a due date again, or removing the time, uses the same task.
 
+The "Coming up" widget does the same when a task it knows was ticked or moved in Lists, without a visit.
+
 An assessment added over MCP or by the outline workflow gets its task or event on the next visit.
 
 ### Terms
@@ -132,5 +134,5 @@ The table stays available as the Semester blueprint's saved view, which is where
 
 ## Open questions and verification
 
-- Kept tests: `clients/app/test/extensions/study.test.ts`, which covers tasks and events, changes made in Lists, the grade table, sessions with Undo, and deleting a course with Undo. The contract case `extensions/study-pack` checks that the manifests register, what the schemas refuse, and the MCP tools.
+- Kept tests: `clients/app/test/extensions/study.test.ts`, which covers tasks and events, changes made in Lists with and without a visit, the grade table, sessions with Undo, and deleting a course with Undo. The contract case `extensions/study-pack` checks that the manifests register, what the schemas refuse, and the MCP tools.
 - Not verified: an outline run against a real model.
