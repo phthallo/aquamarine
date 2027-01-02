@@ -23,8 +23,9 @@ export function coreIcon(store: Store, kind: CoreKind, id: string): string {
   return !status ? CORE_ICONS[kind] : status === "done" ? "circle-check" : status === "wont_do" ? "circle-x" : "circle";
 }
 
-// A record that links to another. `kind` "record" is an extension's.
-export interface Backlink { ref: string; label: string; kind: CoreKind | "record" }
+// A record that links to another. `kind` "record" is an extension's. `through`
+// is what both hold, for one that is connected only so.
+export interface Backlink { ref: string; label: string; kind: CoreKind | "record"; through?: string | undefined }
 
 // The current title of a note, task, event, project or routine, or null when
 // it is gone or its text is encrypted under a key this device lacks.

@@ -367,6 +367,7 @@ button.sg-chip { cursor: pointer; }
 .note-links li > a.missing { color: var(--ink-2); text-decoration-style: dashed; }
 @media (hover: hover) and (pointer: fine) { .note-links li > a:hover { text-decoration-color: currentColor; } }
 .note-links .kind { margin-left: 8px; font-size: var(--text-xs); color: var(--ink-3); }
+.note-links .kind svg { display: inline; vertical-align: -2px; margin-right: 4px; }
 /* Two lines at most, ending at a word: linkSnippet cuts long lines with "…". */
 .note-links .snippet { margin: 2px 0 0; font-size: var(--text-sm); color: var(--ink-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .canvas-linked .note-links { margin-top: 0; }

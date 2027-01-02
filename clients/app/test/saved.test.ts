@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
-import { keyOf, mayRead, samePlace } from "../src/saved_address";
+import { addressesIn, keyOf, mayRead, samePlace } from "../src/saved_address";
+import cases from "../../../crates/aquamarine-core/src/web_address_cases.json";
 
 // The Saved extension has its own copy of the rule, since it can't load the
 // app's files.
@@ -27,6 +28,16 @@ describe.each([["the app", keyOf], ["the Saved extension", extensionKeyOf]])("on
     ["https://tides.example/#/moon", "https://tides.example/?utm_source=mail#/moon", true]
   ])("%s and %s: %s", (one, other, same) => {
     expect(key(one) === key(other)).toBe(same);
+  });
+});
+
+// The server has the same rules (crates/aquamarine-core/src/web_address.rs).
+describe("the cases shared with the server", () => {
+  it.each(cases.keys.filter(([address]) => /^https?:\/\/[^/]/.test(address!)))("%s", (address, key) => {
+    expect([keyOf(address!), extensionKeyOf(address!)]).toEqual([key, key]);
+  });
+  it.each(cases.texts as [string, string[]][])("%s", (text, keys) => {
+    expect(addressesIn(text)).toEqual(keys);
   });
 });
 

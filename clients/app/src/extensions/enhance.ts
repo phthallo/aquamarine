@@ -6,7 +6,8 @@ import { drawIcons, iconElement } from "./icons";
 import { hostFor } from "./hosts";
 import { fmtDate, fmtDay, fmtDayLabel, fmtDayMonth, fmtFullDate, fmtTime, isoDate, noteTitle } from "../format";
 import { parseCoreRef, type Backlink, type Pill } from "../links";
-import { coreSuggestions, LINK_KINDS, linkPill, linkedFrom } from "../link_search";
+import { coreSuggestions, linkPill, linkWords, linkedFrom, shortList } from "../link_search";
+import { linkIcon } from "../screens/link_kind";
 import { tagName } from "../collection_keys";
 import { markSummary, writerName, type MarksPage } from "../editor/marks";
 import "../styles/later/extension.css";
@@ -89,8 +90,8 @@ const escapeText = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 function backlinkItem(store: Store, link: Backlink, noteAction: { action: string; label: string } | null) {
   const note = link.kind === "note" ? parseCoreRef(link.ref) : null;
   const target = note ? `class="ext-note" data-note="${escapeText(note.id)}"` : `class="ext-ref" data-ref="${escapeText(link.ref)}"`;
-  const name = LINK_KINDS[link.kind];
-  const kind = name && `<span class="ext-link-kind">${name}</span>`;
+  const name = linkWords(link);
+  const kind = name && `<span class="ext-link-kind">${linkIcon(link)}${name}</span>`;
   let action = "";
   if (note && noteAction) {
     const page = store.pages.get(note.id);
@@ -149,12 +150,12 @@ export async function fillHostParts(html: string, store: Store | null, extension
   await Promise.all(parts("[data-mentions]").map(async (el) => {
     const recordId = el.dataset.mentions || "";
     const linked = PAGE_ID.test(recordId) ? await linkedFrom(store!, `${extensionId}/${recordId}`) : { links: [], more: 0 };
-    const links = linked?.links ?? [];
+    const { links, more } = shortList(linked ?? { links: [], more: 0 });
     if (!linked) el.innerHTML = `<p class="ext-empty">Links are not available right now.</p>`;
     else if (!links.length) el.innerHTML = `<p class="ext-empty">${escapeText(el.dataset.empty || "")}</p>`;
     else {
       const noteAction = el.dataset.noteAction ? { action: el.dataset.noteAction, label: el.dataset.noteActionLabel || "" } : null;
-      el.innerHTML = `<ul class="ext-mention-list">${links.map((link) => backlinkItem(store!, link, noteAction)).join("")}${linked.more ? `<li class="ext-link-kind">${linked.more} more</li>` : ""}</ul>`;
+      el.innerHTML = `<ul class="ext-mention-list">${links.map((link) => backlinkItem(store!, link, noteAction)).join("")}${more ? `<li class="ext-link-kind">${more} more</li>` : ""}</ul>`;
     }
   }));
   // After the record pills, which would name this link. A record that

@@ -2517,6 +2517,7 @@ export class ExtensionHost extends EventTarget {
   // Encrypted records of running extensions that link `ref`, through the
   // fields their manifest's `links` name. The server finds the others.
   async sealedRecordsLinking(ref: string): Promise<Backlink[]> {
+    const { thingsIn } = await import("../shared_links");
     const found = await Promise.all([...this.running.values()].flatMap((ext) => ext.manifest.links.map(async (link) => {
       const keys = await this.collectionKeys(ext, link.collection);
       if (!keys) return [];
@@ -2527,7 +2528,7 @@ export class ExtensionHost extends EventTarget {
         if (typeof target !== "string" || !/^[\w-]{1,64}$/.test(target)) return null;
         const title = typeof data[link.title] === "string" ? (data[link.title] as string).replace(/\s+/g, " ").trim() : "";
         const label = title.length > 80 ? `${title.slice(0, 79)}…` : title || ext.manifest.name;
-        return { refs: link.fields.flatMap((f) => refsIn(data[f])), target: `${ext.manifest.id}/${target}`, label };
+        return { refs: [...link.fields.flatMap((f) => refsIn(data[f])), ...thingsIn(data)], target: `${ext.manifest.id}/${target}`, label };
       };
       const rows = await linkIndexFor(this.store).linking({
         key: `${ext.manifest.id}/${link.collection} ${JSON.stringify(link)}`,
@@ -2559,6 +2560,15 @@ export class ExtensionHost extends EventTarget {
     } catch {
       return null;
     }
+  }
+
+  // What a record holds, or null when it cannot be read.
+  async recordData(extensionId: string, recordId: string): Promise<Record<string, unknown> | null> {
+    const entry = this.referenceFor(extensionId, "");
+    const ext = this.running.get(extensionId);
+    if (!entry || !ext) return null;
+    const row = await HANDLERS["records.get"].call(this, ext, [entry.collection, kept(recordId)]) as StoredRecord | null;
+    return row?.data ?? null;
   }
 
   // The same from this device's copy, without a request. Null also when the

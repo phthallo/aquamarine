@@ -7,6 +7,7 @@
 .linked-from { flex-basis: 100%; font-size: var(--text-sm); color: var(--ink-3); }
 .linked-from ul { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .linked-from .kind { margin-left: 4px; }
+.linked-from .kind svg { display: inline; vertical-align: -2px; margin-right: 4px; }
 /* Lined up with the title's text, past the input's own padding. */
 .sheet .make-task { align-self: flex-start; margin-bottom: 4px; padding-left: 8px; font-size: var(--text-sm); }
 .erow { display: grid; grid-template-columns: 24px 1fr; gap: 12px; align-items: start; }
