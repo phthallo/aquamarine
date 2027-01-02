@@ -1947,6 +1947,17 @@ async fn stamp_records(
     }
     let below = tasks::below(conn, ws.account_id, &removed(undo)).await?;
     records.extend(stamped(conn, ws, "tasks", "Task", &below, by).await?);
+    // Deleted with the repeating event.
+    if undo.get("kind").and_then(Value::as_str) == Some("destroy_event") {
+        let replaced: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM calendar_events WHERE account_id = $1 AND series_id = $2",
+        )
+        .bind(ws.account_id)
+        .bind(id)
+        .fetch_all(&mut *conn)
+        .await?;
+        records.extend(stamped(conn, ws, table, record_type, &replaced, by).await?);
+    }
     // A member's own reminder leaves the event's row as it is.
     if let Ok(user) = Uuid::parse_str(&field(undo, "reminder_user")) {
         let mut own = json!({ "id": id });
