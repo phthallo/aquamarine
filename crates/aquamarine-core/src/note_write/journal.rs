@@ -101,6 +101,12 @@ fn anchors(body: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Whether an entry in the Journal section has the stamp `time`. Two can have
+/// it: devices that wrote in one minute without each other's change.
+pub fn has_entry(body: &str, time: &str) -> bool {
+    anchors(body).contains(&time)
+}
+
 /// `text` as an entry holds it. A line after the first that would read as a
 /// heading or another entry's stamp gets a space in front, which Markdown
 /// renders the same outside a code block.

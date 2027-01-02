@@ -22,6 +22,7 @@ mod projects;
 
 use std::collections::HashMap;
 
+use aquamarine_core::note_write::journal::has_entry;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, put};
@@ -525,7 +526,8 @@ async fn index(
            FROM workflows w {LAST_RUN} WHERE {capped} \
            UNION ALL \
            SELECT 'to_start', e.id, COALESCE(e.written_at, e.created_at), 1, NULL, w.name, \
-             jsonb_build_object('workflow_id', w.id, 'page_id', p.id), NULL, NULL \
+             jsonb_build_object('workflow_id', w.id, 'page_id', p.id, 'body', p.body, \
+               'anchor', e.anchor), NULL, NULL \
            FROM journal_entries e JOIN workflows w ON w.id = e.workflow_id \
            LEFT JOIN pages p ON p.id = e.page_id AND p.archived_at IS NULL \
              AND strpos(p.body, e.anchor) > 0 WHERE {to_start} AND {start_awake} \
@@ -665,7 +667,11 @@ async fn index(
                 .try_get::<Option<Value>, _>("question")?
                 .unwrap_or_default();
             item["workflow_id"] = asked["workflow_id"].clone();
-            item["page_id"] = asked["page_id"].clone();
+            let text = |key: &str| asked[key].as_str().unwrap_or_default();
+            item["page_id"] = match has_entry(text("body"), text("anchor")) {
+                true => asked["page_id"].clone(),
+                false => Value::Null,
+            };
         } else if kind == "paused" || kind == "capped" {
             // `id` is the workflow's.
             let last: Value = row
