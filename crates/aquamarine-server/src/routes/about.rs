@@ -2,8 +2,9 @@
 //! the `about` tool of the assistant, workflows and MCP, and the
 //! connections in a run's first message.
 //!
-//! The answer is one step in both directions: what links the record, and
-//! what it links, with the facts in the record's own fields. A kind the
+//! The answer is one step in both directions: what links the record, what it
+//! links, and what holds the same thing, such as a web address, with the facts
+//! in the record's own fields. A kind the
 //! reader has no scope for is never queried, so no name, id or count of it
 //! can show. What is out of scope, deleted or in another workspace gets the
 //! same answer: not found.
@@ -14,6 +15,7 @@ use std::sync::{Arc, LazyLock};
 use aquamarine_core::facts::{self, Own};
 use aquamarine_core::identity::Merges;
 use aquamarine_core::record_links::{self, Link};
+use aquamarine_core::web_address;
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -39,6 +41,11 @@ use crate::auth::{Controller, Ctx, Rule, extension_scope};
 use crate::params::{self, Params};
 use crate::{ApiError, AppState, at_rest, encryption, recurrence, time};
 
+mod shared;
+
+pub(crate) use shared::notes_sharing;
+use shared::{Shared, Things, Written};
+
 pub struct AboutController;
 
 impl Controller for AboutController {
@@ -52,7 +59,7 @@ pub fn router() -> Router<AppState> {
 }
 
 pub(crate) const TOOL: &str = "about";
-pub(crate) const DESCRIPTION: &str = "What is connected to one record, one step away in both directions: the notes, tasks, events, projects, routines and extension records that link it, and those it links; for a task also the tasks that block it, those it blocks, its parent task and its subtasks. Use it for questions about a person, project or other record, such as what is planned with someone or which notes mention a course; `search` finds words. `record` is `note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`, `<extension id>/<record id>`, a name, or `me` for the person you work for, of whom something is known only where the workspace never had a second member. A name that fits several records, or only part of a word in one, answers `candidates` and no connections: ask again with the `kind` and `id` of one. Each connection has `how` it is connected; a note may have the `passage` with the link. A task has its `status`, and a task or event that repeats has its rule as `repeats` and its next day as `date`. Of each kind, what is coming up is first, nearest first, then open tasks without a day, then the rest, newest first; `more` counts those left out by kind. `encrypted` names the kinds that are end-to-end encrypted, whose links are missing here. Only the kinds the token can read are included. `facts` is what is known about the record itself, such as where a person works: `relation` and `value`, `from` and `to` when a date is known, and `source`, the record or note that says so. One from a note always has `unsure`, with the line as `quote` and the day it was written as `said_on`. It is only what that line says: give it as \"a note from <said_on> says\", never as something you know, and never propose a change from it. The note may mean someone else of that name, or not mean it at all. What the record's own fields or the memory note say counts above it. Lines that disagree are all given, the newest first. One with `earlier` is over, and one with `coming` holds from its date. One with `maybe_outdated` was written before what `because` says, which is so since the day in `since`, and may no longer be true: don't rely on it, say when it was written, and change nothing because of it. One with `disagrees_with` can't be true together with what that says, and nobody knows which holds: give both. A `life_event` happened on the day in `from`; the newest are given, in order.";
+pub(crate) const DESCRIPTION: &str = "What is connected to one record, one step away in both directions: the notes, tasks, events, projects, routines and extension records that link it, and those it links; for a task also the tasks that block it, those it blocks, its parent task and its subtasks; and those that hold the same web address, which have `through` and may have nothing else to do with each other. Use it for questions about a person, project or other record, such as what is planned with someone or which notes mention a course; `search` finds words. `record` is `note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`, `<extension id>/<record id>`, a web address, a name, or `me` for the person you work for, of whom something is known only where the workspace never had a second member. A name that fits several records, or only part of a word in one, answers `candidates` and no connections: ask again with the `kind` and `id` of one. Each connection has `how` it is connected; a note may have the `passage` with the link. A task has its `status`, and a task or event that repeats has its rule as `repeats` and its next day as `date`. Of each kind, what is coming up is first, nearest first, then open tasks without a day, then the rest, newest first; `more` counts those left out by kind. `encrypted` names the kinds that are end-to-end encrypted, whose links are missing here. Only the kinds the token can read are included. `facts` is what is known about the record itself, such as where a person works: `relation` and `value`, `from` and `to` when a date is known, and `source`, the record or note that says so. One from a note always has `unsure`, with the line as `quote` and the day it was written as `said_on`. It is only what that line says: give it as \"a note from <said_on> says\", never as something you know, and never propose a change from it. The note may mean someone else of that name, or not mean it at all. What the record's own fields or the memory note say counts above it. Lines that disagree are all given, the newest first. One with `earlier` is over, and one with `coming` holds from its date. One with `maybe_outdated` was written before what `because` says, which is so since the day in `since`, and may no longer be true: don't rely on it, say when it was written, and change nothing because of it. One with `disagrees_with` can't be true together with what that says, and nobody knows which holds: give both. A `life_event` happened on the day in `from`; the newest are given, in order.";
 
 pub(crate) fn properties() -> Value {
     json!({ "record": { "type": "string", "description": "A record's reference, or its name" } })
@@ -94,7 +101,7 @@ pub(crate) struct Reader<'a> {
 
 impl Reader<'_> {
     fn reads(&self, kind: Kind) -> bool {
-        (self.allows)(kind.entry().scope)
+        kind.entry().scope.is_none_or(|scope| (self.allows)(scope))
     }
 
     fn reads_install(&self, install: &Install) -> bool {
@@ -121,6 +128,7 @@ pub(crate) enum Kind {
     Event,
     Project,
     Routine,
+    Address,
 }
 
 impl Kind {
@@ -129,23 +137,45 @@ impl Kind {
     }
 
     fn of(name: &str) -> Option<Self> {
-        let found = KINDS.iter().find(|entry| entry.name == name);
-        found.map(|entry| entry.kind)
+        let found = listed().find(|(kind, _)| kind.name() == name);
+        found.map(|(kind, _)| kind)
     }
 
     fn entry(self) -> &'static Entry {
         let found = KINDS.iter().find(|entry| entry.kind == self);
         found.expect("each kind is in the table")
     }
+
+    fn rows(self) -> &'static Rows {
+        let found = listed().find(|(kind, _)| *kind == self);
+        found.expect("its records are listed").1
+    }
 }
 
-/// What `about` has to know of a kind to find and name its records.
+/// What `about` has to know of a kind. A later kind is one more entry.
 struct Entry {
     kind: Kind,
     name: &'static str,
     /// A reader without it is told nothing of the kind, and it isn't queried.
-    scope: &'static str,
-    rows: Rows,
+    /// `None` for what only the scopes of the records that hold it cover.
+    scope: Option<&'static str>,
+    reads: Reads,
+}
+
+/// How the links of a kind are read, in both directions.
+enum Reads {
+    /// From and to records, which an answer lists.
+    Rows(Rows),
+    /// Between the records that share something, which is no record itself.
+    Shared(Shared),
+}
+
+/// The kinds of the app's own records.
+fn listed() -> impl Iterator<Item = (Kind, &'static Rows)> {
+    KINDS.iter().filter_map(|entry| match &entry.reads {
+        Reads::Rows(rows) => Some((entry.kind, rows)),
+        Reads::Shared(_) => None,
+    })
 }
 
 /// The records of a kind. SQL binds the workspace as `$1`.
@@ -167,6 +197,8 @@ struct Rows {
     outward: &'static str,
     /// How it has its `notes`.
     of_note: Field,
+    /// Where its rows hold what they may share with others.
+    written: Option<Written>,
 }
 
 /// Queries for the ids of a kind's rows that link a record, whose references
@@ -181,13 +213,13 @@ struct Inward {
 const NEVER: [&str; 2] = ["false", "false"];
 
 /// Every kind, in the order in which an answer has them.
-static KINDS: LazyLock<[Entry; 5]> = LazyLock::new(|| {
+static KINDS: LazyLock<[Entry; 6]> = LazyLock::new(|| {
     [
         Entry {
             kind: Kind::Note,
             name: "note",
-            scope: "read:notes",
-            rows: Rows {
+            scope: Some("read:notes"),
+            reads: Reads::Rows(Rows {
                 columns: "id, title, coalesce(edited_at, updated_at) AS at, note_date AS day, \
                  ciphertext IS NOT NULL AS sealed, kind = 'canvas' AS canvas, body, \
                  false AS untrusted FROM pages",
@@ -211,13 +243,18 @@ static KINDS: LazyLock<[Entry; 5]> = LazyLock::new(|| {
                  WHERE source_page_id = pages.id) AS notes, NULL::uuid AS project \
                  FROM pages WHERE account_id = $1 AND id = $2",
                 of_note: Field::Text,
-            },
+                written: Some(Written {
+                    table: "pages",
+                    text: "body",
+                    canvas: "kind = 'canvas'",
+                }),
+            }),
         },
         Entry {
             kind: Kind::Task,
             name: "task",
-            scope: "read:tasks",
-            rows: Rows {
+            scope: Some("read:tasks"),
+            reads: Reads::Rows(Rows {
                 columns: "id, title, coalesce(scheduled_at, due_on::timestamp, updated_at) AS at, \
                  CASE WHEN scheduled_at IS NULL THEN due_on::text END AS day, \
                  false AS sealed, false AS canvas, '' AS body, false AS untrusted, \
@@ -261,13 +298,18 @@ static KINDS: LazyLock<[Entry; 5]> = LazyLock::new(|| {
                 outward: "SELECT title, record_refs AS refs, array_remove(ARRAY[page_id], NULL) AS notes, \
                  project_id AS project, parent_id, blocked_by FROM tasks WHERE account_id = $1 AND id = $2",
                 of_note: Field::Note,
-            },
+                written: Some(Written {
+                    table: "tasks",
+                    text: "title || E'\\n' || notes",
+                    canvas: "false",
+                }),
+            }),
         },
         Entry {
             kind: Kind::Event,
             name: "event",
-            scope: "read:calendar",
-            rows: Rows {
+            scope: Some("read:calendar"),
+            reads: Reads::Rows(Rows {
                 columns: "id, title, starts_at AS at, NULL AS day, ciphertext IS NOT NULL AS sealed, \
                  false AS canvas, '' AS body, false AS untrusted, \
                  coalesce(ends_at, starts_at) AS ends, all_day, recurrence, excluded_dates, timezone \
@@ -287,13 +329,18 @@ static KINDS: LazyLock<[Entry; 5]> = LazyLock::new(|| {
                  string_to_array(record_refs, ',')::varchar[] AS refs, '{}'::uuid[] AS notes, \
                  NULL::uuid AS project FROM calendar_events WHERE account_id = $1 AND id = $2",
                 of_note: Field::Note,
-            },
+                written: Some(Written {
+                    table: "calendar_events",
+                    text: "title || E'\\n' || coalesce(description, '') || E'\\n' || coalesce(location, '') || E'\\n' || coalesce(meeting_url, '')",
+                    canvas: "false",
+                }),
+            }),
         },
         Entry {
             kind: Kind::Project,
             name: "project",
-            scope: "read:projects",
-            rows: Rows {
+            scope: Some("read:projects"),
+            reads: Reads::Rows(Rows {
                 columns: "id, name AS title, updated_at AS at, NULL AS day, false AS sealed, \
                  false AS canvas, '' AS body, false AS untrusted FROM projects",
                 shown: &PROJECTS_SHOWN,
@@ -312,13 +359,14 @@ static KINDS: LazyLock<[Entry; 5]> = LazyLock::new(|| {
                  array_remove(ARRAY[page_id], NULL) AS notes, \
                  NULL::uuid AS project FROM projects WHERE account_id = $1 AND id = $2",
                 of_note: Field::Note,
-            },
+                written: None,
+            }),
         },
         Entry {
             kind: Kind::Routine,
             name: "routine",
-            scope: "read:routines",
-            rows: Rows {
+            scope: Some("read:routines"),
+            reads: Reads::Rows(Rows {
                 columns: "id, name AS title, updated_at AS at, NULL AS day, false AS sealed, \
                  false AS canvas, '' AS body, false AS untrusted FROM routines",
                 shown: "archived_at IS NULL",
@@ -337,7 +385,14 @@ static KINDS: LazyLock<[Entry; 5]> = LazyLock::new(|| {
                  WHERE routine_id = routines.id AND page_id IS NOT NULL) AS notes, \
                  NULL::uuid AS project FROM routines WHERE account_id = $1 AND id = $2",
                 of_note: Field::Step,
-            },
+                written: None,
+            }),
+        },
+        Entry {
+            kind: Kind::Address,
+            name: "address",
+            scope: None,
+            reads: Reads::Shared(shared::ADDRESS),
         },
     ]
 });
@@ -354,16 +409,23 @@ static PROJECTS_EXACTLY: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-/// One of the app's own records, or an extension's by its extension.
+/// One of the app's own records, or an extension's by its extension, or what
+/// records share.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Key {
     Core(Kind, Uuid),
     Record(String, Uuid),
+    /// A web address, as [`web_address::key`] has it.
+    Address(String),
 }
 
 impl Key {
-    /// `aquamarine/note-<id>`, `note:<id>` or `<extension>/<record id>`.
+    /// `aquamarine/note-<id>`, `note:<id>`, `<extension>/<record id>` or a
+    /// web address.
     fn parse(text: &str) -> Option<Self> {
+        if let Some(address) = web_address::key(text) {
+            return Some(Self::Address(address));
+        }
         let core = |kind: &str, id: &str| Some(Self::Core(Kind::of(kind)?, id.parse().ok()?));
         if let Some((kind, id)) = text.split_once(':') {
             return core(kind, id);
@@ -390,12 +452,14 @@ impl Key {
         match self {
             Self::Core(kind, id) => format!("{CORE}/{}-{id}", kind.name()),
             Self::Record(extension, id) => format!("{extension}/{id}"),
+            Self::Address(address) => format!("https://{address}"),
         }
     }
 
     fn id(&self) -> Uuid {
         match self {
             Self::Core(_, id) | Self::Record(_, id) => *id,
+            Self::Address(_) => Uuid::nil(),
         }
     }
 }
@@ -531,11 +595,13 @@ impl Named {
         })
     }
 
-    /// By its place, then the nearest first or the newest first.
-    fn order(&self) -> (Place, i64, Uuid) {
+    /// Those that only share something last. By its place, then the nearest
+    /// first or the newest first.
+    fn order(&self) -> (bool, Place, i64, Uuid) {
         let at = self.at.and_utc().timestamp_micros();
         let at = if self.place == Place::Ahead { at } else { -at };
-        (self.place, at, self.id)
+        let shares = shared::through(&self.how).is_some();
+        (shares, self.place, at, self.id)
     }
 
     fn because(&mut self, how: &str) {
@@ -553,6 +619,9 @@ impl Named {
     }
 
     fn json(&self) -> Value {
+        if self.kind == Kind::Address.name() {
+            return json!({ "kind": self.kind, "title": self.title });
+        }
         let mut json = json!({
             "kind": self.kind,
             "id": self.id,
@@ -577,6 +646,9 @@ impl Named {
         }
         if !self.how.is_empty() {
             json["how"] = json!(self.how.join("; "));
+        }
+        if let Some(through) = shared::through(&self.how) {
+            json["through"] = json!(through);
         }
         if let Some(passage) = &self.passage {
             json["passage"] = json!(passage);
@@ -1077,6 +1149,10 @@ async fn about(
         .await?
         .ok_or_else(ApiError::not_found)?;
     let found = lookup.connections(&key, row, limits).await?;
+    // Nobody is told of an address that only others hold.
+    if matches!(key, Key::Address(_)) && found.groups.is_empty() && found.encrypted.is_empty() {
+        return Err(ApiError::not_found());
+    }
     Ok(Found::One(Box::new(found)))
 }
 
@@ -1145,6 +1221,7 @@ impl<'a> Lookup<'a> {
             Key::Record(extension, id) => {
                 Key::Record(extension, identity::kept_id(&self.merges, id))
             }
+            Key::Address(_) => key,
         }
     }
 
@@ -1195,6 +1272,21 @@ impl<'a> Lookup<'a> {
                 let mut rows = self.opened(&install, &collection, &[*id]).await?;
                 Ok(rows.pop())
             }
+            Key::Address(address) => Ok(Some(Named {
+                kind: Kind::Address.name().into(),
+                id: key.id(),
+                title: short(address),
+                at: NaiveDateTime::default(),
+                date: time::today(self.ws.zone),
+                place: Place::Past,
+                status: None,
+                repeats: None,
+                sealed: false,
+                untrusted: false,
+                of: None,
+                how: Vec::new(),
+                passage: None,
+            })),
         }
     }
 
@@ -1250,8 +1342,7 @@ impl<'a> Lookup<'a> {
         let mut found: Vec<(bool, Named)> = Vec::new();
         let mut counts = [0_usize; 2];
         let once = calendar::shown(self.conn, self.ws.account_id, "id").await?;
-        for Entry { kind, rows, .. } in KINDS.iter() {
-            let kind = *kind;
+        for (kind, rows) in listed() {
             if !self.reader.reads(kind) {
                 continue;
             }
@@ -1333,9 +1424,10 @@ impl<'a> Lookup<'a> {
         let mut records: HashMap<String, HashMap<Uuid, Named>> = HashMap::new();
         let sealed = self.sealed.iter();
         let mut encrypted: Vec<String> = sealed.map(|kind| kind.name().to_string()).collect();
+        let held = self.shared(key, &subject, &mut links).await?;
         for install in self.installs.clone() {
-            let (records, encrypted) = (&mut records, &mut encrypted);
-            self.records_linking(&install, key, &subject, limits, records, encrypted)
+            let found = (&mut records, &mut encrypted);
+            self.records_linking(&install, key, &subject, &held, limits, found)
                 .await?;
         }
         if !limits.inward && !subject.sealed {
@@ -1360,12 +1452,14 @@ impl<'a> Lookup<'a> {
         };
 
         let mut groups = Vec::new();
-        for Entry { kind, .. } in KINDS.iter() {
-            let kind = *kind;
+        for (kind, _) in listed() {
             if !self.reader.reads(kind) {
                 continue;
             }
             let linked = links.core.remove(&kind).unwrap_or_default();
+            if linked.0.is_empty() && inward(kind, key).is_empty() {
+                continue;
+            }
             let passage_of = limits
                 .passages
                 .then(|| Mention::new(key, &subject, &self.merges))
@@ -1449,7 +1543,7 @@ impl<'a> Lookup<'a> {
                 };
                 names.into_iter().map(own).collect()
             }
-            Key::Core(..) => return Ok(Vec::new()),
+            Key::Core(..) | Key::Address(_) => return Ok(Vec::new()),
             // Whoever filled in the form wrote its fields.
             Key::Record(..) if subject.untrusted => Vec::new(),
             Key::Record(extension, id) => {
@@ -1528,6 +1622,7 @@ impl<'a> Lookup<'a> {
             _ => "",
         };
         // `Group::new` needs the first rows of each share.
+        let sharing: Vec<&str> = shared::kinds().map(|(.., shared)| shared.how).collect();
         let (share, uncut) = match kind {
             Kind::Task => (
                 format!("hows <@ ARRAY['{SUBTASK}'], '{BLOCKS}' = ANY(hows)"),
@@ -1542,11 +1637,11 @@ impl<'a> Lookup<'a> {
             shown,
             places: [ahead, undated],
             ..
-        } = &kind.entry().rows;
+        } = kind.rows();
         let today = time::today(self.ws.zone).and_time(NaiveTime::MIN);
         let rows = sqlx::query(&format!(
             "SELECT * FROM (SELECT *, count(*) OVER () AS whole, row_number() OVER ( \
-                 PARTITION BY {share} ORDER BY {ahead} DESC, {undated} DESC, \
+                 PARTITION BY {share}, hows <@ $9 ORDER BY {ahead} DESC, {undated} DESC, \
                  CASE WHEN {ahead} THEN at END, at DESC, id) AS nth \
                FROM (SELECT {columns} WHERE account_id = $1 AND {shown}) named \
                JOIN (SELECT id, array_agg(how ORDER BY n) AS hows FROM ( \
@@ -1563,6 +1658,7 @@ impl<'a> Lookup<'a> {
         .bind(time::local(self.ws.zone, today))
         .bind(today)
         .bind(time::now())
+        .bind(&sharing)
         .fetch_all(&mut *self.conn)
         .await?;
         let whole = match rows.first() {
@@ -1588,7 +1684,7 @@ impl<'a> Lookup<'a> {
         Ok(Group::new(kind.name().to_string(), named, whole, each))
     }
 
-    /// The records of `install` that link `key`. Opens only the collections
+    /// The records of `install` that link `key` or hold any of `held`. Opens only the collections
     /// with a field that can. A screen gets none that belong to the subject,
     /// such as a person's own gifts, which their page lists.
     async fn records_linking(
@@ -1596,9 +1692,9 @@ impl<'a> Lookup<'a> {
         install: &Install,
         key: &Key,
         subject: &Named,
+        held: &Things,
         limits: Limits,
-        records: &mut HashMap<String, HashMap<Uuid, Named>>,
-        encrypted: &mut Vec<String>,
+        (records, encrypted): (&mut HashMap<String, HashMap<Uuid, Named>>, &mut Vec<String>),
     ) -> Result<(), ApiError> {
         let to = key.reference();
         let within = match key {
@@ -1606,13 +1702,15 @@ impl<'a> Lookup<'a> {
                 .kind
                 .split_once('/')
                 .map(|(_, collection)| collection),
-            Key::Core(..) => None,
+            Key::Core(..) | Key::Address(_) => None,
         };
         for collection in install.collection_names() {
-            let may = install
-                .schema_for(collection)
-                .is_some_and(|schema| record_links::may_link(schema, &to, within));
-            if !may {
+            let Some(schema) = install.schema_for(collection) else {
+                continue;
+            };
+            let links = record_links::may_link(schema, &to, within);
+            let shares = held.may_be_in(schema);
+            if !links && !shares {
                 continue;
             }
             let kind = format!("{}/{collection}", install.extension_id);
@@ -1623,7 +1721,18 @@ impl<'a> Lookup<'a> {
             let shape = Shape::new(install, collection, self.ws.zone);
             let (to, within) = (to.clone(), within.map(str::to_string));
             let opened = self.records(install, collection);
-            let holding = Some(self.merges.group(&key.id().to_string()));
+            let mut holding = Some(self.merges.group(&key.id().to_string()));
+            let held = if shares {
+                held.clone()
+            } else {
+                Things::default()
+            };
+            if shares {
+                holding = holding
+                    .zip(held.needles())
+                    .map(|(ids, held)| [ids, held].concat());
+            }
+            let own = key.id();
             let rows = extension_records::scan(self.conn, &opened, None, holding, move |record| {
                 let fields: Vec<String> = shape
                     .links(&record)
@@ -1633,13 +1742,30 @@ impl<'a> Lookup<'a> {
                     .filter(|link| link.collection.is_none() || link.collection == within)
                     .map(|link| format!("links to it in {}", link.field))
                     .collect();
-                (!fields.is_empty()).then(|| {
+                let both = match record.id == own {
+                    true => Vec::new(),
+                    false => shape.shares(&held, &record),
+                };
+                (!fields.is_empty() || !both.is_empty()).then(|| {
                     let mut named = shape.named(&record);
                     named.how = fields;
-                    (named.id, named)
+                    (named, both)
                 })
             })
             .await?;
+            let all = matches!(key, Key::Address(_));
+            let sharing: HashMap<Uuid, _> = shared::connected(&rows, all)
+                .map(|(named, hows)| (named.id, hows))
+                .collect();
+            let rows: Vec<(Uuid, Named)> = rows
+                .into_iter()
+                .filter_map(|(mut named, _)| {
+                    for how in sharing.get(&named.id).into_iter().flatten() {
+                        named.because(how);
+                    }
+                    (!named.how.is_empty()).then_some((named.id, named))
+                })
+                .collect();
             if !rows.is_empty() {
                 records.entry(kind).or_default().extend(rows);
             }
@@ -1686,6 +1812,7 @@ impl<'a> Lookup<'a> {
                 self.in_their_collections(links.into_iter().flatten().collect())
                     .await
             }
+            Key::Address(_) => Ok(Vec::new()),
         }
     }
 
@@ -1705,7 +1832,7 @@ impl<'a> Lookup<'a> {
                         targets.insert(link.to.clone(), Some(collection));
                     }
                 }
-                None => {}
+                Some(Key::Address(_)) | None => {}
             }
         }
         Ok(record_links::found(links, &targets)
@@ -1781,7 +1908,7 @@ async fn core_row(
 ) -> Result<Option<Named>, ApiError> {
     let row = sqlx::query(&format!(
         "SELECT {} WHERE account_id = $1 AND id = $2",
-        kind.entry().rows.columns
+        kind.rows().columns
     ))
     .bind(ws.account_id)
     .bind(id)
@@ -1800,7 +1927,7 @@ fn inward(kind: Kind, to: &Key) -> Vec<(&'static str, &'static str)> {
     let Inward {
         by_reference,
         by_id,
-    } = &kind.entry().rows.inward;
+    } = &kind.rows().inward;
     let of = |wanted: Kind| matches!(to, Key::Core(kind, _) if *kind == wanted);
     let by_id = by_id.iter().filter(|(target, ..)| of(*target));
     by_reference
@@ -1901,7 +2028,7 @@ pub(crate) async fn held(
     kind: Kind,
     id: Uuid,
 ) -> Result<Option<Holder>, sqlx::Error> {
-    let Some(row) = sqlx::query(kind.entry().rows.outward)
+    let Some(row) = sqlx::query(kind.rows().outward)
         .bind(account)
         .bind(id)
         .fetch_optional(&mut *conn)
@@ -1916,7 +2043,7 @@ pub(crate) async fn held(
     }
     let notes: Vec<Uuid> = row.try_get("notes")?;
     let project: Option<Uuid> = row.try_get("project")?;
-    let of_note = kind.entry().rows.of_note;
+    let of_note = kind.rows().of_note;
     let core = |field: Field, kind: Kind, id: Uuid| Held {
         field,
         reference: Key::Core(kind, id).reference(),
@@ -2059,6 +2186,8 @@ impl Shape {
 /// Finds the line of a note that links the subject.
 struct Mention {
     needles: Vec<String>,
+    /// The web address, when the subject is one.
+    address: Option<String>,
 }
 
 static LINK: LazyLock<Regex> = LazyLock::new(|| {
@@ -2076,10 +2205,17 @@ impl Mention {
                 None => needles.extend(["]]", "|", "#"].map(|end| format!("[[{title}{end}"))),
             }
         }
-        Self { needles }
+        let address = match key {
+            Key::Address(address) => Some(address.clone()),
+            _ => None,
+        };
+        Self { needles, address }
     }
 
     fn passage(&self, body: &str) -> Option<String> {
+        if let Some(address) = &self.address {
+            return of_address(address, body);
+        }
         let line = body.lines().find(|line| {
             let line = line.to_lowercase();
             self.needles.iter().any(|needle| line.contains(needle))
@@ -2101,6 +2237,24 @@ impl Mention {
     }
 }
 
+/// The user name in an address, and the scheme before it.
+static USER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(https?://)[^/\s?#]*@").unwrap());
+
+/// The line of `body` with the address, cut as [`Mention::passage`] cuts one.
+fn of_address(address: &str, body: &str) -> Option<String> {
+    let line = body.lines().find(|line| {
+        let keys = web_address::keys_in(line);
+        keys.iter().any(|key| key == address)
+    })?;
+    let text = USER.replace_all(line, "$1");
+    let text = LINK.replace_all(&text, "$1$2");
+    let text = text.trim_start_matches(['#', '-', '*', '>', ' ']).trim();
+    Some(match text.char_indices().nth(PASSAGE_CHARS) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2120,6 +2274,10 @@ mod tests {
             (format!("aquamarine/{id}"), None),
             ("note: buy milk".into(), None),
             ("and/or".into(), None),
+            (
+                "https://Tides.example/moon/".into(),
+                Some(Key::Address("tides.example/moon".into())),
+            ),
             ("Lee Park".into(), None),
         ] {
             assert_eq!(Key::parse(&text), expected, "{text}");
@@ -2131,6 +2289,7 @@ mod tests {
         let id = Uuid::from_u128(7);
         let mention = Mention {
             needles: vec![format!("aquamarine:people/{id}"), "[[trip|".into()],
+            address: None,
         };
         let link = format!("[@Lee](aquamarine:people/{id})");
         for (body, expected) in [

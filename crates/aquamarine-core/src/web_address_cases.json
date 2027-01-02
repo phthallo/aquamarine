@@ -1,0 +1,43 @@
+{
+  "keys": [
+    ["https://tides.example/moon", "tides.example/moon"],
+    ["http://TIDES.example/moon/#spring", "tides.example/moon"],
+    ["https://tides.example/", "tides.example"],
+    ["https://tides.example/moon?utm_source=mail&day=3&UTM_medium=x&fbclid=1&gclid=2", "tides.example/moon?day=3"],
+    ["https://tides.example/moon?utm_source=mail&q=a%20b", "tides.example/moon?q=a+b"],
+    ["https://tides.example/moon?", "tides.example/moon"],
+    ["https://tides.example/Moon", "tides.example/Moon"],
+    ["https://www.tides.example/moon", "www.tides.example/moon"],
+    ["https://tides.example:443/moon", "tides.example/moon"],
+    ["https://tides.example:8443/moon", "tides.example:8443/moon"],
+    ["https://kim:secret@tides.example/moon", "tides.example/moon"],
+    ["https://tides.example/?utm_source=mail#/moon", "tides.example#/moon"],
+    ["https://tides.example/#!moon", "tides.example#!moon"],
+    ["https://tídes.example/høy", "xn--tdes-vpa.example/h%C3%B8y"],
+    ["ftp://tides.example/moon", null],
+    ["https://", null],
+    ["tides.example/moon", null]
+  ],
+  "texts": [
+    ["Read https://tides.example/moon today", ["tides.example/moon"]],
+    ["Read https://tides.example/moon.", ["tides.example/moon"]],
+    ["Is it https://tides.example/moon?", ["tides.example/moon"]],
+    ["(see https://tides.example/moon)", ["tides.example/moon"]],
+    ["(https://tides.example/moon).", ["tides.example/moon"]],
+    ["<https://tides.example/moon>", ["tides.example/moon"]],
+    ["[moon](https://tides.example/moon \"Moon\")", ["tides.example/moon"]],
+    ["[https://tides.example/a](https://tides.example/b)", ["tides.example/a", "tides.example/b"]],
+    ["https://tides.example/Moon_(phase)", ["tides.example/Moon_(phase)"]],
+    ["**https://tides.example/moon**", ["tides.example/moon"]],
+    ["<a href=\"https://tides.example/moon\">Moon</a>", ["tides.example/moon"]],
+    ["HTTPS://Tides.Example/moon and https://tides.example/moon/", ["tides.example/moon"]],
+    ["https://kim:secret@tides.example/moon", ["tides.example/moon"]],
+    ["xhttps://tides.example/moon", []],
+    ["`https://tides.example/code`", []],
+    ["```\ncurl https://tides.example/code\n```\nhttps://tides.example/moon", ["tides.example/moon"]],
+    ["~~~\nhttps://tides.example/code\n~~~\n", []],
+    ["```\nhttps://tides.example/never-closed", []],
+    ["A ` alone, https://tides.example/moon", ["tides.example/moon"]],
+    ["https:// and http://.", []]
+  ]
+}

@@ -44,6 +44,9 @@ pub const CASES: &[Case] = &[
     case("about/encryption-forgets-the-facts", encrypted_facts),
     case("about/a-line-gone-elsewhere-is-no-fact", old_server),
     case("about/a-hidden-fact-stays-hidden", hidden_fact),
+    case("about/one-address-in-several-records", same_address),
+    case("about/addresses-that-are-not-one-page", other_addresses),
+    case("about/a-home-page-that-many-notes-have", home_page),
 ];
 
 /// The extension as the app registers it, its `references` included.
@@ -1361,4 +1364,181 @@ fn encrypted_facts(env: &Env) -> Outcome {
         }
     }
     Ok(())
+}
+
+/// Whether `answer` names nothing of `kinds`, listed or counted.
+fn without(what: &str, answer: &Resp, kinds: &[&str]) -> Outcome {
+    answer.ok()?;
+    let told = answer.body.to_string();
+    match kinds
+        .iter()
+        .find(|kind| told.contains(&format!("\"{kind}")))
+    {
+        Some(kind) => Err(format!("{what} is told of a {kind}: {told}")),
+        None => Ok(()),
+    }
+}
+
+/// An article that is saved, mentioned in a note and made into a task and an
+/// event. The note names a user in the address, which nobody is told.
+fn same_address(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "saved")?;
+    let trip = note(
+        &ws,
+        "Trip",
+        "# Plan\n- Read <https://kim:secret@Tides.example/moon/?utm_source=mail#spring>.",
+    )?;
+    let archived = note(&ws, "Old", "https://tides.example/moon")?;
+    ws.post(&format!("/pages/{archived}/archive"), json!({}))?
+        .ok()?;
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Read it", "notes": "(http://tides.example/moon)" }),
+    )?;
+    let event = ws.create(
+        "/calendar_events",
+        json!({ "title": "Talk", "starts_at": "2026-12-18T10:00:00Z", "ends_at": "2026-12-18T11:00:00Z",
+            "description": "See https://tides.example/moon." }),
+    )?;
+    let saved = ws.create(
+        "/extensions/saved/records/items",
+        json!({ "data": { "title": "Spring tides", "status": "unread", "saved_at": "2026-12-18T10:00:00Z",
+            "url": "https://tides.example/moon" } }),
+    )?;
+    let how = "has the same web address";
+    let of = |kind: &str, title: &str| format!("{kind}|{title}|{how}");
+    let all = [
+        (format!("note:{trip}"), of("note", "Trip")),
+        (format!("task:{task}"), of("task", "Read it")),
+        (format!("event:{event}"), of("event", "Talk")),
+        (format!("saved/{saved}"), of("saved/items", "Spring tides")),
+    ];
+    for (subject, _) in &all {
+        let others = all.iter().filter(|(other, _)| other != subject);
+        let others: Vec<&str> = others.map(|(_, row)| row.as_str()).collect();
+        let answer = about(&ws, &ws.token, subject)?;
+        expect(subject, &answer, &others)?;
+        answer.same("/connections/0/through", json!("address"))?;
+        let linking = ws.get(&format!("/about?ref={subject}&linking=1"))?;
+        expect(subject, &linking, &others)?;
+    }
+    // The address itself, however it is written.
+    let asked = "https://kim@tides.example/moon?gclid=1";
+    let answer = about(&ws, &ws.token, asked)?;
+    let linked: Vec<String> = all
+        .iter()
+        .map(|(_, row)| row.replace(how, "links to it"))
+        .collect();
+    let linked: Vec<&str> = linked.iter().map(String::as_str).collect();
+    expect("the address", &answer, &linked)?;
+    answer.same(
+        "/record",
+        json!({ "kind": "address", "title": "tides.example/moon" }),
+    )?;
+    let told = answer.body.to_string();
+    if !told.contains("Read <https://Tides.example/moon") || told.contains("kim") {
+        return Err(format!("the address is told as {told}"));
+    }
+    about(&ws, &ws.token, "https://tides.example/sun")?.status(404)?;
+
+    // Each kind still needs its own scope.
+    let token = ws.scoped(&["read:tasks"])?;
+    let told = about(&ws, &token, &all[1].0)?;
+    expect("a task, to a tasks client", &told, &[])?;
+    without(
+        "a tasks client",
+        &told,
+        &["note", "event", "saved", "address"],
+    )?;
+    expect(
+        "the address, to a tasks client",
+        &about(&ws, &token, asked)?,
+        &[linked[1]],
+    )?;
+    let token = ws.scoped(&["read:projects"])?;
+    about(&ws, &token, asked)?.status(404)?;
+    let stranger = env.workspace()?;
+    about(&stranger, &stranger.token, asked)?.status(404)?;
+
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    for sql in [
+        "UPDATE pages SET ciphertext = 'c2VhbGVk', key_version = 1, title = '', body = '' WHERE account_id = $1",
+        "UPDATE extension_installs SET encrypted_collections = '{\"items\": 1}' WHERE account_id = $1 AND extension_id = 'saved'",
+        "UPDATE extension_records SET ciphertext = 'c2VhbGVk', key_version = 1 WHERE account_id = $1",
+    ] {
+        env.exec(sqlx::query(sql).bind(ws.account_id))?;
+    }
+    let sealed = about(&ws, &ws.token, &all[1].0)?;
+    expect("a task, with notes encrypted", &sealed, &[&all[2].1])?;
+    sealed.same("/encrypted", json!(["note", "saved/items"]))?;
+    expect("an encrypted note", &about(&ws, &ws.token, &all[0].0)?, &[])
+}
+
+fn other_addresses(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let long = format!("https://tides.example/{}", "a".repeat(3_000));
+    let held = note(
+        &ws,
+        "Held",
+        &format!("https://tides.example/moon?day=3 {long} https://tídes.example/høy"),
+    )?;
+    for (title, body) in [
+        ("Case", "https://tides.example/Moon?day=3".to_string()),
+        ("Port", "https://tides.example:8443/moon?day=3".into()),
+        ("Day", "https://tides.example/moon?day=4".into()),
+        ("Code", "```\nhttps://tides.example/moon?day=3\n```".into()),
+        ("Long", long),
+        (
+            "Same",
+            "[moon](https://tides.example/moon?utm_medium=x&day=3)".into(),
+        ),
+        ("Letters", "https://xn--tdes-vpa.example/h%C3%B8y".into()),
+    ] {
+        note(&ws, title, &body)?;
+    }
+    let how = "has the same web address";
+    expect(
+        "a note",
+        &about(&ws, &ws.token, &format!("note:{held}"))?,
+        &[&format!("note|Same|{how}"), &format!("note|Letters|{how}")],
+    )
+}
+
+/// It connects no two notes, and comes after what links a record.
+fn home_page(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let home = note(
+        &ws,
+        "Home",
+        "https://tides.example and https://tides.example/moon",
+    )?;
+    let moon = note(&ws, "Moon", "https://tides.example/moon")?;
+    env.exec(
+        sqlx::query(
+            "INSERT INTO pages (account_id, title, body, created_at, updated_at) \
+             SELECT $1, 'Note ' || n, 'From https://Tides.example/.', now(), now() \
+             FROM generate_series(1, 60) n",
+        )
+        .bind(ws.account_id),
+    )?;
+    let link = note(&ws, "Link", "[[Home]]")?;
+    env.exec(
+        sqlx::query(
+            "UPDATE pages SET updated_at = '2026-01-01', edited_at = '2026-01-01' WHERE id = $1",
+        )
+        .bind(Uuid::parse_str(&link).map_err(|e| e.to_string())?),
+    )?;
+    let answer = about(&ws, &ws.token, &format!("note:{home}"))?;
+    expect(
+        "a note",
+        &answer,
+        &[
+            "note|Link|links to it",
+            "note|Moon|has the same web address",
+        ],
+    )?;
+    answer.same("/connections/0/title", json!("Link"))?;
+    answer.same("/connections/1/id", json!(moon))?;
+    about(&ws, &ws.token, "https://tides.example")?.same("/more", json!({ "note": 41 }))
 }

@@ -10,7 +10,8 @@ import { recordSuggestions } from "../extensions/enhance";
 import { EXTENSION_ICONS } from "../extensions/icons";
 import { coreIcon, parseCoreRef, type Backlink, type Pill } from "../links";
 import { useStore } from "../solid";
-import { LINK_KINDS, linkPill, linkedFrom } from "../link_search";
+import { linkPill, linkedFrom, shortList } from "../link_search";
+import { LinkKind } from "./link_kind";
 import { ChipCombobox, type ChipOption, type ChipView } from "~/ui/chip-combobox";
 
 const REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
@@ -70,10 +71,11 @@ export function LinkedFrom(props: { store: Store; self: string; onOpen: (ref: st
     setLinks([]);
     setMore(0);
     setLooking(true);
-    linkedFrom(props.store, ref, (part) => { if (live) setLinks(part); }).catch(() => null).then((all) => {
+    linkedFrom(props.store, ref, (part) => { if (live) setLinks(shortList({ links: part, more: 0 }).links); }).catch(() => null).then((all) => {
       if (!live) return;
-      setLinks(all?.links ?? []);
-      setMore(all?.more ?? 0);
+      const list = shortList(all ?? { links: [], more: 0 });
+      setLinks(list.links);
+      setMore(list.more);
       setLooking(false);
     });
   }));
@@ -85,7 +87,7 @@ export function LinkedFrom(props: { store: Store; self: string; onOpen: (ref: st
           <For each={links()}>{(link) => (
             <li>
               <button type="button" class="link" data-tone="quiet" onClick={() => props.onOpen(link.ref)}>{link.label}</button>
-              <Show when={LINK_KINDS[link.kind]}><span class="kind">{LINK_KINDS[link.kind]}</span></Show>
+              <LinkKind link={link} />
             </li>
           )}</For>
           <Show when={more()}><li class="kind">{more()} more</li></Show>

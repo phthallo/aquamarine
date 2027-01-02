@@ -188,7 +188,7 @@ export interface TimeReport {
 // or "<extension>/<collection>"; `of` is the record one without a page of its
 // own belongs to. `more` counts those left out, by kind.
 export interface Connections {
-  connections: { kind: string; id: string; title: string | null; of?: string }[];
+  connections: { kind: string; id: string; title: string | null; of?: string; through?: string }[];
   more?: Record<string, number>;
 }
 

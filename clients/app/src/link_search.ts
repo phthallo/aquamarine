@@ -9,6 +9,7 @@ import { keysFor } from "./collection_keys";
 import { linkIndexFor } from "./link_index";
 import { ApiError, type Connections } from "./api";
 import { isClosed } from "./task_status";
+import { FIRST_ROWS } from "./link_list";
 import { CORE_ICONS, coreIcon, type Backlink, referencePill, type Pill, type Linked } from "./links";
 
 export const CORE = "aquamarine";
@@ -21,6 +22,18 @@ export function coreRef(kind: CoreKind, id: string) {
 
 // What each kind is called beside its title; an extension's record needs no name.
 export const LINK_KINDS: Record<Backlink["kind"], string> = { note: "Note", task: "Task", event: "Event", project: "Project", routine: "Routine", record: "" };
+
+const THROUGH: Record<string, string> = { address: "Same address" };
+
+export const linkWords = (link: Backlink) => (link.through ? THROUGH[link.through] : LINK_KINDS[link.kind]) ?? "";
+
+// A list with no "Show more" has those that only hold the same thing in the
+// places that the others leave, and counts the rest.
+export function shortList({ links, more }: Linked): Linked {
+  const room = Math.max(0, FIRST_ROWS - links.filter((l) => !l.through).length);
+  const left = links.filter((l) => l.through).slice(room);
+  return { links: links.filter((l) => !left.includes(l)), more: more + left.length };
+}
 
 // The app's own claims, so "note:", "task:" and "event:" in a note pick a
 // note, task or event. They have no prefix character.
@@ -87,10 +100,11 @@ function notesHere(store: Store, ref: string): Page[] {
 }
 
 // Encrypted events that link `ref`, from this device's index of them.
-async function sealedEventsLinking(store: Store, ref: string): Promise<Backlink[]> {
+export async function sealedEventsLinking(store: Store, ref: string): Promise<Backlink[]> {
   const keys = keysFor(store);
   try { await keys.ready(); } catch { return []; }
   if (!keys.encrypted(CORE, "calendar_events")) return [];
+  const { thingsIn } = await import("./shared_links");
   const found = await linkIndexFor(store).linking({
     key: "aquamarine/calendar_events",
     api: store.api,
@@ -101,10 +115,17 @@ async function sealedEventsLinking(store: Store, ref: string): Promise<Backlink[
     entry: (id, data) => {
       const refs = data.record_refs;
       const title = typeof data.title === "string" ? data.title : "";
-      return title ? { refs: typeof refs === "string" ? refs.split(",").filter(Boolean) : [], target: coreRef("event", id), label: title } : null;
+      return title ? { refs: [...(typeof refs === "string" ? refs.split(",").filter(Boolean) : []), ...thingsIn(data)], target: coreRef("event", id), label: title } : null;
     }
   }, ref);
   return found.map((e) => ({ ref: e.target, label: e.label, kind: "event" as const }));
+}
+
+// The encrypted records that hold what `ref` does, such as a web address.
+async function sealedSharing(store: Store, ref: string): Promise<Backlink[]> {
+  const keys = keysFor(store);
+  await keys.ready();
+  return keys.encrypted(CORE, "pages") || keys.encrypted(CORE, "calendar_events") ? (await import("./shared_links")).sharedHere(store, ref) : [];
 }
 
 const asking = new WeakMap<Store, Map<string, Promise<Linked>>>();
@@ -134,12 +155,12 @@ function fromServer(store: Store, found: Connections): Linked {
     if (slash < 0) {
       const kind = row.kind as CoreKind;
       const page = kind === "note" ? store.pages.get(row.id) : undefined;
-      return [{ ref: coreRef(kind, row.id), label: page ? noteTitle(page) : row.title ?? "", kind }];
+      return [{ ref: coreRef(kind, row.id), label: page ? noteTitle(page) : row.title ?? "", kind, through: row.through }];
     }
     const extension = row.kind.slice(0, slash);
     // A record without a view can't be opened.
     if (!host?.referenceFor(extension, "")) return [];
-    return [{ ref: row.of ?? `${extension}/${row.id}`, label: row.title ?? "", kind: "record" }];
+    return [{ ref: row.of ?? `${extension}/${row.id}`, label: row.title ?? "", kind: "record", through: row.through }];
   });
   const more = Object.entries(found.more ?? {}).filter(([kind]) => !kind.includes("/") || host?.referenceFor(kind.slice(0, kind.indexOf("/")), ""));
   return { links, more: more.reduce((sum, [, count]) => sum + count, 0) };
@@ -157,14 +178,17 @@ export async function linkedFrom(store: Store, ref: string, onPart?: (links: Bac
     Promise.resolve(here),
     serverLinking(store, ref).then((found) => { more = found.more; return found.links; }, () => null),
     sealedEventsLinking(store, ref).catch(() => []),
-    host ? host.sealedRecordsLinking(ref).catch(() => []) : Promise.resolve([])
+    host ? host.sealedRecordsLinking(ref).catch(() => []) : Promise.resolve([]),
+    sealedSharing(store, ref).catch(() => [])
   ];
   const found: (Backlink[] | null)[] = parts.map(() => []);
   const list = () => {
     const seen = new Set<string>();
     // Two hangouts of one person open the same page, so their titles tell them apart.
     const key = (l: Backlink) => (l.kind === "record" ? `${l.ref} ${l.label}` : l.ref);
-    return found.flatMap((f) => f || []).filter((l) => l.ref !== ref && !seen.has(key(l)) && seen.add(key(l)));
+    const all = found.flatMap((f) => f || []);
+    // A record that links it has no second row for what both hold.
+    return [...all.filter((l) => !l.through), ...all.filter((l) => l.through)].filter((l) => l.ref !== ref && !seen.has(key(l)) && seen.add(key(l)));
   };
   await Promise.all(parts.map((part, i) => part.then((links) => {
     found[i] = links;

@@ -312,6 +312,7 @@ button.ext-more { display: flex; margin: 12px auto 0; }
 .ext-time { font-variant-numeric: tabular-nums; }
 .ext-mention-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ext-mention-list .ext-link-kind { margin-left: 6px; color: var(--ink-3); font-size: var(--text-xs); }
+.ext-mention-list .ext-link-kind svg { display: inline; vertical-align: -2px; margin-right: 4px; }
 .ext-mention-list li > [data-action] { margin-left: 12px; }
 .ext-avatar .ext-image { position: absolute; inset: 0; }
 .ext-avatar .ext-image.round img { width: 100%; height: 100%; }
