@@ -7,6 +7,7 @@ import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
 import { isoDate } from "../src/format";
+import { changeWords } from "../src/screens/entry_rows";
 import { clearUndo, undoNote } from "../src/notify";
 import { preload } from "./preload";
 import { narrowWindow } from "./screen_media";
@@ -480,6 +481,33 @@ describe("AI changes in place", () => {
     await waitFor(() => expect(store.ai.proposals).toEqual([]));
     expect(store.ai.latest({ id: "a2" } as AiAction).status).toBe("applied");
     store.stop();
+  });
+
+  it("gives the times of changes in the zone that the calendar shows", async () => {
+    const monday = "2026-11-16";
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${monday}T08:30:00Z`) });
+    localStorage.setItem("calendar_zone", "Australia/Sydney");
+    const at = (time: string) => `${monday}T${time}:00Z`;
+    const event = { id: "e1", title: "Standup", tags: [], all_day: false, starts_at: at("10:00"), ends_at: at("11:00") };
+    const { store } = await ask("calendar", [
+      { id: "a1", tool: "events_update", summary: "Change event “Standup”", arguments: { id: "e1", starts_at: at("14:00"), ends_at: at("15:00") } },
+      task("a2", { title: "Pack", scheduled_at: at("14:00") }),
+      { id: "a3", tool: "events_create", summary: "Create event “Swap”", arguments: { title: "Swap", starts_at: at("14:00"), ends_at: at("15:00"), series_id: "s1" },
+        moves: { id: "a4", series: "s1", on: "2026-10-31", from: "2026-10-31", to: monday, title: "Swap", old: ["2026-10-31T13:00:00Z", "2026-10-31T14:00:00Z"], new: [at("14:00"), at("15:00")] } }
+    ], { server: { today: monday, preferences: { timezone: "UTC" }, events: [event] } });
+    try {
+      const words = () => ["a1", "a2", "a3"].map((id) => { const w = changeWords(store, store.ai.actions.get(id)!); return [w.state ?? w.note, w.was]; });
+      expect(words()).toEqual([
+        ["Tomorrow, 01:00 – 02:00", ["Today, 21:00 – 22:00"]],
+        ["Tomorrow 01:00", undefined],
+        ["Tomorrow, 01:00 – 02:00", ["Sun 1 Nov, 00:00 – 01:00"]]
+      ]);
+      location.hash = "#/inbox";
+      await vi.waitFor(() => expect(words()[0]).toEqual(["Today, 14:00 – 15:00", ["Today, 10:00 – 11:00"]]));
+    } finally {
+      localStorage.removeItem("calendar_zone");
+      store.stop();
+    }
   });
 
   it("draws a repeating event proposed in another timezone on the days it falls on there", async () => {
