@@ -97,9 +97,9 @@ fn expect(got: Vec<Value>, wanted: Vec<Value>) -> Outcome {
     Ok(())
 }
 
-/// A conversation's row is titled with its first message and says how its
-/// last run ended, so an earlier run's change is on it only while the member
-/// has yet to decide it.
+/// A conversation's row is titled with its first message, or with the journal
+/// entry its last run is about, and says how that run ended, so an earlier
+/// run's change is on it only while the member has yet to decide it.
 fn follow_up(env: &Env) -> Outcome {
     let ws = env.workspace()?;
     let earlier = ["rejected", "applied", "failed", "undone", "proposed"];
@@ -131,6 +131,21 @@ fn follow_up(env: &Env) -> Outcome {
             change
         ]));
     }
+    // A day's journal entries share a conversation, and a reply names the run it answers.
+    let entry = json!({ "capture": true });
+    let first = ended(&ws, "Walked home with Sam", entry.clone(), None, "done", 62)?;
+    let second = ended(&ws, "Lunch with Leo", entry, None, "done", 61)?;
+    let answer = json!({ "capture": true, "answers": second });
+    let reply = ended(&ws, "Leo Park", answer, None, "done", 6)?;
+    env.exec(
+        sqlx::query("UPDATE ai_runs SET conversation_id = $1 WHERE id IN ($2, $3)")
+            .bind(first)
+            .bind(second)
+            .bind(reply),
+    )?;
+    let [reply, first] = [reply, first].map(|id| id.to_string());
+    let title = "Lunch with Leo";
+    wanted.push(json!([reply, first, title, 0, 0, 0, 0, 0, null]));
     let fields = "id group_id title made undone dismissed failed proposed change";
     let fields: Vec<&str> = fields.split(' ').collect();
     expect(rows(&ws, &fields)?, wanted)
