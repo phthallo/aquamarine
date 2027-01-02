@@ -37,12 +37,14 @@ body:has(.ai-pill-ask) .doc .doc-status { justify-content: flex-start; }
 :root[data-eink="on"] .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))), :root[data-eink="on"] .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) .composer-box { width: 48px; height: 48px; }
 /* Today's write box, a canvas's top bar and the AI chat widget hold the ask
    entry, so the folded button is not drawn over them. Its field stays
-   focusable for Mod+J and their Ask buttons, and opens above any bar under it. */
-body:has(.today-tray:not([hidden]) .composer, .canvas-page, .ai-chat, .ai-chat-loading) .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { opacity: 0; pointer-events: none; }
+   focusable for Mod+J and their Ask buttons, and opens above any bar under it.
+   A box or canvas that a full screen pane covers doesn't count; Mod+J goes to
+   a covered chat widget. */
+body:is(:not(:has(.leaf.full)):has(.today-tray:not([hidden]) .composer, .canvas-page), :has(.leaf.full :is(.today-tray:not([hidden]) .composer, .canvas-page), .ai-chat, .ai-chat-loading)) .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { opacity: 0; pointer-events: none; }
 /* A channel's message box has Send in that corner: the button goes above it,
    and away while a message is written, since the box then grows. */
-body:has(.channel-write) { --ai-pill-up: 64px; }
-body:has(.channel-write textarea:not(:placeholder-shown)) .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { opacity: 0; pointer-events: none; }
+body:is(:not(:has(.leaf.full)):has(.channel-write), :has(.leaf.full .channel-write)) { --ai-pill-up: 64px; }
+body:is(:not(:has(.leaf.full)):has(.channel-write textarea:not(:placeholder-shown)), :has(.leaf.full .channel-write textarea:not(:placeholder-shown))) .ai-pill-ask:not(:focus-within, :has(textarea:not(:placeholder-shown))) { opacity: 0; pointer-events: none; }
 /* Opening reveals the field from the round button at the right edge. A clip
    repaints; animating width would lay the page out on every frame. */
 .ai-pill-ask:is(:focus-within, :has(textarea:not(:placeholder-shown))) { animation: ai-pill-open 160ms var(--ease-out); }

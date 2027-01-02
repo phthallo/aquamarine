@@ -64,7 +64,7 @@ Values in a note are added up by the device, never by a model. A value is a calc
 
 - Sections follow the lines a value sits under, as note suggestions read them: the nearest heading, line ending in ":" or bullet ending in ":" above it. A blank line ends the section of a ":" line, even where its list goes on after the blank line. A heading's section runs to the next heading of its level or higher.
 - A section with two values or more gets its total at the end of its heading or ":" line, for example `Expenses:  $22.00`. Values with the same unit are added; others are listed side by side (`3.5 h` and `1,025 kcal`, `€25.00` and `$13.00`, set apart by space). Units are not converted for a total, so `2 h` and `30 min` stay apart. Minus amounts subtract.
-- Clicking a total lists its lines, each with its value. Clicking it again closes the list.
+- Clicking a total lists its lines, each with its value, over any AI card. Clicking it again closes the list, and so does scrolling the total out of view.
 - The note's totals show as one quiet row above its first line when values with a unit sit in more than one section, or in a section and outside any. Plain numbers (answers without a unit) count only in their section's total, since sums in different places of a note are rarely one quantity.
 
 ## Checklist counts
