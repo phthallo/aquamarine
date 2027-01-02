@@ -117,7 +117,9 @@ export interface AutoplanUnplaced {
   id: string;
   title: string;
   duration_minutes: number;
-  reason: "too_long" | "no_room" | "hours_over" | "no_work_days" | "due_date" | "blocks" | "blocked" | "ai_hours";
+  reason: "too_long" | "no_room" | "hours_over" | "no_work_days" | "due_date" | "blocks" | "blocked" | "ai_hours"
+    // The app's own word for "due_date" on a task already past due (screens/autoplan.tsx).
+    | "overdue";
 }
 export interface Autoplan {
   from: string;

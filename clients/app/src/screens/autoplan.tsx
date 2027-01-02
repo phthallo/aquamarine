@@ -5,7 +5,7 @@ import type { AiAction, Autoplan, AutoplanPlacement, AutoplanUnplaced } from "..
 import type { Verb } from "../ai_session";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { Button } from "~/ui/button";
-import { fmtDay, fmtDayMonth, fmtMinutes, fmtTimeSpan } from "../format";
+import { fmtDay, fmtDayMonth, fmtMinutes, fmtTimeSpan, workspaceToday } from "../format";
 import { dayOf } from "../zone";
 import { attempt, EditedSince, editedSince, exceptText, notice, runAll } from "../notify";
 import "../styles/later/views_screen.css";
@@ -16,6 +16,7 @@ const REASONS: Record<AutoplanUnplaced["reason"], string> = {
   hours_over: "work hours are over",
   no_work_days: "none of these days is a work day",
   due_date: "no room before its due date",
+  overdue: "overdue, so it can only go on today",
   blocks: "no room before a task it blocks",
   blocked: "waits for a task that didn't fit",
   ai_hours: "in your hours without AI scheduling"
@@ -29,6 +30,7 @@ const SHARED: Record<AutoplanUnplaced["reason"], [string, string]> = {
   hours_over: ["Today's work hours are over.", "Today's work hours are over."],
   no_work_days: ["None of these days is a work day.", "None of these days is a work day."],
   due_date: ["No room before its due date.", "No room before their due dates."],
+  overdue: ["It is overdue, so it can only go on today.", "They are overdue, so they can only go on today."],
   blocks: ["No room before the task it blocks.", "No room before the tasks they block."],
   blocked: ["It waits for a task that didn't fit.", "Each waits for a task that didn't fit."],
   ai_hours: ["The work hours are in your hours without AI scheduling.", "The work hours are in your hours without AI scheduling."]
@@ -98,8 +100,12 @@ export async function previewPlan(store: Store, from?: string, to?: string, task
     notice({ text: "Nothing left to plan." });
     return null;
   }
-  const late = plan.unplaced.filter((u) => u.reason === "due_date").length;
-  if (late && warnLate) notice({ kind: "warning", text: late === 1 ? "1 task didn't fit before its due date" : `${late} tasks didn't fit before their due date` });
+  const late = plan.unplaced.filter((u) => u.reason === "due_date");
+  // No day is before the due date of a task that is past it: the server puts
+  // it on today only.
+  for (const u of late) if ((store.tasks.get(u.id)?.due_on ?? "9") < workspaceToday()) u.reason = "overdue";
+  const n = late.length, overdue = late.some((u) => u.reason === "overdue");
+  if (n && warnLate) notice({ kind: "warning", text: `${n} ${n === 1 ? "task" : "tasks"} didn't fit${overdue ? "" : ` before ${n === 1 ? "its" : "their"} due date`}` });
   return plan;
 }
 
@@ -250,8 +256,10 @@ export async function autoplanSheet(store: Store, from?: string, to?: string, ta
             <label class="plan-row">
               {tick}
               <span class="t">{time(p)}</span>
-              <span class="n">{p.title || "Untitled"}</span>
-              <Show when={due(p)}>{(d) => <span class="due">{d()}</span>}</Show>
+              <span class="n-due">
+                <span class="n">{p.title || "Untitled"}</span>
+                <Show when={due(p)}>{(d) => <span class="due">{d()}</span>}</Show>
+              </span>
             </label>
           </li>
         );
