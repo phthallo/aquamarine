@@ -1,10 +1,11 @@
-import { createMemo, createSignal, createEffect, on, onCleanup, For, Show } from "solid-js";
+import { batch, createMemo, createSignal, createEffect, on, onCleanup, For, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { BookOpen, CalendarDays, Circle, CircleCheck, CircleX, FileText, Folder, MessageSquare, Repeat, Search, Shapes } from "lucide-solid";
 import type { Action, Icon } from "../actions/action";
 import type { Store } from "../store";
+import { ApiError } from "../api";
 import { dayLabel, noteTitle, parseTime, titleDay } from "../format";
-import type { CalendarEvent, Task } from "../types";
+import type { CalendarEvent, SearchResults, Task } from "../types";
 import { dayOf } from "../zone";
 import { todayOf } from "../needs";
 import type { Nav } from "./shell";
@@ -17,7 +18,7 @@ import { holds, Snippet, snippetOf } from "../ui/snippet";
 import { inSaved } from "../saved_folder";
 import { oneForSaved } from "../saved_search";
 import { keyLabel, keysOf } from "../shortcuts";
-import { NothingMatches } from "~/ui/empty-state";
+import { NoExactMatches, NothingMatches } from "~/ui/empty-state";
 import { Facts } from "~/ui/facts";
 
 export type { Icon };
@@ -179,6 +180,8 @@ export function paletteSearch(props: SearchProps) {
   // The store only holds synced, open records; when few of them match, the
   // server's search fills the rest of the list (done tasks, page bodies).
   const [remote, setRemote] = createSignal<PaletteItem[]>([]);
+  // Nothing matches, and `remote` comes close.
+  const [close, setClose] = createSignal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
   // The server may still add results for the words typed.
@@ -202,23 +205,22 @@ export function paletteSearch(props: SearchProps) {
     const q = raw.trim();
     waiting = q.length >= 2 && local().filter(isRecord).length < LOCAL_ENOUGH;
     setRemote([]);
+    setClose(false);
     if (!waiting) return;
     let sent = false;
     searchNow = async () => {
       if (sent) return;
       sent = true;
       clearTimeout(timer);
-      let found: PaletteItem[] = [];
-      try {
-        const r = await oneForSaved(s, await s.search(q));
-        if (mine !== generation) return;
+      const rowsOf = async (results: SearchResults) => {
+        const r = await oneForSaved(s, results);
         // The words searched for, without any filters typed with them.
         const words = r.query;
         const line = (name: string, row: Parameters<typeof snippetOf>[0]) => () => {
           const text = holds(name, words) ? "" : snippetOf(row, words);
           return text ? { text, query: words } : undefined;
         };
-        found = [
+        return [
           ...r.pages.map((p) => ({ label: noteTitle(p), kind: "Note", line: line(noteTitle(p), p), glyph: p.icon || FileText, run: () => props.nav.page(p.id), of: { "data-ref": `page:${p.id}` } })),
           ...r.tasks.map((t) => ({ label: t.title, kind: taskKind(t), line: line(t.title, { snippet: t.snippet, body: t.notes }), detail: () => taskDetail(s, t), glyph: taskGlyph(t), run: () => props.nav.task(t.id), of: { "data-ref": `task:${t.id}` } })),
           ...r.routines.map((routine) => ({ label: routine.name, kind: "Routine", glyph: routine.icon || Repeat, run: () => props.nav.routine(routine.id), of: { "data-routine": routine.id } })),
@@ -233,20 +235,31 @@ export function paletteSearch(props: SearchProps) {
             line: () => ({ text: m.snippet, query: words }), of: { "data-ref": `message:${m.id}` }
           }))
         ];
-      } catch {
-        // Local matches stand on their own when the server is unreachable.
-        if (mine !== generation) return;
-      }
-      const add = () => {
-        if (mine !== generation) return;
-        before = { items: items(), boxes: rows().map((row) => row.getBoundingClientRect()), at: performance.now() };
-        waiting = false;
-        setRemote(found);
-        before.top = firstTop();
-        if (entered) finishEnter();
       };
-      if (pressing) held = add;
-      else add();
+      const add = (found: PaletteItem[], near = false) => {
+        const put = () => {
+          if (mine !== generation) return;
+          before = { items: items(), boxes: rows().map((row) => row.getBoundingClientRect()), at: performance.now() };
+          waiting = false;
+          // The highlight stays where it is, so that Enter opens no close match.
+          const item = items()[selected()];
+          if (near && item) pinned = itemKey(item);
+          batch(() => { setClose(near); setRemote(found); });
+          before.top = firstTop();
+          if (entered) finishEnter();
+        };
+        if (pressing) held = put;
+        else put();
+      };
+      // Local matches stand on their own when the server is unreachable.
+      let found: PaletteItem[] = [], failed: unknown;
+      await s.search(q).then(rowsOf).then((list) => { found = list; }, (e) => { failed = e; });
+      if (mine !== generation) return;
+      add(found);
+      const offline = failed instanceof ApiError && failed.unreachable;
+      if (found.length || (failed && !offline) || local().some(isRecord)) return;
+      const near = await import("../close_matches").then((m) => m.closeMatches(s, q, {}, () => mine === generation, offline)).catch(() => null);
+      if (near) add(await rowsOf(near), true);
     };
     timer = setTimeout(searchNow, DEBOUNCE);
   }, { defer: true }));
@@ -319,7 +332,7 @@ export function paletteSearch(props: SearchProps) {
   createEffect(on(items, (list) => {
     const at = pinned == null ? -1 : list.findIndex((i) => itemKey(i) === pinned);
     if (at >= 0) {
-      if (at !== selected()) { setSelected(at); show(at); }
+      if (at !== selected()) { setSelected(at); if (!close()) show(at); }
       return;
     }
     const n = Math.min(selected(), Math.max(0, list.length - 1));
@@ -410,7 +423,8 @@ export function paletteSearch(props: SearchProps) {
     if (e.isComposing) return;
     // The launcher's window hides a moment after Escape.
     if (e.key === "Escape") cancelEnter();
-    else if (e.key === "ArrowDown") { move(Math.min(items().length - 1, selected() + 1)); e.preventDefault(); }
+    // The first press reaches the best close match.
+    else if (e.key === "ArrowDown") { move(close() && !moved ? 0 : Math.min(items().length - 1, selected() + 1)); e.preventDefault(); }
     else if (e.key === "ArrowUp") { move(Math.max(0, selected() - 1)); e.preventDefault(); }
     else if (e.key === "Enter") { e.preventDefault(); enter(e.repeat); }
   }
@@ -424,7 +438,7 @@ export function paletteSearch(props: SearchProps) {
     setSelected(0);
     setQuery(text);
   }
-  return { query, type, sections, items, selected, hover, press, click, keydown, cancelEnter, toAsk };
+  return { query, type, sections, items, close, selected, hover, press, click, keydown, cancelEnter, toAsk };
 }
 
 // The field's attributes as a combobox over PaletteList.
@@ -446,6 +460,7 @@ export function PaletteList(props: { search: PaletteState; class?: string }) {
     // `on:click`, because iOS sends no click for a tap on a heading, where a
     // row may just have been, when only the document listens.
     <ul id="palette-list" class={props.class} role="listbox" aria-label="Search and commands" onPointerDown={search.press} on:click={search.click}>
+      <Show when={search.close()}><li class="none [&>.empty]:p-0!" role="presentation"><NoExactMatches /></li></Show>
       <For each={search.sections()} fallback={<li class="none [&>.empty]:p-0!" role="presentation"><NothingMatches words={search.query()} /></li>}>{(section, g) => (
         <li class="palette-group" role="group" aria-labelledby={`palette-group-${g()}`}>
           <div class="palette-head" id={`palette-group-${g()}`}>{section.title}</div>
