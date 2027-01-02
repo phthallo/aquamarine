@@ -354,7 +354,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       case "project_id": return props.store.projects.get(value)?.name || "Project";
       case "recurrence": return repeatLabel(value, props.store.today?.date || "");
       case "location": return `@ ${value}`;
-      case "assignee_id": return `For ${props.store.memberName(value) || "a former member"}`;
+      case "assignee_id": return `For ${props.store.memberName(value) || (props.store.members.length ? "a former member" : "someone")}`;
       default: return splitTags(value).filter((t) => !(task.tags || []).includes(t)).map((t) => `#${t}`).join(" ");
     }
   }

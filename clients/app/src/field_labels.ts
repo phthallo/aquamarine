@@ -14,7 +14,7 @@ export const FIELD_LABELS: Record<string, string> = {
 const IN_WORDS: Record<string, string> = {
   __proto__: null as never,
   due_on: "due date", scheduled_on: "scheduled date", scheduled_at: "scheduled time", other_times: "times", actual_minutes: "time taken", encrypted_text: "text",
-  source_anchor: "journal entry", series_id: "repeating event", timezone: "time zone"
+  source_anchor: "journal entry", blocked_by: "blockers", series_id: "repeating event", timezone: "time zone"
 };
 
 // A field's name inside a sentence. An extension's own keeps its words.
