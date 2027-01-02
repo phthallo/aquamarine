@@ -5,7 +5,7 @@ import { referenceHref, referenceLabel, referenceMarkdown, referenceOver } from 
 import { BLANK, contextDay, dayGone, dayInContext, daysNamed, lineAt, MASK, maskText, noteStructure, onlyPeople, plainLine, refKey, saysEnough, taskAt, TASK_AT, timeLabel, typedText, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { addDays } from "../calendar";
 import { fmtDate, fmtDay, fmtDayMonth, fmtFullDate, fmtWeekday, isoDate, localDay, noteTitle, workspaceToday, workspaceZone } from "../format";
-import { dateOrder, datePhrases, type DateOrder } from "../date_phrases";
+import { dateOrder, datePhrases, type DateOrder, type DatePhrase } from "../date_phrases";
 import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
@@ -735,6 +735,8 @@ function addedText(entries: Auto[]) {
 export type CardKind = "task" | "event";
 type DateRef = Extract<SuggestionRef, { kind: "date" }>;
 interface Same { record: AiCandidate; p: number }
+// The days and times of each block, and those the words don't say have been.
+type DaysRead = Map<Block, { all: DatePhrase[]; ahead?: DatePhrase[] }>;
 
 // The small card a task or event is made from.
 interface Card {
@@ -1593,8 +1595,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const answered = s.ai().on ? ai.items(frame.blocks) : [];
     const pass = ++passes;
     const deciding = untrack(card);
+    const daysRead: DaysRead = new Map();
     for (const found of [...answered, ...(s.on() ? todos(frame.blocks, caretBlock, answered) : [])]) {
-      const { item, short, near } = withDays(s, found, answered);
+      const { item, short, near } = withDays(s, found, answered, daysRead);
       const sug = item.suggestion;
       // Checking an item keeps its text, so an earlier answer still matches.
       if (item.block.done || (item.block.row && cellPipes(maskedText(item)).length)) continue;
@@ -2718,8 +2721,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   // of another of the AI's `answered`, and the item with the one it leaves
   // out. A task that gains a time is the kind the device reads. Where its day
   // is another one, neither is picked. A time whose day nothing names leaves
-  // the day blank. `near` is where those days and times are.
-  function withDays(s: SuggestSource, item: AiShown, answered: AiShown[]): { item: AiShown; short: boolean; near: Span[] } {
+  // the day blank. `near` is where those days and times are. `daysRead`
+  // keeps the days and times of each block for the other items of the frame.
+  function withDays(s: SuggestSource, item: AiShown, answered: AiShown[], daysRead: DaysRead): { item: AiShown; short: boolean; near: Span[] } {
     const { kind, fields, blanks } = item.suggestion;
     if (kind !== "task" && kind !== "event") return { item, short: false, near: [] };
     if (!wasmLoaded()) return { item, short: true, near: [] };
@@ -2730,7 +2734,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     const written = fieldsDay(fields);
     const today = s.anchor() ?? workspaceToday();
     // A day that the words say has been is no day to fill in.
-    const all = daysNamed(maskText(block.text), today, s.dateOrder()).filter((p) => written || !dayGone(block.text, p, vocab(), today));
+    const read = daysRead.get(block) ?? { all: daysNamed(maskText(block.text), today, s.dateOrder()) };
+    daysRead.set(block, read);
+    const all = written ? read.all : (read.ahead ??= read.all.filter((p) => !dayGone(block.text, p, vocab(), today)));
     const phrases = all.filter((p) => p.from < b && a < p.to);
     const quotes = answered
       .filter((o) => o.block === block && (o.suggestion.kind === "task" || o.suggestion.kind === "event") && (o.to <= item.from || o.from >= item.to))
