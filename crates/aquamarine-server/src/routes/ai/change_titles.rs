@@ -256,6 +256,7 @@ fn words(change: &Change, before: Option<&Before>, look: &Look) -> String {
 fn field_word(key: &str) -> String {
     match key {
         "assignee_id" => "assignee",
+        "blocked_by" => "blockers",
         "color" => "colour",
         "due_on" => "due date",
         "duration_minutes" => "duration",

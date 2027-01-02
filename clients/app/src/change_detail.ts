@@ -100,8 +100,8 @@ const LONG = new Set(["notes", "description"]);
 const NAMES_OTHERS = new Set(["project_id", "page_id", "parent_id", "blocked_by", "record_refs"]);
 const idsIn = (value: unknown) => (isBlank(value) ? "" : [value].flat().map(String).sort().join());
 
-// One changed field. `from` is empty when the record as it was isn't known,
-// and the answer is null when the field stays as it is.
+// One changed field. `from` is empty when the record as it was isn't known, or
+// who had it isn't yet, and the answer is null when the field stays as it is.
 function fieldChange(store: Store | undefined, before: Task | CalendarEvent | undefined, key: string, next: unknown): FieldChange | null {
   // "High priority" already names the field.
   const label = key === "priority" ? "" : labelOf(key);
@@ -110,7 +110,8 @@ function fieldChange(store: Store | undefined, before: Task | CalendarEvent | un
   if (!before) return { label, from: "", to };
   const assignee = key === "assignee" ? (before as Task).assignee_id : undefined;
   const now = key === "assignee" ? null : (before as unknown as Record<string, unknown>)[key];
-  const from = assignee ? store?.memberName(assignee) || "a former member" : fieldValue(store, key, now);
+  if (assignee && assignee === (String(next).toLowerCase() === "me" ? store?.me?.user.id : next)) return null;
+  const from = assignee ? store?.memberName(assignee) || (store?.members.length ? "a former member" : "") : fieldValue(store, key, now);
   if (from !== to) return { label, from, to };
   return NAMES_OTHERS.has(key) && idsIn(now) !== idsIn(next) ? { label, from: "", to: "changed" } : null;
 }
