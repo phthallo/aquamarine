@@ -3,7 +3,7 @@ import type { PageVersion, PageVersionText, RunAgain, SheetPress } from "./types
 import type { Access, AdminSignups, AdminStats, CrashGroup, LaunchList } from "./types";
 import type { Fact, FollowUp, MemberAnswers, Question, SetupState, SetupStep, SetupUpdate } from "./onboarding_plan";
 import type { WebSignInProvider, WebSignInStart, Publication, PublicationCheckItem, PublicationSettings, PublishingDomain } from "./types";
-import type { AgentInstructionsPanel, AiAction, AnswerSheet, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, LeftOffItem, AiWebSearch, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceFailure, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, GoalKeeper, ProviderKey, RepeatedRun, Runner, WebWatch } from "./types";
+import type { AgentInstructionsPanel, AiAction, AnswerSheet, AiContext, AiConversation, AiProvider, AiRun, AiServer, AiService, AiSettings, AiSuggestionAnswer, AiSuggestionRequest, LeftOffItem, AiWebSearch, JournalCapture, JournalSource, ReplyThread, NoteComment, NoteCommentData, SuggestionDecision, Workflow, WorkflowAttrs, WorkflowKeyEntry, WorkflowKeyHolder, WorkflowTool, DeviceContextIds, DeviceContextReach, DeviceFailure, DeviceLoopOffer, DeviceToolCall, DeviceToolResult, DueWorkflow, GoalKeeper, ProviderKey, RepeatedRun, Runner, WebWatch } from "./types";
 import type { WorkflowKeyGrant } from "./account_keys";
 import type { WorkflowVersion } from "./workflow_export";
 import type { Sealing } from "./sealing";
@@ -628,6 +628,7 @@ export class Api {
   async writeSealedPages(items: Record<string, unknown>[]) {
     return (await this.post<{ pages: Page[] }>("/pages/batch", { pages: items })).pages;
   }
+  journalCaptures(pageId: string) { return this.get<JournalCapture[]>(`/pages/${pageId}/captures`); }
   suggestionDecisions(pageId: string) { return this.get<SuggestionDecision[]>(`/pages/${pageId}/suggestion_decisions`); }
   // The device picks the id, which a sealed decision's ciphertext is bound to.
   // Without a note, only one that is sealed.
@@ -723,7 +724,7 @@ export class Api {
 
   // `id` names the capture; a repeat answers the tasks the first one made.
   capture(text: string, from?: JournalSource, id?: string) {
-    return this.post<{ tasks: Task[] }>("/captures", { text, source: "api", ...(from && { page_id: from.pageId, source_anchor: from.anchor }), ...(id && { id }) });
+    return this.post<{ tasks: Task[] }>("/captures", { text, source: "api", ...(from && { page_id: from.pageId, source_anchor: from.anchor, entry_read: from.entry_read }), ...(id && { id }) });
   }
   // Reads dates, times, repeats, places, durations, priorities, tags and
   // project keywords out of one line with the server's capture rules.

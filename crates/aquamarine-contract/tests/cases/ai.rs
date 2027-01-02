@@ -8243,6 +8243,10 @@ fn capture_links_entry(env: &Env) -> Outcome {
         ] } }] })
         };
         let done = json!({ "choices": [{ "index": 0, "finish_reason": "stop", "message": { "role": "assistant", "content": "Saved." } }] });
+        let event = json!({ "choices": [{ "index": 0, "finish_reason": "tool_calls", "message": { "role": "assistant", "content": null, "tool_calls": [
+            { "id": "call_e", "type": "function", "function": { "name": "events_create",
+                "arguments": json!({ "title": "Dentist", "starts_at": "2026-11-27T15:00:00Z", "ends_at": "2026-11-27T16:00:00Z" }).to_string() } },
+        ] } }] });
         let answers: Vec<&'static str> = [
             create("call_a", "Call mum"),
             done.clone(),
@@ -8251,6 +8255,8 @@ fn capture_links_entry(env: &Env) -> Outcome {
             create("call_c", "Feed the cat"),
             done.clone(),
             create("call_d", "Post the card"),
+            done.clone(),
+            event,
             done,
         ]
         .into_iter()
@@ -8320,7 +8326,38 @@ fn capture_links_entry(env: &Env) -> Outcome {
             task.same("/page_id", page)?;
             task.same("/source_anchor", anchor)?;
         }
-        Ok(())
+        // An event links to its entry too, and both say that the AI read it.
+        let ticked = ws.create("/tasks", json!({ "title": "Floss" }))?;
+        let mut boxed = context(&day, "12:00");
+        boxed["quick_task_ids"] = json!([ticked]);
+        let started = ws.post(
+            "/ai/runs",
+            json!({ "prompt": "- [ ] floss\ndentist friday 3pm", "conversation_id": run, "context": boxed }),
+        )?;
+        let dentist = finished(&ws, &aquamarine_contract::id_of(&started.body)?)?;
+        dentist.same("/actions/0/status", json!("applied"))?;
+        let dentist = dentist
+            .at("/actions/0/result/id")
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let event = ws.get(&format!("/calendar_events/{dentist}"))?;
+        event.same("/page_id", json!(day))?;
+        event.same("/source_anchor", json!("12:00"))?;
+        ws.get(&format!("/pages/{day}/captures"))?.same(
+            "",
+            json!([
+                { "anchor": "09:05", "ai_read": true, "tasks": 0 },
+                { "anchor": "10:30", "ai_read": true, "tasks": 0 },
+                { "anchor": "12:00", "ai_read": true, "tasks": 1 },
+            ]),
+        )?;
+        // It comes back from a delete without the link once the note is gone.
+        ws.delete(&format!("/calendar_events/{dentist}"))?.ok()?;
+        ws.post(&format!("/pages/{day}/archive"), json!({}))?.ok()?;
+        ws.delete(&format!("/pages/{day}"))?.ok()?;
+        ws.post(&format!("/calendar_events/{dentist}/restore"), json!({}))?
+            .status(204)
     })();
     stop.store(true, Ordering::Relaxed);
     if let Some(model) = model {

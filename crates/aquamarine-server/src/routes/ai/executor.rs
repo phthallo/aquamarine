@@ -40,6 +40,7 @@ use crate::params::{self, Params};
 use crate::queue::boxed;
 use crate::reminders::{self, Choice};
 use crate::routes::goal_keeper;
+use crate::routes::journal;
 use crate::routes::pages::publications::Publisher;
 use crate::routes::pages::{
     Earlier, Restored, announce, archive_page, canvas, create_sealed, find_or_create_daily, lock,
@@ -919,6 +920,16 @@ async fn apply_logged(
     sqlx::query("RELEASE SAVEPOINT executor")
         .execute(&mut *conn)
         .await?;
+    if let Some(run) = action.ai_run_id
+        && tool.extension.is_none()
+        && ["tasks_create", "events_create"].contains(&tool.name.as_str())
+    {
+        let event = (tool.name == "events_create")
+            .then_some(reply.structured.as_ref())
+            .flatten()
+            .and_then(|event| Uuid::parse_str(event["id"].as_str()?).ok());
+        boxed(|| journal::made_by_run(conn, account, run, event)).await?;
+    }
     let maker = writes.changes.maker();
     let mut events = writes.changes.save(&mut *conn).await?;
     for page in writes.announce {

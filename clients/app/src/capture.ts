@@ -1509,7 +1509,7 @@ export class CaptureChat {
       if (!agreed) {
         // Made already when an earlier request was refused.
         const made = await this.quickMadeFor(message, from);
-        const add = made.length ? null : await this.readLines(message, from);
+        const add = made.length ? null : await this.readLines(message, from && { ...from, entry_read: false });
         if (left() || !(await this.startRun(message)) || left()) return;
         message.plain = true;
         this.takeBackUndone(message);
@@ -1997,7 +1997,8 @@ export class CaptureChat {
   // Reads the message's checkbox lines and answers what makes their tasks, an
   // indented one a subtask. That makes them all before it first waits, so a
   // leave finds all of them or none. Without the chunk, which only indented
-  // lines need, each is a top-level task.
+  // lines need, each is a top-level task. `from.entry_read`: false when no AI
+  // run follows that reads the entry.
   private async readLines(message: CaptureMessage, from?: JournalSource) {
     const { store } = this;
     const lines = taskLinesOf(message.text);
@@ -2008,7 +2009,7 @@ export class CaptureChat {
       const ids = lines.map(() => localId());
       const tried = await Promise.allSettled(lines.map(({ text, under }, i) => {
         const attrs = read[i];
-        return attrs ? store.createTask({ ...attrs, id: ids[i], parent_id: ids[under!], ...(from && { page_id: from.pageId, source_anchor: from.anchor }) }) : store.capture(text, from, ids[i]);
+        return attrs ? store.createTask({ ...attrs, id: ids[i], parent_id: ids[under!], ...(from && { page_id: from.pageId, source_anchor: from.anchor, entry_read: from.entry_read }) }) : store.capture(text, from, ids[i]);
       }));
       const made = (_: unknown, i: number) => tried[i].status === "fulfilled";
       return { ids: ids.filter(made), lines: lines.map((l) => l.text).filter(made), failed: tried.find((t) => t.status === "rejected") };
@@ -2167,7 +2168,7 @@ export class CaptureChat {
   abandonWrites() {
     for (const [message, { from }] of this.making) {
       this.abandoned.add(message.id);
-      for (const line of taskLines(message.text)) void this.store.capture(line, from);
+      for (const line of taskLines(message.text)) void this.store.capture(line, from && { ...from, entry_read: false });
     }
     this.making.clear();
     const left = [...this.writing].map((id) => this.live.get(id)).filter((m): m is CaptureMessage => !!m && !m.written);

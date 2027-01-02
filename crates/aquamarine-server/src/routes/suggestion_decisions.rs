@@ -49,6 +49,7 @@ pub fn router() -> Router<AppState> {
         .route("/suggestion_decisions/people", get(people))
         .route("/suggestion_decisions", post(create_apart))
         .route("/pages/{id}/suggestion_decisions", get(index).post(create))
+        .route("/pages/{id}/captures", get(captures))
         .route(
             "/pages/{id}/suggestion_decisions/{decision_id}",
             patch(update).put(update).delete(destroy),
@@ -262,6 +263,27 @@ async fn index(
     .await?;
     let out = rows.iter().map(|row| row.json(ctx.zone)).collect();
     Ok(json_response(StatusCode::OK, Value::Array(out)))
+}
+
+/// `GET /pages/:id/captures`: the journal entries of the page that Capture
+/// made something from, each by its stamp, with whether the AI read it and how
+/// many of its checkbox lines became tasks. One that isn't listed is from
+/// before that was kept, or nothing was made from it.
+async fn captures(
+    ctx: DecisionCtx,
+    State(state): State<AppState>,
+    Path(page): Path<String>,
+) -> Result<Response, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let owner = owner(&mut conn, ctx.account.id, ctx.user.id, &page).await?;
+    let out: Value = sqlx::query_scalar(
+        "SELECT COALESCE(jsonb_agg(jsonb_build_object('anchor', anchor, 'ai_read', ai_read, \
+         'tasks', tasks) ORDER BY anchor), '[]') FROM journal_captures WHERE page_id = $1",
+    )
+    .bind(owner.page)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(json_response(StatusCode::OK, out))
 }
 
 /// `GET /suggestion_decisions/people`: the people the person dismissed on

@@ -28,7 +28,8 @@ import { decide, linkWins, POLICY_KINDS, QUIET_BELOW, type Autonomy, type Counts
 import { AI_STATUS_TEXT, AiSuggester, type AiShown, type CheckShown, type KnownSpan } from "../ai_suggest";
 import type { AnswerStore } from "../ai_answers";
 import { answerStore, forgetAnswers } from "../answer_store";
-import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, NoteComment, SuggestionDecision, SuggestionSubject, SuggestionVerdict } from "../types";
+import { ApiError } from "../api";
+import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, JournalCapture, NoteComment, SuggestionDecision, SuggestionSubject, SuggestionVerdict } from "../types";
 import { addRefs, currentFields, eventStart, fromStamp, removeRefs, loadAccepted, localStamp, makeRecord, peopleClaim, removeMade, saveAccepted, sameSentence, takeBack, updateMade, updateProposal, type Accepted, type Fields, type Made } from "./suggest_records";
 import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
@@ -117,13 +118,13 @@ export interface SuggestSource {
   // The open task of this title, if any: the AI then proposes no new one.
   openTask: (title: string) => Made | null;
   // The tasks made from this note, open or closed, and the events that link to
-  // it. Under a journal every event, as Capture's AI links none to the note.
+  // it. Under a journal every event, as Capture's AI once linked none to it.
   // Those in `accepted` are left to it, with its offer to update them.
   madeHere: Accessor<MadeRecord[]>;
   // The same, read from the store again.
   madeNow: () => MadeRecord[];
-  // Whether the AI is on, which then reads the whole of an entry in Capture.
-  captureReads: () => boolean;
+  // What Capture did with the note's journal entries; null while that can't be told.
+  captures: Accessor<JournalCapture[] | null>;
   // Whether the record still exists and, for a task, is not finished.
   live: (made: Made) => boolean;
   // Open tasks and events on this device, as candidates for "same as".
@@ -352,9 +353,10 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
   const notes = createMemo<Names>(() => watched().noteNames().map(({ page: p, aliases }) => ({ id: p.id, title: p.title, aliases })), [], { equals: sameNames });
   const tags = createMemo(() => (watched(), knownTags(store)), [], { equals: sameList });
   const self = createMemo(() => page.self().map((s) => s.trim()).filter(Boolean), [], { equals: sameList });
-  // Capture's events, which link to no note, are told by their day. This
+  // Capture's events that link to no note are told by their day. This
   // device may not hold that day yet.
-  const journalDay = createMemo(() => (/^##\s+journal\s*$/im.test(page.note?.().body ?? "") ? page.anchor?.() ?? null : null));
+  const hasJournal = createMemo(() => /^##\s+journal\s*$/im.test(page.note?.().body ?? ""));
+  const journalDay = createMemo(() => (hasJournal() ? page.anchor?.() ?? null : null));
   const [eventsRead, setEventsRead] = createSignal(0);
   createEffect(on([() => (enabled() || ai().on ? journalDay() : null), () => watched().calendarVersion], ([day]) => {
     if (day && !moved()) void store.calendar(day, addDays(day, EVENT_DAYS)).then(() => setEventsRead((n) => n + 1), () => {});
@@ -377,21 +379,37 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     // A locked task has no title on this device.
     const title = (x: { title: string | null }) => x.title ?? "";
     const out: MadeRecord[] = [];
+    const body = page.note?.().body ?? "";
+    // `linked`, or from an entry of another note with a stamp that is here.
+    const from = (x: { page_id?: string | null; source_anchor?: string | null }) =>
+      (!x.page_id ? null : store.serverId(x.page_id) === note ? { linked: true } : hasJournal() && x.source_anchor && body.includes(`**${x.source_anchor}`) ? { linked: false } : null);
     for (const t of [...tasks.values(), ...[...subtasks.values()].flat()]) {
-      if (!t.page_id || store.serverId(t.page_id) !== note) continue;
+      const made = from(t);
+      if (!made) continue;
       const at = clock(t.scheduled_at);
       // The day of a repeating task moves on.
-      out.push({ type: "task", id: t.id, title: title(t), day: t.recurrence ? null : t.due_on || at.slice(0, 10) || null, time: at.slice(11, 16) || null, entry: t.source_anchor ?? null, open: !isClosed(t), linked: true });
+      out.push({ type: "task", id: t.id, title: title(t), day: t.recurrence ? null : t.due_on || at.slice(0, 10) || null, time: at.slice(11, 16) || null, entry: t.source_anchor ?? null, open: !isClosed(t), ...made });
     }
     for (const e of store.cachedEvents()) {
-      const linked = !!e.record_refs?.some((r) => refs.has(r));
-      if (e.locked || !(linked || daily)) continue;
+      const made = from(e);
+      const linked = made ? made.linked : !!e.record_refs?.some((r) => refs.has(r));
+      if (e.locked || !(linked || made || daily)) continue;
       const at = clock(e.starts_at);
-      out.push({ type: "event", id: e.id, title: title(e), day: at.slice(0, 10), time: e.all_day ? null : at.slice(11, 16), entry: null, open: true, linked });
+      out.push({ type: "event", id: e.id, title: title(e), day: at.slice(0, 10), time: e.all_day ? null : at.slice(11, 16), entry: made ? e.source_anchor ?? null : null, open: true, linked });
     }
     return out;
   };
   const madeHere = createMemo<MadeRecord[]>(() => (eventsRead(), readMade()), [], { equals: sameRecords });
+  const [captures, setCaptures] = createSignal<JournalCapture[] | null>(null);
+  // Again once something is made from the note or deleted.
+  createEffect(on([() => (hasJournal() && (enabled() || ai().on) ? page.pageId() : null), madeHere], ([id], before) => {
+    if (id !== before?.[0]) setCaptures(null);
+    if (!id || moved()) return;
+    const mine = () => page.pageId() === id && !moved();
+    if (isLocal(store.serverId(id))) return void setCaptures([]);
+    // A server from before this has no such list.
+    store.api.journalCaptures(store.serverId(id)).then((found) => { if (mine()) setCaptures(found); }, (e) => { if (mine() && e instanceof ApiError && !e.unreachable) setCaptures([]); });
+  }));
   const recordsVersion = createMemo(() => watched().extensionRecordsVersion);
   // On a reload the note opens before the extensions with collections start.
   const collections = createMemo(() => (watched(), hostFor(store)?.references().map((c) => `${c.extensionId} ${c.prefix}`).join("\n")));
@@ -534,7 +552,7 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
     make: (kind, fields, refs) => makeRecord(store, kind, fields, page.pageId(), refs),
     madeHere: () => notAdded(madeHere()),
     madeNow: () => notAdded(readMade()),
-    captureReads: () => store.aiEnabled,
+    captures,
     openTask: (title) => { const twin = openTwin(store, title); return twin ? { type: "task", id: twin.id } : null; },
     live(m) {
       const task = m.type === "task" ? store.tasks.get(store.serverId(m.id)) : undefined;
@@ -1469,7 +1487,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
   createEffect(on(() => source()?.autonomy(), () => edit.refresh(), { defer: true }));
   createEffect(on(dismissals, () => edit.refresh(), { defer: true }));
   // What is being made refreshes once it is linked (see whileMaking).
-  createEffect(on(() => source()?.madeHere(), () => { if (!making.size) edit.refresh(); }, { defer: true }));
+  createEffect(on(() => [source()?.madeHere(), source()?.captures()], () => { if (!making.size) edit.refresh(); }, { defer: true }));
   // The note's Suggestions choice and the reading of what kind of note it is.
   const anyway = createMemo(() => source()?.anyway());
   const noteKind = createMemo(() => source()?.context().kind);
@@ -2263,7 +2281,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
 
   // The note's lines beside what was made from it.
   function linesRead(s: SuggestSource, made = s.madeHere()) {
-    return madeLines(blocks, made, s.captureReads(), s.anchor() ?? workspaceToday(), s.dateOrder());
+    return madeLines(blocks, made, s.captures(), s.anchor() ?? workspaceToday(), s.dateOrder());
   }
 
   const aiPlan = (item: AiShown): Plan => {
