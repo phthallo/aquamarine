@@ -171,7 +171,7 @@ On Journal each link is a line of the entry, before the words, and the page goes
 
 **Offline and sync.** Tasks and events are queued writes. A workflow's start is not: offline, the tray says that it did not start.
 
-**Other devices and members.** They see the record after sync. An assigned member sees the task as theirs.
+**Other devices and members.** They see the record after sync. An assigned member sees the task as theirs. Two devices that write in the same minute without each other's change can give two journal entries the same time. What is then done to one entry, such as Undo, a removed file put back or the AI's links, changes that one only, and nothing when its words don't say which one it is.
 
 **History and undo.** The line's Undo, and the undo list for Ctrl/Cmd+Z ([actions and input](../foundations/actions-and-input.md)).
 

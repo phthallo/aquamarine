@@ -4,7 +4,7 @@ import { dayOf } from "./zone";
 import { taskLinesOf, trimEntry } from "./quick_parse";
 import type { ReplyDraft } from "./unsent_replies";
 import type { AiBlock, AiRun, JournalSource, SuggestionDecision, Task } from "./types";
-import { entryAnchor, entryAt, entryText, journalAuthor, journalEntries, journalEntry, stampLength, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "./journal";
+import { entryAnchor, entryAt, entryText, journalAuthor, journalEntries, journalEntry, stampLength, stampShared, withEntryReplaced, withJournalEntry, withoutJournalEntry } from "./journal";
 import { entryLinks, LINK_LINE, linkEntry } from "./journal_links";
 import { addedTasks, errorText, notice, NOTHING, Partly, taskEditedSince } from "./notify";
 import { localId } from "./store/shared";
@@ -1451,7 +1451,7 @@ export class CaptureChat {
   private entryWith(link: string, pageId: string | null) {
     const body = pageId ? this.store.pages.get(this.store.serverId(pageId))?.body ?? "" : "";
     const found = journalEntries(body).find((e) => e.text.split("\n").includes(link));
-    return found ? entryAt(body, found.anchor, found.text.length) : null;
+    return found ? entryAt(body, found.anchor, found.text.length, [found.text]) : null;
   }
 
   // The entry's Undo: takes it out of the note and gives up on its files that
@@ -2036,7 +2036,10 @@ export class CaptureChat {
   // The tasks made from its checkbox lines before the server was lost or the app closed.
   private async quickMadeFor({ quick, phone, text }: CaptureMessage, from?: JournalSource) {
     if (!phone || !from) return quick;
-    const made = this.withSubtasks(from);
+    const shared = stampShared(this.store.pages.get(this.store.serverId(from.pageId))?.body ?? "", from.anchor);
+    const said = text.toLowerCase();
+    // Another entry of that stamp can have made some of them.
+    const made = this.withSubtasks(from).filter((t) => !shared || t.title.toLowerCase().split(/\s+/).every((w) => said.includes(w)));
     if (!quick.length) return made.map((t) => t.id);
     return (await import("./quick_tasks")).foundAgain(this.store, quick, text, made);
   }
@@ -2139,8 +2142,9 @@ export class CaptureChat {
       return;
     }
     await this.store.updatePage(pageId, { body: next });
-    // Tasks made from the entry would otherwise link to one that is gone.
-    for (const task of this.withSubtasks({ pageId, anchor: entryAnchor(message.written) })) {
+    // Tasks made from the entry would otherwise link to one that is gone. With
+    // another entry of that stamp, nothing says whose they are.
+    if (!stampShared(body!, entryAnchor(message.written))) for (const task of this.withSubtasks({ pageId, anchor: entryAnchor(message.written) })) {
       await this.store.updateTask(task.id, { page_id: null, source_anchor: null });
     }
     message.written = null;
@@ -2473,7 +2477,8 @@ export class CaptureChat {
       const anchor = block.anchor ?? own;
       if (!anchor || seen.has(anchor)) continue;
       seen.add(anchor);
-      const text = entries.find((e) => e.anchor === anchor)?.text ?? (anchor === own ? message.text : null);
+      const at = entries.filter((e) => e.anchor === anchor);
+      const text = at.length === 1 ? at[0].text : anchor === own ? message.text : null;
       if (!text) continue;
       const target = anchor === own ? message
         : [...this.live.values()].find((m) => m.written && m.pageId && store.serverId(m.pageId) === dailyId && entryAnchor(m.written) === anchor) ?? null;

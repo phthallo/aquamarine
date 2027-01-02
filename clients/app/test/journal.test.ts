@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { entryAnchor, entryAt, entryText, journalAuthor, journalEntries, journalEntry, withEntriesOf, withEntryReplaced, withJournalEntry, withoutFile, withoutJournalEntry } from "../src/journal";
+import { withFileBack } from "../src/attachments";
 
 const E = "**09:05** saw sam at the park";
 
@@ -136,6 +137,26 @@ describe("journal entries in the daily note", () => {
     ["the other added no entry", "Rain\n", "Rain\n\n## Journal\n\n**10:00** desk\n", "Rain, then sun\n", null],
   ])("merges the entries of two devices by their times when %s", (_, base, mine, theirs, merged) => {
     expect(withEntriesOf(base, mine, theirs, "2026-11-21")).toBe(merged);
+  });
+
+  // An entry is removed or changed as `entryAt` and `withFileBack` give it.
+  it("takes no other entry for one that shares its stamp", () => {
+    const at = new Date(2026, 10, 21, 9, 5);
+    const mine = "lunch with Ana\nand Tom";
+    const [a, b] = ["call the bank", mine].map((text) => withJournalEntry("", journalEntry(at, text)));
+    const merged = withEntriesOf("", b!, a!, "2026-11-21")!;
+    expect(journalEntries(merged).map((e) => [e.anchor, e.text])).toEqual([["09:05", mine], ["09:05", "call the bank"]]);
+    expect(entryAt(merged, "09:05", "call the bank".length)).toBe("**09:05** call the bank");
+    expect(entryAt(merged, "09:05", mine.length)).toBe(`**09:05** ${mine}`);
+    // The first line of an entry isn't the entry, and two of one length can't be told apart.
+    expect(entryAt(merged, "09:05", "lunch with Ana".length)).toBeNull();
+    expect(entryAt(`${a}\n**09:05** feed the cats`, "09:05", "call the bank".length)).toBeNull();
+    // A file that Undo puts back goes to its own entry, or to a new one.
+    const other = "**09:05** call the bank\n";
+    expect(withFileBack(merged, `**09:05** ${mine}`, "![[a.png]]", 0, false, "2026-11-21").body).toBe(`## Journal\n\n**09:05** ![[a.png]]\n${mine}\n\n${other}`);
+    const edited = withFileBack(merged.replace("Tom", "Tim"), `**09:05** ${mine}`, "![[a.png]]", 0, false, "2026-11-21").body;
+    expect(edited).toContain(`\n\n${other}`);
+    expect(edited).toContain("**09:05** lunch with Ana\nand Tim\n");
   });
 
   it.each([
