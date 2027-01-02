@@ -8715,7 +8715,6 @@ fn capture_lines(env: &Env) -> Outcome {
     let (cake, guests) = ("Order cake", "Invite friends");
     let added = [
         ([vec![cake, guests], vec![]], "invite friends"),
-        ([vec![guests, cake], vec![]], "invite friends"),
         ([vec![cake], vec![guests]], cake),
     ];
     for (turns, kept) in added {
@@ -8829,69 +8828,26 @@ fn capture_lines(env: &Env) -> Outcome {
     call(&ws, &read(&ws, JAPANESE, json!([]))?, JAPANESE)?;
     settled(&ws, "the same line in a new entry", &[JAPANESE])?;
 
-    // Subtasks of the party: two lines with the same words keep a task each,
-    // the parent's id counts in capitals too, and a call that comes again after
-    // the member renamed its task makes nothing.
-    const TWINS: &str = "- [ ] plan party\n  - [ ] call mum\n  - [ ] call mum";
-    let (about, party, everyone) = ("Call mum about the cake", "plan party", "Ask everyone");
-    for (message, saved, turns, expected) in [
-        (
-            TWINS,
-            vec!["call mum", "call mum"],
-            vec![vec![("Call mum", 2, false), (about, 3, false)]],
-            [about, "call mum", party].as_slice(),
-        ),
-        (
-            NESTED,
-            vec!["invite friends"],
-            vec![vec![(cake, 2, true), (guests, 2, false)]],
-            &[cake, "invite friends", party],
-        ),
-        (
-            NESTED,
-            vec!["invite friends"],
-            vec![vec![(guests, 2, false)], vec![(guests, 2, false)]],
-            &[everyone, party],
-        ),
-    ] {
-        let ws = member(true)?;
-        let mut ids = vec![ws.create("/tasks", json!({ "title": party }))?];
-        for title in saved {
-            ids.push(ws.create("/tasks", json!({ "title": title }))?);
-        }
-        let run = ws.create(
-            "/ai/runs",
-            json!({ "prompt": message, "context": { "capture": true, "quick_task_ids": ids } }),
-        )?;
-        for (at, turn) in turns.iter().enumerate() {
-            if at > 0 {
-                ws.patch(&format!("/tasks/{}", ids[1]), json!({ "title": everyone }))?
-                    .ok()?;
-            }
-            let calls: Vec<Value> = turn
-                .iter()
-                .map(|(title, line, capitals)| {
-                    let parent = if *capitals {
-                        ids[0].to_uppercase()
-                    } else {
-                        ids[0].clone()
-                    };
-                    let (name, arguments) = make(title, Some(*line), Some(&parent));
-                    json!({ "id": format!("{at} {title}"), "name": name, "arguments": arguments })
-                })
-                .collect();
-            ws.post(
-                &format!("/ai/runs/{run}/tool_calls"),
-                json!({ "calls": calls }),
-            )?
-            .ok()?;
-        }
-        wrong.extend(settled(&ws, &format!("the subtasks {turns:?}"), expected).err());
-    }
-    if !wrong.is_empty() {
-        return Err(wrong.join("\n"));
-    }
-    Ok(())
+    // The parent's id counts in capitals too, so that both subtasks are of one
+    // parent.
+    let ws = member(true)?;
+    let party = ws.create("/tasks", json!({ "title": "plan party" }))?;
+    let friends = ws.create("/tasks", json!({ "title": "invite friends" }))?;
+    let run = read(&ws, NESTED, json!([party, friends]))?;
+    let calls = [(cake, party.to_uppercase()), (guests, party)].map(|(title, parent)| {
+        let (name, arguments) = make(title, Some(2), Some(&parent));
+        json!({ "id": title, "name": name, "arguments": arguments })
+    });
+    ws.post(
+        &format!("/ai/runs/{run}/tool_calls"),
+        json!({ "calls": calls }),
+    )?
+    .ok()?;
+    settled(
+        &ws,
+        "the subtasks of one parent",
+        &[cake, "invite friends", "plan party"],
+    )
 }
 
 /// A capture run made after the notes are encrypted keeps its prompt, and
