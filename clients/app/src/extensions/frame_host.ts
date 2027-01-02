@@ -350,11 +350,20 @@ const SUGGEST_WINDOW_MS = 5000;
 // out of the count, 25 MB (the attachment limit) between them.
 const MAX_ACT_BYTES = 256 * 1024;
 const MAX_PHOTOS = 4;
-const PHOTO_FIELD = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
 const MAX_PHOTO_CHARS = Math.ceil((25 * 1024 * 1024) / 3) * 4 + 64;
+// One pattern over the whole URL keeps a step for each character it may have
+// to go back to, and a photo of some 20 MB runs out of stack.
+export function imageUrl(v: unknown) {
+  if (typeof v !== "string") return null;
+  const head = /^data:(image\/(?:png|jpeg|webp|gif));base64,/.exec(v);
+  if (!head) return null;
+  const base64 = v.slice(head[0].length);
+  const end = base64.search(/[^A-Za-z0-9+/]/);
+  return base64 && (end < 0 || (end > 0 && /^={1,2}$/.test(base64.slice(end)))) ? { type: head[1], base64 } : null;
+}
 function actData(v: unknown) {
   if (!v || typeof v !== "object" || Array.isArray(v)) return null;
-  const photos = Object.entries(v).filter(([, f]) => typeof f === "string" && f.length > MAX_ACT_BYTES && f.length <= MAX_PHOTO_CHARS && PHOTO_FIELD.test(f));
+  const photos = Object.entries(v).filter(([, f]) => typeof f === "string" && f.length > MAX_ACT_BYTES && f.length <= MAX_PHOTO_CHARS && imageUrl(f));
   if (photos.length > MAX_PHOTOS || photos.reduce((n, [, f]) => n + (f as string).length, 0) > MAX_PHOTO_CHARS) return null;
   const rest = photos.length ? { ...v, ...Object.fromEntries(photos.map(([k]) => [k, ""])) } : v;
   try { return JSON.stringify(rest).length <= MAX_ACT_BYTES ? v as Record<string, unknown> : null; } catch { return null; }

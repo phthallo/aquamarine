@@ -25,7 +25,7 @@ import { hiddenLinks, isHidden, kept, mergedGone, mergedPairs } from "../kept";
 import spec from "./spec.json";
 import { validateManifest, validateIndex, compareVersions, effectiveScopes, tokenScopes, APP_VERSION, API_VERSION, KIND, VIEW_PATH, type Listing, type Manifest, type IndexEntry } from "./manifest";
 import { workerSandbox, type Sandbox, type SandboxFactory } from "./sandbox";
-import { activated, sandboxedFrame, restyleFrames, type FrameFactory } from "./frame_host";
+import { activated, imageUrl, sandboxedFrame, restyleFrames, type FrameFactory } from "./frame_host";
 import { extensionStyle } from "./style_check";
 import { Api, ApiError, Superseded, UNREACHABLE, secureAddress } from "../api";
 import { onDevice, startWorkflowRun } from "../device_workflows";
@@ -2495,11 +2495,11 @@ export class ExtensionHost extends EventTarget {
   // note's image is kept, so a note can show it and a published note can
   // carry it. Sealed under the notes' key where notes are encrypted.
   private async attachImage(image: unknown, name: unknown): Promise<{ handle: string; name: string }> {
-    const m = typeof image === "string" ? IMAGE_URL.exec(image) : null;
-    if (!m) throw new Error("the image must be a base64 data: URL of a PNG, JPEG, WebP or GIF");
-    const extension = m[1].slice("image/".length).replace("jpeg", "jpg");
+    const url = imageUrl(image);
+    if (!url) throw new Error("the image must be a base64 data: URL of a PNG, JPEG, WebP or GIF");
+    const extension = url.type.slice("image/".length).replace("jpeg", "jpg");
     const wanted = typeof name === "string" ? name.split(/[\\/]/).pop()!.trim() : "";
-    const file = new File([Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0))], wanted || `image.${extension}`, { type: m[1] });
+    const file = new File([Uint8Array.from(atob(url.base64), (c) => c.charCodeAt(0))], wanted || `image.${extension}`, { type: url.type });
     const files = this.store.attachments;
     const { placed, failed } = await files.importFiles([{ name: file.name, file }]);
     if (failed.length) throw new Error(failed[0].reason);
@@ -3967,7 +3967,6 @@ async function eventAttrs(attrs: unknown) {
 // Files: images only, each encrypted under a key of its own that lives in
 // the extension's record as part of the handle (`<fileId>#<key>`), or with
 // `attach` a workspace file (`attachment:<id>`).
-const IMAGE_URL = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+={0,2})$/;
 const IMAGE_TYPE = /^image\/(?:png|jpeg|webp|gif)$/;
 const FILE_HANDLE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})#([A-Za-z0-9_-]{43})$/i;
 const ATTACHMENT_HANDLE = /^attachment:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
@@ -3983,11 +3982,11 @@ function fileHandle(value: unknown) {
 }
 
 async function sealImage(extensionId: string, image: unknown) {
-  const m = typeof image === "string" ? IMAGE_URL.exec(image) : null;
-  if (!m) throw new Error("the image must be a base64 data: URL of a PNG, JPEG, WebP or GIF");
-  const body = Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0));
+  const url = imageUrl(image);
+  if (!url) throw new Error("the image must be a base64 data: URL of a PNG, JPEG, WebP or GIF");
+  const body = Uint8Array.from(atob(url.base64), (c) => c.charCodeAt(0));
   if (body.length > MAX_FILE_BYTES) throw new Error("the image is larger than 10 MB");
-  const head = new TextEncoder().encode(`${m[1]}\n`);
+  const head = new TextEncoder().encode(`${url.type}\n`);
   const plain = new Uint8Array(head.length + body.length);
   plain.set(head);
   plain.set(body, head.length);
