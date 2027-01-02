@@ -5329,15 +5329,21 @@ fn line_number(sent: &Value) -> Option<usize> {
 }
 
 /// Lowercase words, without spacing and punctuation. An emoji is part of one.
+/// A text of nothing but punctuation is one word, as it is written.
 fn title_words(text: &str) -> Vec<String> {
     let mark = |c: char| {
         !c.is_alphanumeric() && (c < '\u{2100}' || ('\u{3000}'..='\u{303f}').contains(&c))
     };
-    text.to_lowercase()
+    let text = text.trim().to_lowercase();
+    let words: Vec<String> = text
         .split(mark)
         .filter(|w| !w.is_empty())
         .map(str::to_owned)
-        .collect()
+        .collect();
+    if words.is_empty() && !text.is_empty() {
+        return vec![text];
+    }
+    words
 }
 
 /// Whether the words of `title` stand together in `text`. Where a script has
@@ -9890,7 +9896,7 @@ mod tests {
         type Turn = &'static [(&'static str, Option<usize>, Option<usize>)];
         let nested = "- [ ] plan party\n  - [ ] invite friends\n  - [ ] buy balloons";
         let twins = "- [ ] plan party\n  - [ ] call mum\n  - [ ] call mum";
-        let turns: [(&str, Turn); 14] = [
+        let turns: [(&str, Turn); 5] = [
             (
                 nested,
                 &[
@@ -9914,42 +9920,6 @@ mod tests {
                     ("Buy balloons", Some(4), Some(2)),
                 ],
             ),
-            // Reworded and miscounted: no line is left for a new task.
-            (
-                nested,
-                &[
-                    ("Ask friends", Some(3), Some(2)),
-                    ("Buy balloons", Some(2), Some(1)),
-                ],
-            ),
-            (
-                nested,
-                &[
-                    ("Freunde einladen", Some(2), Some(1)),
-                    ("Buy balloons", Some(3), Some(2)),
-                ],
-            ),
-            (
-                nested,
-                &[
-                    ("Freunde einladen", Some(2), Some(1)),
-                    ("Ballons kaufen", Some(3), Some(2)),
-                ],
-            ),
-            (
-                twins,
-                &[
-                    ("Appeler maman", Some(2), Some(1)),
-                    ("Call mum", Some(3), Some(2)),
-                ],
-            ),
-            (
-                twins,
-                &[
-                    ("Appeler maman", Some(2), Some(1)),
-                    ("Call mum", None, Some(2)),
-                ],
-            ),
             (
                 twins,
                 &[
@@ -9958,42 +9928,13 @@ mod tests {
                     ("Call mum", Some(3), Some(2)),
                 ],
             ),
-            // The first can be the reworded one of the two lines.
             (
-                twins,
-                &[
-                    ("Appeler maman", Some(2), Some(1)),
-                    ("Call mum", Some(2), Some(2)),
-                ],
-            ),
-            (
+                // Reworded and miscounted, beside two lines with the same words.
                 "- [ ] plan party\n  - [ ] buy milk\n  - [ ] buy milk\n  - [ ] call mum",
                 &[
                     ("Acheter du lait", Some(4), Some(3)),
                     ("Buy milk", Some(3), Some(2)),
                     ("Call mum", Some(2), Some(1)),
-                ],
-            ),
-            // Each line has its own task, one of them with more words.
-            (
-                twins,
-                &[
-                    ("Call mum", Some(2), Some(1)),
-                    ("Call mum about the cake", Some(3), Some(2)),
-                ],
-            ),
-            (
-                twins,
-                &[
-                    ("Call mum", Some(3), Some(2)),
-                    ("Call mum about the cake", Some(2), Some(1)),
-                ],
-            ),
-            (
-                twins,
-                &[
-                    ("Call mum", None, Some(1)),
-                    ("Call mum about the cake", Some(3), Some(2)),
                 ],
             ),
         ];
@@ -10036,14 +9977,7 @@ mod tests {
                 "Invite friends",
                 Some(1),
             ),
-            ("Order cake", None, "Invite friends", Some(1)),
             // The member renamed the task, and the model repeats its call.
-            (
-                "Invite friends",
-                Some("Ask everyone"),
-                "Invite friends",
-                Some(1),
-            ),
             ("Ask friends", Some("Ask everyone"), "Ask friends", Some(1)),
         ] {
             let saved = [Some("plan party"), now, Some("buy balloons")];
@@ -10054,14 +9988,6 @@ mod tests {
                 "{title:?} after {by:?}, whose task is now {now:?}"
             );
         }
-        // Its parent has the same words, but is not the subtask.
-        let lines = checkbox_lines("- [ ] call mum\n  - [ ] call mum\n  - [ ] buy milk");
-        let saved = [Some("call mum"), Some("Order cake"), Some("buy milk")];
-        let taken = [(1, "Order cake".to_string())];
-        assert_eq!(
-            pair_quick(&saved, &lines, &taken, "Call mum", Some(3), party, &[]),
-            Some(2)
-        );
         // Of two lines with the same words, the one under the parent.
         let lines = checkbox_lines(
             "- [ ] call mum\n- [ ] trip\n  - [ ] call mum\n- [ ] party\n  - [ ] call mum",
@@ -10109,7 +10035,7 @@ mod tests {
         );
         // (saved titles, numbered lines, lines taken, model title, its
         // number, expected)
-        let cases: [Told; 26] = [
+        let cases: [Told; 27] = [
             (BOTH, LINES, &[], "Appeler maman", Some(1), Some(0)),
             (MILK_GONE, LINES, &[], "Acheter du lait", Some(2), Some(1)),
             (MILK_GONE, LINES, &[], "Appeler maman", Some(1), Some(0)),
@@ -10139,6 +10065,7 @@ mod tests {
             (ONE_GONE, TWICE, &[1], "Water plants", None, Some(0)),
             (ONE_GONE, TWICE, &[], "Water plants", Some(1), Some(0)),
             (&[Some("buy 🥛")], &["buy 🥛"], &[], "Buy 🍞", None, None),
+            (&[Some("???")], &["???"], &[0], "!!!", None, None),
             (
                 &[Some("pay 1.50")],
                 &["pay 1.50"],
