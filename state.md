@@ -14,8 +14,8 @@
 
 ## Done
 - finished-entry-title: #657, 2d3f0ac1bdd96f20ffb9cee74501ccb75f5b82ed. CI and Image on main passed.
-- search-chip (390): #658, ed5595955f85f769e6fda534df20f28302876f53. CI and Image on main: still running.
-- capture-batch (485, 489, 504, 332, 545, 549, 551, 470, 530, 532, 513, 552, 554, 578, 582, 498, 517; holds needs-keys, subtask-writes and undone-lines): #659, c2fb81b8ad8e77705550bbe98fbc4c28200229a2. CI and Image on main: still running.
+- search-chip (390): #658, ed5595955f85f769e6fda534df20f28302876f53. CI and Image on main passed.
+- capture-batch (485, 489, 504, 332, 545, 549, 551, 470, 530, 532, 513, 552, 554, 578, 582, 498, 517; holds needs-keys, subtask-writes and undone-lines): #659, c2fb81b8ad8e77705550bbe98fbc4c28200229a2. CI and Image on main passed.
 
 ## To look at live (Captain, in Dogfood)
 - #656 feat(about) 8b97d87: connections by web address, file and workflow; Close level with the sheet title; Working now Try again at narrow widths; past-failures row.
@@ -27,3 +27,4 @@
 - 2027-01-02T12:55Z Captain: set up the night shift.
 - 2027-01-02T13:30Z night: merged #657; opened #658 (search-chip) and #659 (capture-batch).
 - 2027-01-02T13:32Z night: merged #658 and #659.
+- 2027-01-02T13:45Z night: CI and Image passed on main for #658 and #659. own-links has no report yet.
