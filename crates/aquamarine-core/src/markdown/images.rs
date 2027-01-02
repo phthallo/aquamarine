@@ -337,7 +337,11 @@ fn opens_across_lines(text: &str) -> bool {
             || rest.starts_with('!') && !is_short_comment(rest)
             || is_raw(rest.strip_prefix('/').unwrap_or(rest))
     });
-    html || !fences_end(text)
+    // A comment that is left out can take a fence with it, or make one.
+    let joined =
+        text.contains(['`', '~']) && ["%%", "<!--", "-->"].iter().any(|part| text.contains(part));
+    html || joined
+        || !fences_end(text)
         || text.match_indices("]:").any(|(at, _)| {
             let mut lines = text[at + 2..].split(['\n', '\r']);
             // An address on the next line can take the marks of a fence, and a
@@ -356,6 +360,10 @@ fn opens_across_lines(text: &str) -> bool {
 fn fences_end(text: &str) -> bool {
     let mut open: Option<(&str, &str)> = None;
     for line in text.split(['\n', '\r']) {
+        // A line with less before it can end the list, and the block with it.
+        if open.is_some_and(|(depth, _)| !line.trim().is_empty() && !line.starts_with(depth)) {
+            return false;
+        }
         let start = line.trim_start_matches(|c: char| {
             c.is_whitespace() || c.is_ascii_digit() || "\0>*+-.)".contains(c)
         });
@@ -389,7 +397,37 @@ fn is_short_comment(rest: &str) -> bool {
 /// Whether `rest`, after a `<`, opens an element whose text is no Markdown,
 /// up to its closing tag.
 fn is_raw(rest: &str) -> bool {
-    ["pre", "script", "style", "textarea"].iter().any(|name| {
+    names_one(rest, &["pre", "script", "style", "textarea"])
+}
+
+/// Whether the tag at the start of `rest` has no `>` yet outside its quotes.
+fn is_open_tag(rest: &str) -> bool {
+    let (mut quote, mut before) = (None, '<');
+    for c in rest.chars().take(LONGEST) {
+        match quote {
+            Some(open) if open == c => quote = None,
+            Some(_) => {}
+            None if c == '>' => return false,
+            None if before == '=' && matches!(c, '"' | '\'') => quote = Some(c),
+            None => {}
+        }
+        if !c.is_whitespace() {
+            before = c;
+        }
+    }
+    true
+}
+
+/// The elements that a change turns into text and that hid what they hold.
+const HIDES_TEXT: [&str; 3] = ["script", "style", "textarea"];
+
+/// Whether `rest`, after a `<`, opens an element whose text can load things.
+fn is_script(rest: &str) -> bool {
+    names_one(rest, &["script", "style"])
+}
+
+fn names_one(rest: &str, names: &[&str]) -> bool {
+    names.iter().any(|name| {
         rest.get(..name.len())
             .is_some_and(|start| start.eq_ignore_ascii_case(name))
             && !rest[name.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-')
@@ -420,72 +458,171 @@ pub fn without_new_images(
     known: &KnownImages,
     allowed: impl Fn(&str) -> bool,
 ) -> String {
-    let mut rule = Rule::new(known, &allowed);
-    let views = Views::of(text);
-    let blocks: Vec<(Range<usize>, bool)> = blocks(text)
+    let mut text = text.to_string();
+    let mut views = Views::of(&text);
+    let mut touched = HashSet::new();
+    // A change can show what the text before it hid, so the result is read
+    // again until nothing is left to change.
+    for _ in 0..MOST_PASSES {
+        let (out, seen) = pass(&text, views, known, &allowed, &mut touched);
+        if out == text {
+            return out;
+        }
+        views = seen.unwrap_or_else(|| Views::of(&out));
+        text = out;
+    }
+    let nothing = KnownImages::default();
+    pass(&text, views, &nothing, &|_| false, &mut HashSet::new()).0
+}
+
+/// How often a text is read before nothing in it counts as known.
+const MOST_PASSES: usize = 5;
+
+/// `touched`: the record's own blocks as the passes before changed them. Only
+/// the images in them are read again. Answers the views of its text as well
+/// when it has them.
+fn pass(
+    text: &str,
+    views: Views,
+    known: &KnownImages,
+    allowed: &dyn Fn(&str) -> bool,
+    touched: &mut HashSet<String>,
+) -> (String, Option<Views>) {
+    let mut rule = Rule::new(known, allowed);
+    // With whether the record holds each, and whether it is the record's own.
+    let blocks: Vec<(Range<usize>, bool, bool)> = blocks(text)
         .into_iter()
         .map(|range| {
             let held = (text[range.clone()].to_string(), views.within(&range));
             let old = known.blocks.contains(&held);
-            (range, old)
+            let own = old || touched.contains(&held.0);
+            (range, old, own)
         })
         .collect();
     rule.footnote_loads = blocks
         .iter()
-        .any(|(range, old)| !old && rule.defines_footnote(&text[range.clone()]));
+        .any(|(range, _, own)| !own && rule.defines_footnote(&text[range.clone()]));
     let new: Vec<usize> = blocks
         .iter()
-        .filter(|(_, old)| !old)
-        .map(|(range, _)| range.start)
+        .filter(|(_, _, own)| !own)
+        .map(|(range, ..)| range.start)
         .collect();
-    let mut all: Vec<Edit> = Vec::new();
-    let mut escaped: HashSet<usize> = HashSet::new();
-    for (range, old) in blocks {
-        let block = &text[range.clone()];
-        let mut edits = rule.images(block, old, &|i| views.hides(range.start + i));
-        let in_fence = |i: usize| holds(&views.hidden[4], range.start + i);
-        let found: Vec<Edit> = tags(block)
-            .into_iter()
-            .filter(|(place, _)| !old || in_fence(place.start))
-            .collect();
-        escaped.extend(found.iter().map(|(place, _)| range.start + place.start));
-        edits.extend(found);
-        if !old {
-            edits.extend(rule.definitions(block));
-        } else if let Some(html) = holder(&views.hidden[3], range.end.saturating_sub(1))
-            && new[new.partition_point(|&start| start < range.end)..]
-                .first()
-                .is_some_and(|&start| start < html.end)
-        {
-            // HTML such as `<pre>` goes on across blank lines, and so can a
-            // tag in it that has no `>` yet.
-            let closed = block.rfind('>').unwrap_or(0);
-            edits.extend(
-                tags(block)
-                    .into_iter()
-                    .filter(|(place, _)| place.start >= closed && !in_fence(place.start)),
-            );
-        }
-        all.extend(
-            edits
-                .into_iter()
-                .map(|(place, with)| (range.start + place.start..range.start + place.end, with)),
-        );
-    }
-    all.sort_by_key(|(place, _)| place.start);
-    let (out, places) = apply(text, &all);
-    if escaped.is_empty() {
-        return out;
-    }
-    // The other changes can move where code starts, so the code blocks are
-    // those of the text as it will be saved.
-    let fences = &Views::of(&out).hidden[4];
-    let mut places = places.into_iter();
-    all.retain(|(place, _)| {
-        let now = places.next().unwrap_or_default();
-        !(escaped.contains(&place.start) && holds(fences, now))
+    let ends = HIDES_TEXT.map(|name| {
+        let after = |at: &usize| names_one(&text[at + 2..], &[name]);
+        let all = text.match_indices("</").map(|(at, _)| at);
+        all.filter(after).collect::<Vec<usize>>()
     });
-    apply(text, &all).0
+    // Where the element that opens at `at` ends, for one whose content is text.
+    let end = |at: usize| {
+        let rest = &text[at + 1..];
+        let which = HIDES_TEXT
+            .iter()
+            .position(|name| names_one(rest, &[name]))?;
+        let ends = &ends[which];
+        let end = ends.get(ends.partition_point(|&end| end < at));
+        Some(end.copied().unwrap_or(text.len()))
+    };
+    let mut behind = false;
+    let mut all: Vec<Edit> = Vec::new();
+    for (range, old, own) in &blocks {
+        let block = &text[range.clone()];
+        let mut edits = rule.images(block, *old, &|i| views.hides(range.start + i));
+        let in_fence = |i: usize| holds(&views.hidden[4], range.start + i);
+        // For one of the parsers.
+        let html = holds(&views.hidden[3], range.end.saturating_sub(1))
+            || block.lines().any(|line| {
+                line.trim_start_matches(|c: char| {
+                    c.is_whitespace() || c.is_ascii_digit() || ">*+-.)".contains(c)
+                })
+                .starts_with('<')
+            });
+        edits.extend(
+            tags(block, html)
+                .into_iter()
+                .filter(|edit| !own || in_fence(edit.place.start)),
+        );
+        if !own {
+            // It can be one that the record had, which hid what follows.
+            behind = behind
+                || edits.iter().any(|edit| {
+                    let at = (range.start + edit.place.end).saturating_sub(1);
+                    edit.unless == Code::New
+                        && text[at..].starts_with('<')
+                        && !holds(&views.hidden[0], at)
+                        && end(at).is_some_and(|end| end > range.end)
+                });
+            edits.extend(rule.definitions(block));
+        } else if let next = new.get(new.partition_point(|&start| start < range.end))
+            && (next.is_some() || behind)
+        {
+            let next = next.copied().unwrap_or(text.len());
+            let goes_on = next < text.len();
+            // A tag in HTML that has no `>` yet takes what comes later for its
+            // attributes, and a script or a style sheet takes it for its text.
+            // What one of them hid shows once it is text.
+            for edit in tags(block, html) {
+                let at = edit.place.end - 1;
+                let runs_on = || {
+                    is_script(&block[at + 1..])
+                        && !holds(&views.hidden[0], range.start + at)
+                        && end(range.start + at).is_some_and(|end| end > next)
+                };
+                if !in_fence(edit.place.start) {
+                    let open = || html && is_open_tag(&block[at..]);
+                    behind = behind || goes_on && (open() || runs_on());
+                    edits.extend(behind.then_some(edit));
+                }
+            }
+        }
+        all.extend(edits.into_iter().map(|edit| Edit {
+            place: range.start + edit.place.start..range.start + edit.place.end,
+            ..edit
+        }));
+    }
+    all.sort_by_key(|edit| edit.place.start);
+    // The other changes can move where code starts, so the code is that of
+    // the text as it will be saved.
+    let here: Vec<usize> = all.iter().map(|edit| edit.place.start).collect();
+    if in_code(&views, &all, &here).iter().all(|&code| code) {
+        return (text.to_string(), None);
+    }
+    let (out, places) = apply(text, &all);
+    let mut seen = None;
+    if all.iter().any(|edit| edit.unless != Code::Never) {
+        let views = Views::of(&out);
+        let code = in_code(&views, &all, &places);
+        if code.contains(&true) {
+            let mut code = code.into_iter();
+            all.retain(|_| !code.next().unwrap_or_default());
+        } else {
+            seen = Some(views);
+        }
+    }
+    for (range, _, own) in &blocks {
+        let first = all.partition_point(|edit| edit.place.start < range.start);
+        let edits: Vec<Edit> = all[first..]
+            .iter()
+            .take_while(|edit| *own && edit.place.start < range.end)
+            .map(|edit| Edit {
+                place: edit.place.start - range.start..edit.place.end - range.start,
+                ..*edit
+            })
+            .collect();
+        if !edits.is_empty() {
+            touched.insert(apply(&text[range.clone()], &edits).0);
+        }
+    }
+    (apply(text, &all).0, seen)
+}
+
+/// Whether each of `edits`, which are at `places` of the text, is in code that
+/// it leaves alone.
+fn in_code(views: &Views, edits: &[Edit], places: &[usize]) -> Vec<bool> {
+    edits
+        .iter()
+        .zip(places)
+        .map(|(edit, &at)| edit.unless == Code::New && holds(&views.hidden[4], at))
+        .collect()
 }
 
 /// `text` with `edits`, which are in order, and where in it each one is.
@@ -493,11 +630,11 @@ fn apply(text: &str, edits: &[Edit]) -> (String, Vec<usize>) {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     let mut places = Vec::with_capacity(edits.len());
-    for (place, with) in edits {
-        out.push_str(&text[at..place.start]);
+    for edit in edits {
+        out.push_str(&text[at..edit.place.start]);
         places.push(out.len());
-        out.push_str(with);
-        at = place.end;
+        out.push_str(edit.with);
+        at = edit.place.end;
     }
     out.push_str(&text[at..]);
     (out, places)
@@ -512,14 +649,35 @@ pub fn title_without_new_images(
 ) -> String {
     let mut out = title.to_string();
     let edits = Rule::new(known, &allowed).images(title, false, &|_| [false; 5]);
-    for (marks, _) in edits.into_iter().rev().filter(|(_, with)| with.is_empty()) {
-        out.replace_range(marks, "");
+    for edit in edits.into_iter().rev().filter(|edit| edit.with.is_empty()) {
+        out.replace_range(edit.place, "");
     }
     out
 }
 
-/// A part of a block and what replaces it.
-type Edit = (Range<usize>, &'static str);
+/// A part of a block and what replaces it, unless it is in such code.
+struct Edit {
+    place: Range<usize>,
+    with: &'static str,
+    unless: Code,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Code {
+    Never,
+    /// A code block of the one form that every parser reads as code.
+    New,
+}
+
+impl Edit {
+    fn new(place: Range<usize>, with: &'static str) -> Self {
+        Self {
+            place,
+            with,
+            unless: Code::Never,
+        }
+    }
+}
 
 struct Rule<'a> {
     known: &'a KnownImages,
@@ -580,7 +738,7 @@ impl<'a> Rule<'a> {
             let start = i;
             i += b[i..].iter().take_while(|&&c| c == b'!').count();
             if !old && opens_comment(&block[i..]) {
-                out.push((i..i, " "));
+                out.push(Edit::new(i..i, " "));
                 continue;
             }
             // An escaped `!` is text, and so opens no image.
@@ -597,7 +755,7 @@ impl<'a> Rule<'a> {
                             && (!after(last_bad) || simple_image(image).is_some())
                     }));
             if !kept {
-                out.push((first..i, ""));
+                out.push(Edit::new(first..i, ""));
             }
         }
         out
@@ -648,11 +806,11 @@ impl<'a> Rule<'a> {
                 continue;
             }
             if opens_comment(after) {
-                out.push((i + 1..i + 1, " "));
+                out.push(Edit::new(i + 1..i + 1, " "));
             } else if let Some(address) = after.strip_prefix(':')
                 && !self.may_define(address.trim_start_matches([' ', '\t']))
             {
-                out.push((i + 1..i + 1, "\\"));
+                out.push(Edit::new(i + 1..i + 1, "\\"));
             }
         }
         out
@@ -660,8 +818,7 @@ impl<'a> Rule<'a> {
 
     fn may_define(&mut self, rest: &str) -> bool {
         // One parser reads `<a> b>` as one address.
-        let line = rest.lines().next().unwrap_or_default();
-        let sure = !line.starts_with('<') || line.matches('>').count() == 1;
+        let sure = !rest.starts_with('<') || first_line(rest).matches('>').count() == 1;
         sure && target(rest).is_some_and(|t| self.may_load(t.address))
     }
 
@@ -688,35 +845,82 @@ fn is_footnote(label: &str) -> bool {
 
 /// The `<` of each HTML tag that could load something in an exported file.
 /// An entity, as HTML around the tag would show a backslash and the tag.
-fn tags(block: &str) -> Vec<Edit> {
+/// `html`: the block can be HTML.
+fn tags(block: &str, html: bool) -> Vec<Edit> {
+    let quiet = quiet_unknown(block, html);
+    let edit = |at: usize| {
+        let rest = &block[at..];
+        let name = rest[1..]
+            .bytes()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == b'-')
+            .count();
+        let after = rest[1 + name..].chars().next();
+        let bare = after == Some('>') && !is_raw(&rest[1..]);
+        let other = after.is_some_and(|c| {
+            !c.is_whitespace() && !c.is_control() && !matches!(c, '/' | '%' | '<' | '>')
+        });
+        // A comment that is left out can put a tag's name after the `<`.
+        let named =
+            rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) || opens_comment(&rest[1..]);
+        let aligns = super::html::ALIGN_OPEN
+            .iter()
+            .any(|open| rest.starts_with(open));
+        // `<https://…>` is no known element, but HTML around it could take
+        // what follows for its attributes.
+        let quiet = bare || other && quiet.contains(&at);
+        if !named || quiet || aligns {
+            return None;
+        }
+        let backslash = usize::from(is_escaped(block.as_bytes(), at));
+        Some(Edit {
+            unless: Code::New,
+            ..Edit::new(at - backslash..at + 1, "&lt;")
+        })
+    };
     block
         .match_indices('<')
-        .filter(|&(at, _)| {
-            let rest = &block[at..];
-            let name = rest[1..]
-                .bytes()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == b'-')
-                .count();
-            let after = rest[1 + name..].chars().next();
-            let bare = after == Some('>') && !is_raw(&rest[1..]);
-            let other = after.is_some_and(|c| {
-                !c.is_whitespace() && !c.is_control() && !matches!(c, '/' | '%' | '<' | '>')
-            });
-            // A comment that is left out can put a tag's name after the `<`.
-            let named = rest[1..].starts_with(|c: char| c.is_ascii_alphabetic())
-                || opens_comment(&rest[1..]);
-            named
-                && !bare
-                && !other
-                && !super::html::ALIGN_OPEN
-                    .iter()
-                    .any(|open| rest.starts_with(open))
-        })
-        .map(|(at, _)| {
-            let backslash = usize::from(is_escaped(block.as_bytes(), at));
-            (at - backslash..at + 1, "&lt;")
-        })
+        .filter_map(|(at, _)| edit(at))
         .collect()
+}
+
+/// Each `<` of `block` from which to the next `>` [`sets_nothing`] holds. In
+/// `html`, one without a `>` takes what comes after the block too.
+fn quiet_unknown(block: &str, html: bool) -> HashSet<usize> {
+    let mut out = HashSet::new();
+    let mut start = 0;
+    for part in block.split('>') {
+        if html && start + part.len() == block.len() {
+            break;
+        }
+        let opens: Vec<usize> = part.match_indices('<').map(|(at, _)| at).collect();
+        // What holds from one place on holds from each later one.
+        let first = opens.partition_point(|&at| !sets_nothing(&part[at + 1..]));
+        out.extend(opens[first..].iter().map(|at| start + at));
+        start += part.len() + 1;
+    }
+    out
+}
+
+/// Whether the text of a tag of an unknown element, without its `<` and
+/// `>`, has no attribute that does something and no quote left open.
+fn sets_nothing(tag: &str) -> bool {
+    let quoted = tag.contains('=') && tag.contains(['"', '\'']);
+    !quoted
+        && !tag
+            .split(|c: char| c.is_ascii_whitespace() || c == '/')
+            .any(|part| {
+                let name = part
+                    .split('=')
+                    .next()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                part.contains('=') && (name == "style" || name.starts_with("on"))
+            })
+}
+
+/// `text` up to the end of its line.
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or_default()
 }
 
 /// An address that every parser cuts out of `(address)`, `(<address>)` or
