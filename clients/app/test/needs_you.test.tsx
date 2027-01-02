@@ -723,12 +723,14 @@ describe("Suggestions to answer", () => {
 
   const friday = { title: "Standup", day: "2027-01-15" };
   const call = (day?: string, time?: string) => ai("task", "Call Sam", { title: "Call Sam", ...(day ? { day } : {}), ...(time ? { time } : {}) });
+  const meet = (title: string) => device("task", "on friday", { title, day: "2027-01-15" });
   const [first, dayless, second, timed] = [call("2027-01-15"), call(), call("2027-01-22"), call("2027-01-15", "14:00")];
   it.each<[string, AskItem[], AskItem[]]>([
     ["a task and an event with one title and day", [device("task", "friday", friday), device("event", "friday", friday)], [device("task", "friday", friday), device("event", "friday", friday)]],
     ["one without a day between two days", [first, dayless, second], [first, second]],
     ["one without a day before two days", [dayless, first, second], [first, second]],
-    ["one without a time before one with it", [first, timed], [timed]]
+    ["one without a time before one with it", [first, timed], [timed]],
+    ["a word and a name that only a capital tells apart", [meet("Meet will"), meet("Meet Will"), meet("meet Will")], [meet("Meet will"), meet("Meet Will")]]
   ])("keeps each different suggestion over the same words when the note closes: %s", async (_, items, kept) => {
     const { store } = await open([], { needs: [], changes: [], pages: [{ id: "n1", title: "Week", body: "" }] });
     onTestFinished(() => { keepAskLater(store, "n1", [], false); localStorage.clear(); });
