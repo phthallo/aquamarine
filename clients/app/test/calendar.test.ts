@@ -24,6 +24,12 @@ describe("calendar placement", () => {
     expect(placed.map((p) => [p.item, p.lanes, blockStyle(p, 8, 40, undefined, 44).height])).toEqual([["a", 1, "13px"], ["b", 1, "27px"], ["c", 1, "44px"]]);
   });
 
+  it("draws a short block late in the day up against the end of the column, beside the one it then overlaps", () => {
+    const { placed } = fitLanes([timed("a", at(22), at(23, 30)), timed("b", at(23, 50), at(24)), timed("c", at(23, 40), at(25))], 3, 24, 18, undefined, [at(24)]);
+    const box = placed.map((p) => { const { top, height } = blockStyle(p, 0, 24, undefined, 18); return [p.item, p.lane, p.lanes, parseInt(top) + parseInt(height)]; });
+    expect(box).toEqual([["a", 0, 3, 564], ["c", 1, 3, 576], ["b", 2, 3, 576]]);
+  });
+
   it("widens the visible hours to cover blocks outside the workday", () => {
     const hours = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
     expect(visibleHours(hours, [])).toEqual(hours);

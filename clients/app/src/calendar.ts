@@ -7,6 +7,9 @@ export interface Timed<T> {
   item: T;
   start: Date;
   end: Date;
+  // Where a block is drawn from, at its least height, when that would run
+  // past the end of the column from its start.
+  from?: Date;
 }
 
 export interface Placed<T> extends Timed<T> {

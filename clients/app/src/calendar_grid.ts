@@ -44,7 +44,10 @@ export function lanes<T>(items: Timed<T>[], hourHeight = HOUR_HEIGHT): Placed<T>
 // overlaps nothing is always drawn.
 // With `until`, the end of the column, a block holds its lane for its real
 // time, however tall it is drawn, and ends where the next one under it starts.
-export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HEIGHT, least = MIN_BLOCK_HEIGHT, until?: Date): { placed: Placed<T>[]; more: More<T>[] } {
+// Without it, `ends` are the ends of the hours drawn together: a short block
+// that would run past the one after it is drawn up against that end. So is the
+// start of one that goes on past the last of them, into the next day.
+export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HEIGHT, least = MIN_BLOCK_HEIGHT, until?: Date, ends: Date[] = []): { placed: Placed<T>[]; more: More<T>[] } {
   const drawnMs = until ? LEAST_MS : (least / hourHeight) * 3600000;
   const result: Placed<T>[] = [];
   const more: More<T>[] = [];
@@ -62,8 +65,10 @@ export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HE
     cluster = [];
     laneEnds = [];
   };
-  for (const timed of [...items].sort((a, b) => a.start.getTime() - b.start.getTime())) {
-    const s = timed.start.getTime();
+  for (const item of [...items].sort((a, b) => a.start.getTime() - b.start.getTime())) {
+    const end = until ? undefined : ends.find((at, i) => at > item.start && (at >= item.end || i === ends.length - 1));
+    const s = Math.min(item.start.getTime(), end ? end.getTime() - drawnMs : Infinity);
+    const timed = s < item.start.getTime() ? { ...item, from: new Date(s) } : item;
     if (laneEnds.length && laneEnds.every((le) => le <= s)) flush();
     let lane = laneEnds.findIndex((le) => le <= s);
     if (lane === -1) lane = laneEnds.length;
@@ -83,6 +88,7 @@ export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HE
 }
 
 function drawnHeight(block: Timed<unknown> & { next?: Date }, hourHeight: number, least: number) {
+  if (block.from) return least;
   const pixels = (to: Date) => (Math.max(0, to.getTime() - block.start.getTime()) / 3600000) * hourHeight;
   return Math.max(pixels(block.end), Math.min(least, block.next ? pixels(block.next) : Infinity));
 }
@@ -109,7 +115,7 @@ export function lanesThatFit(width: number): number {
 
 // Pixel box of one placed block in a column whose first row is `firstHour`.
 export function blockStyle(block: Placed<unknown>, firstHour: number, hourHeight = HOUR_HEIGHT, tz?: string, least = MIN_BLOCK_HEIGHT): Record<string, string> {
-  const startHour = hoursOf(block.start, tz);
+  const startHour = hoursOf(block.from ?? block.start, tz);
   const lane = `(100% - ${block.capped ? MORE_STRIP : FREE_STRIP}px) / ${block.lanes}`;
   return {
     top: `${Math.round((startHour - firstHour) * hourHeight)}px`,
