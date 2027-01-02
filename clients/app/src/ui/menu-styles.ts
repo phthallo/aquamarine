@@ -37,7 +37,7 @@ for (const type of ["pointerup", "pointercancel"] as const) addEventListener(typ
 
 // Shared by the dropdown and context menus, their submenus and the overflow menu.
 export const menuSurface =
-  "z-(--z-popover) min-w-40 max-w-[calc(100vw_-_16px)] max-h-[min(70vh,var(--kb-popper-content-available-height,70vh))] overflow-x-hidden overflow-y-auto origin-[var(--kb-menu-content-transform-origin)] rounded-lg border border-transparent bg-popover p-1.5 text-popover-foreground shadow-md duration-100 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95"
+  "z-(--z-popover) min-w-40 max-w-[calc(100vw_-_16px_-_var(--safe-left)_-_var(--safe-right))] max-h-[min(70vh,var(--kb-popper-content-available-height,70vh))] overflow-x-hidden overflow-y-auto origin-[var(--kb-menu-content-transform-origin)] rounded-lg border border-transparent bg-popover p-1.5 text-popover-foreground shadow-md duration-100 ease-out data-[expanded]:animate-in data-[closed]:animate-out data-[closed]:duration-150 data-[closed]:fade-out-0 data-[expanded]:fade-in-0 data-[closed]:zoom-out-[0.97] data-[expanded]:zoom-in-95"
 
 // Spacing follows the density tokens: 32px rows at comfortable, 24px at
 // compact, and at least 44px to touch.

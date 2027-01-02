@@ -385,11 +385,12 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     const side = pane ? undefined : document.querySelector(".side")?.getBoundingClientRect();
     const head = (pane ? pane.querySelector(":scope > :is(.leaf-head, .tabs)") : document.querySelector(".app-head"))?.getBoundingClientRect();
     const { pop, titles, composer, days } = pageBoxes(vh, pane);
+    const safe = safeEdges();
     const area: Area = {
-      left: side && side.width && side.right > 0 && side.right < vw / 2 ? side.right + EDGE : EDGE,
+      left: side && side.width && side.right > 0 && side.right < vw / 2 ? side.right + EDGE : EDGE + safe.left,
       top: Math.max(EDGE, head && head.width && head.bottom < vh / 2 ? head.bottom + STEP : 0),
-      right: vw - EDGE,
-      bottom: vh - PILL_ROOM - safeEdges().bottom
+      right: vw - EDGE - safe.right,
+      bottom: vh - PILL_ROOM - safe.bottom
     };
     // A card is never taller than the room between the title and a write box
     // that runs across the page, so it can sit clear of both.
@@ -432,7 +433,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
         const { w, h, stack } = size;
         const own = !m.pin && (shut || !(m.t.hung && m.rects.length));
         const at = wanted(m, w, h, shut);
-        const within = own ? area : { ...area, left: EDGE, top: EDGE };
+        const within = own ? area : { ...area, left: EDGE + safe.left, top: EDGE + safe.top };
         const free = (others: Box[]) => freeSpot(at, size, within, [...others, ...(m.pin ? [] : pop), ...(own ? [...titles, ...composer] : [])], own ? [...targets, ...days, ...(shut ? [toolbar] : [])] : [], shut ? HEAD_CLIMB : 0);
         const spot = free(taken);
         // Folding the others doesn't help when the card in use covers a target even alone.
