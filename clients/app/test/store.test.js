@@ -1613,8 +1613,9 @@ describe("outbox", () => {
       expect([at.everywhere("Glue"), at.store.pending, at.store.tasks.has("p"), at.told]).toEqual([undone ? 1 : 0, undone ? 1 : 0, false, []]);
     });
 
-    it.each([["a day later", 503], ["after a reset", 503], ["after signing in again", 503], ["after a reset", 403]])("becomes a draft with its reason once a full refresh runs %s, for each subtask of each deleted task, each asked for once while that answers %s", async (when, code) => {
+    it.each([["a day later", 503], ["after a reset", 503], ["after signing in again", 503], ["after a reset", 403], ["after a reset", 503, false]])("becomes a draft with its reason once a full refresh runs %s, for each subtask of each deleted task, each asked for once while that answers %s, its list loaded here: %s", async (when, code, listed = true) => {
       const at = await open(["p", "q", "kept"], { encrypted: when === "a day later" });
+      if (!listed) at.store.subtasks.clear();
       for (const [title, id] of [["One", "p"], ["Two", "p"], ["Three", "p"], ["Four", "q"], ["Five", "kept"]]) await at.refusedUnder(title, id);
       at.gone("p", false);
       at.gone("q", false);
