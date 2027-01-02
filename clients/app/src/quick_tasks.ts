@@ -70,17 +70,18 @@ export function dismissLine(store: Store, message: CaptureMessage, line: string,
   // The note reads each sentence by itself.
   const rows = line.split(/(?<=[.!?]["')\]]?)\s+/).map((sentence) => {
     const text = cut(sentence);
-    return recordDecision(store, pageId, "task", "dismissed", { key: undoneKey(line), text, about: { title: text, day, time, said: text } });
+    return recordDecision(store, pageId, "task", "dismissed", { key: undoneKey(line), text, message: message.id, about: { title: text, day, time, said: text } });
   });
   return { pageId, rows };
 }
 
-// What an Undo before this message dismissed for the same words in this note
-// no longer holds.
-export async function takeBackUndone(store: Store, { pageId, written, text, sent }: CaptureMessage) {
+// What an Undo of another message dismissed for the same words in this note no
+// longer holds. By the message and not the time, as the server and each device
+// have their own clock.
+export async function takeBackUndone(store: Store, { id, pageId, written, text }: CaptureMessage) {
   const { generation } = store;
   const keys = new Set(taskLines(text).map(undoneKey));
   if (!pageId || !written || !keys.size) return;
-  const rows = (await decisionsRead(store, pageId)).filter((d) => d.data && keys.has(d.data.key) && new Date(d.created_at) < sent);
+  const rows = (await decisionsRead(store, pageId, true)).filter((d) => d.data && keys.has(d.data.key) && d.data.message !== id);
   if (rows.length && !store.stale(generation)) removeDecisions(store, pageId, rows);
 }
