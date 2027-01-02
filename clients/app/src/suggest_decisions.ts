@@ -15,10 +15,18 @@ const VALUE_LIMIT = 2000;
 // Coming back to the window reads the lists again after this long.
 const AWAY_MS = 5 * 60_000;
 
+// Starts the key of a line that Capture made a task from and Undo took back.
+// Apart from a dismissal by hand, which capturing the words again must leave.
+export const UNDONE_LINE = "undone|task|";
+const undoneLine = (d: SuggestionDecision) => !!d.data?.key?.startsWith(UNDONE_LINE);
+
+// A dismissal by hand is the last to go, as on the server.
 const capped = (list: SuggestionDecision[]) => {
+  const byHand = (d: SuggestionDecision) => d.kind !== "value" && d.decision === "dismissed" && !undoneLine(d);
   let values = 0;
   let others = 0;
-  return list.filter((d) => (d.kind === "value" ? ++values <= VALUE_LIMIT : ++others <= LIMIT));
+  let room = LIMIT - list.filter(byHand).length;
+  return list.filter((d) => (d.kind === "value" ? ++values <= VALUE_LIMIT : byHand(d) ? ++others <= LIMIT : --room >= 0));
 };
 
 // A decision the server does not have yet; without `row`, one to delete.
@@ -167,8 +175,14 @@ export function noteDecisions(store: Store, pageId: string, account?: string): A
   return () => entry(store, pageId, account).list();
 }
 
-// The same once the server's list is in, or can't be read.
-export async function decisionsRead(store: Store, pageId: string): Promise<SuggestionDecision[]> {
+// The same once the server's list is in, or can't be read. `again`: also when
+// it was read before, as another device may have added to it since.
+export async function decisionsRead(store: Store, pageId: string, again = false): Promise<SuggestionDecision[]> {
+  const known = again && notes.get(`${store.accountId ?? ""}/${store.serverId(pageId)}`);
+  if (known) {
+    await known.reading;
+    known.round = -1;
+  }
   const e = entry(store, pageId);
   await e.reading;
   return e.list();
@@ -201,19 +215,21 @@ export async function elsewhereRead(store: Store): Promise<SuggestionDecision[]>
 
 type Data = NonNullable<SuggestionDecision["data"]>;
 
-// Starts the key of a line that Capture made a task from and Undo took back.
-// Apart from a dismissal by hand, which capturing the words again must leave.
-export const UNDONE_LINE = "undone|task|";
-
 export function recordDecision(store: Store, pageId: string, kind: SuggestionDecision["kind"], decision: SuggestionVerdict, data: Data, account?: string): SuggestionDecision {
   const e = entry(store, pageId, account);
   // A line keeps one value row, changed in place, so editing a value again
   // and again does not add rows.
   const kept = kind === "value" ? e.list().find((d) => d.kind === "value" && d.data?.key === data.key) : undefined;
   const row: SuggestionDecision = { id: kept?.id ?? crypto.randomUUID(), kind, decision, data, created_at: kept?.created_at ?? new Date().toISOString() };
+  const now = [row, ...untrack(e.list).filter((d) => d.id !== row.id)];
+  const list = capped(now);
+  const out = outgoingOf(store);
+  // The server can't tell a sealed undone line from a dismissal by hand, so
+  // those without room are deleted here, before it has to choose.
+  for (const d of now) if (d !== row && undoneLine(d) && !list.includes(d)) out.add(pageId, d.id, null, false, account);
   // Before the lists change, so that a reading under way leaves the row in.
-  outgoingOf(store).add(pageId, row.id, row, !!kept, account);
-  e.set((now) => capped([row, ...now.filter((d) => d.id !== row.id)]));
+  if (list.includes(row)) out.add(pageId, row.id, row, !!kept, account);
+  e.set(list);
   if (isNewPerson(row)) peopleEntry(store, account).set((now) => [{ ...row, page_id: pageId }, ...now]);
   return row;
 }

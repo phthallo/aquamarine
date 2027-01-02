@@ -89,8 +89,13 @@ const DISMISSED: usize = 5;
 /// `UNDONE_LINE` starts the same way.
 const UNDONE_LINE: &str = "undone|";
 const MAX_DATA_BYTES: usize = 16 * 1024;
-/// Rows kept per person and page; older ones are dropped on create.
+/// Rows kept per person and page; the others are dropped on create.
 const LIMIT: i64 = 200;
+/// What goes last when a page has more than [`LIMIT`]: what the person dismissed
+/// by hand. The app deletes sealed undone lines itself, as their key can't be
+/// read here.
+const BY_HAND: &str = "(decision = 'dismissed' \
+     AND NOT COALESCE(starts_with(data->>'key', 'undone|'), false)) DESC";
 /// The dismissed people sent at once, over all the person's pages.
 const PEOPLE_LIMIT: i64 = 1000;
 
@@ -247,7 +252,7 @@ async fn index(
         "(SELECT {COLUMNS} FROM suggestion_decisions \
           WHERE account_id = $1 AND user_id = $2 AND page_id = $3 AND kind <> $4 \
             AND decision <> 'edited' AND (action_id IS NULL OR $5) \
-          ORDER BY created_at DESC, id DESC LIMIT {LIMIT}) \
+          ORDER BY {BY_HAND}, created_at DESC, id DESC LIMIT {LIMIT}) \
          UNION ALL \
          (SELECT {COLUMNS} FROM suggestion_decisions \
           WHERE account_id = $1 AND user_id = $2 AND page_id = $3 AND kind = $4 \
@@ -397,15 +402,15 @@ async fn save(
     if page.is_none() {
         corrections::trim(&mut tx, (account, user)).await?;
     }
-    let (same, keep) = if kind == VALUE {
-        ("=", VALUE_LIMIT)
+    let (same, first, keep) = if kind == VALUE {
+        ("=", String::new(), VALUE_LIMIT)
     } else {
-        ("<>", LIMIT)
+        ("<>", format!("{BY_HAND}, "), LIMIT)
     };
     sqlx::query(&format!(
         "DELETE FROM suggestion_decisions WHERE id IN (SELECT id FROM suggestion_decisions \
          WHERE account_id = $1 AND user_id = $2 AND page_id = $3 AND kind {same} $4 \
-         ORDER BY created_at DESC, id DESC OFFSET {keep})"
+         ORDER BY {first}created_at DESC, id DESC OFFSET {keep})"
     ))
     .bind(account)
     .bind(user)
