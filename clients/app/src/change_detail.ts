@@ -54,9 +54,9 @@ function taskTitle(store: Store | undefined, id: string) {
   return (made ? itemLabel(made) : store?.tasks.get(id)?.title) || "a task";
 }
 
-const isBlank = (value: unknown) => value == null || value === "" || (Array.isArray(value) && !value.length);
+export const isBlank = (value: unknown) => value == null || value === "" || (Array.isArray(value) && !value.length);
 
-function fieldValue(store: Store | undefined, key: string, value: unknown): string {
+export function fieldValue(store: Store | undefined, key: string, value: unknown): string {
   // An event without a choice follows the member's setting.
   if (key === "reminder") {
     const before = String(value ?? store?.pref("event_reminder") ?? "off");
@@ -83,6 +83,7 @@ function fieldValue(store: Store | undefined, key: string, value: unknown): stri
     case "tags": return (value as string[]).map((t) => `#${t}`).join(" ");
     case "status": return value === "wont_do" ? "won't do" : String(value);
     case "timezone": return zoneCity(String(value));
+    case "recurrence": return repeats(value, clock) || String(value);
     case "record_refs": { const n = (value as unknown[]).length; return `${n} ${n === 1 ? "record" : "records"}`; }
     default: return value === true ? "yes" : value === false ? "no" : String(value);
   }
