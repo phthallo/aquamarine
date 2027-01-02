@@ -1,0 +1,84 @@
+diff --git a/crates/aquamarine-contract/tests/cases/working.rs b/crates/aquamarine-contract/tests/cases/working.rs
+index d04a1a485..8cb17c076 100644
+--- a/crates/aquamarine-contract/tests/cases/working.rs
++++ b/crates/aquamarine-contract/tests/cases/working.rs
+@@ -97,8 +97,8 @@ fn expect(got: Vec<Value>, wanted: Vec<Value>) -> Outcome {
+     Ok(())
+ }
+ 
+-/// A conversation's row is titled with its first message and says how its
+-/// last run ended, so an earlier run's change is on it only while the member
++/// A conversation's row is titled with its first message, or with the journal
++/// entry its last run is about, and says how that run ended, so an earlier run's change is on it only while the member
+ /// has yet to decide it.
+ fn follow_up(env: &Env) -> Outcome {
+     let ws = env.workspace()?;
+@@ -131,6 +131,21 @@ fn follow_up(env: &Env) -> Outcome {
+             change
+         ]));
+     }
++    // A day's journal entries share a conversation, and a reply names the run it answers.
++    let entry = json!({ "capture": true });
++    let first = ended(&ws, "Walked home with Sam", entry.clone(), None, "done", 62)?;
++    let second = ended(&ws, "Lunch with Leo", entry, None, "done", 61)?;
++    let answer = json!({ "capture": true, "answers": second });
++    let reply = ended(&ws, "Leo Park", answer, None, "done", 6)?;
++    env.exec(
++        sqlx::query("UPDATE ai_runs SET conversation_id = $1 WHERE id IN ($2, $3)")
++            .bind(first)
++            .bind(second)
++            .bind(reply),
++    )?;
++    let [reply, first] = [reply, first].map(|id| id.to_string());
++    let title = "Lunch with Leo";
++    wanted.push(json!([reply, first, title, 0, 0, 0, 0, 0, null]));
+     let fields = "id group_id title made undone dismissed failed proposed change";
+     let fields: Vec<&str> = fields.split(' ').collect();
+     expect(rows(&ws, &fields)?, wanted)
+diff --git a/crates/aquamarine-server/src/routes/working.rs b/crates/aquamarine-server/src/routes/working.rs
+index 69aad37a6..c11af622d 100644
+--- a/crates/aquamarine-server/src/routes/working.rs
++++ b/crates/aquamarine-server/src/routes/working.rs
+@@ -74,9 +74,17 @@ fn writer_of(agent: Option<&str>, workflow: Option<&str>) -> Value {
+     }
+ }
+ 
+-/// The first message of run `r`'s conversation.
+-const FIRST_PROMPT: &str =
+-    "COALESCE((SELECT f.prompt FROM ai_runs f WHERE f.id = r.conversation_id), r.prompt)";
++/// The first message of run `r`'s conversation. A day's journal entries share
++/// one conversation, so a run of theirs has its own entry, or for a reply the
++/// entry that it goes back to.
++const FIRST_PROMPT: &str = "CASE WHEN r.context ->> 'capture' = 'true' THEN ( \
++       WITH RECURSIVE said AS ( \
++         SELECT r.prompt, r.context ->> 'answers' AS answers, r.created_at AS at \
++         UNION ALL \
++         SELECT f.prompt, f.context ->> 'answers', f.created_at FROM said JOIN ai_runs f \
++           ON f.conversation_id = r.conversation_id AND f.id::text = said.answers AND f.created_at < said.at) \
++       SELECT prompt FROM said ORDER BY at LIMIT 1) \
++     ELSE COALESCE((SELECT f.prompt FROM ai_runs f WHERE f.id = r.conversation_id), r.prompt) END";
+ 
+ /// The first line of a run's prompt, reply or error, cut to a row's width.
+ fn title_of(prompt: &str) -> String {
+@@ -316,7 +324,7 @@ async fn index(
+ /// The member's last conversations and sessions with a run that ended, the
+ /// latest first and those that wait for an answer before any is left out,
+ /// each as its newest such run. A workflow's session has the changes of all
+-/// its runs. A conversation is titled with its first message and has the
++/// its runs. A conversation is titled as in [`FIRST_PROMPT`] and has the
+ /// state and the changes of its last run, with earlier changes still to
+ /// review. A workflow's that left nothing are one row, those whose changes
+ /// were all dismissed or undone two more, and those that failed with the same
+diff --git a/docs/behaviour/today/working-now.md b/docs/behaviour/today/working-now.md
+index 3a9ab2513..74fdb0638 100644
+--- a/docs/behaviour/today/working-now.md
++++ b/docs/behaviour/today/working-now.md
+@@ -90,7 +90,7 @@ A finished row has the icon and the title of a running row, the result, and when
+ 
+ The [Runs tab](../workflows.md#the-runs-tab) uses the same words for one run, and "No changes" for one that changed nothing. A row here counts a workflow's whole session.
+ 
+-A workflow's session is one row that counts the changes of all its runs. A conversation is one row with its first message as the title and the result of its latest one: after a dismissed change, a follow-up that changes nothing has no result. Changes from earlier questions are counted only while they are still to review. A run that failed has a second line with the cause (the error's first line, or "Step 2 stopped: …" without what the steps before it gave), and then "In Needs you" or "2 to review" when it also left changes to decide: "No model key. In Needs you". Where the line is short, the error is cut and the words after it stay whole. A run with a card in Needs you has the card's title as its second line, and "and 1 more" for a second card. Another run with changes has a second line that names the first one to review, else the first that failed, else the first that a device has yet to save, else the first one made: "Dentist: place to Harris Street, and 1 more". Before it stands "In Needs you. ", "2 to review. ", "1 failed. " or "In Needs you, 1 failed. " on a row that reads "Needs an answer". A row that reads "2 changes, 1 failed" has "Stopped. " or "Waiting for a device. " there when that is so too. A stopped run that changed nothing has "Notification sent" or "2 notifications sent" on its second line. Other rows have one line. The AI's reply is not shown.
++A workflow's session is one row that counts the changes of all its runs. A conversation is one row with its first message as the title and the result of its latest one: after a dismissed change, a follow-up that changes nothing has no result. A day's journal entries share one conversation, so their row has the latest entry as its title, also after a reply to that entry's question. Changes from earlier questions are counted only while they are still to review. A run that failed has a second line with the cause (the error's first line, or "Step 2 stopped: …" without what the steps before it gave), and then "In Needs you" or "2 to review" when it also left changes to decide: "No model key. In Needs you". Where the line is short, the error is cut and the words after it stay whole. A run with a card in Needs you has the card's title as its second line, and "and 1 more" for a second card. Another run with changes has a second line that names the first one to review, else the first that failed, else the first that a device has yet to save, else the first one made: "Dentist: place to Harris Street, and 1 more". Before it stands "In Needs you. ", "2 to review. ", "1 failed. " or "In Needs you, 1 failed. " on a row that reads "Needs an answer". A row that reads "2 changes, 1 failed" has "Stopped. " or "Waiting for a device. " there when that is so too. A stopped run that changed nothing has "Notification sent" or "2 notifications sent" on its second line. Other rows have one line. The AI's reply is not shown.
+ 
+ A workflow's runs that left nothing (no change made, failed or to review, no notification, no question and no retry to come) are one row at the place of the latest, with "×3" beside the workflow's name. Those that read "Dismissed" are another such row, those that read "Undone" another, and those that failed with the same cause and left nothing another.
+ 
