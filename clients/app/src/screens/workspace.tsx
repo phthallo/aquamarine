@@ -8,13 +8,13 @@ import { attempt } from "../notify";
 import type { Body } from "../pane_tabs";
 import { noteTitle } from "../format";
 import { desktopKeys } from "../platform";
-import { ChevronDown, LayoutGrid, Maximize2, Minimize2, MoreHorizontal, Plus, X } from "lucide-solid";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "~/ui/dropdown-menu";
+import { ArrowUpRight, ChevronDown, LayoutGrid, Maximize2, Minimize2, MoreHorizontal, Plus, SlidersHorizontal, X } from "lucide-solid";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { appShortcut, keysOf, withKeys } from "../shortcuts";
 import { NARROW } from "~/ui/responsive";
 import { arrowKeys } from "~/ui/arrow_keys";
 import { tabForKey } from "~/ui/tab_row";
-import { setBarFree, titleMenu } from "~/ui/bar_title";
+import { focusName, setBarFree, titleMenu } from "~/ui/bar_title";
 import { normalizeLayout, withoutText, leaves, findWidget, sameWidget, closeLeaf, dockWidget, addWidget, removeWidget, moveWidget, keep, fitted, moveTab, openTab as openTabIn, tabShowing, closeTab as closeTabIn, type Layout, type LayoutNode, type LeafNode, type MainNode, type SplitNode, type Widget, type Tab, type Target, type Side } from "../layout";
 import { WIDGETS, widgetByKind as builtinByKind, WidgetIcon, widgetTitle as builtinTitle, pickRecord, preloadWidgets, type View, type WidgetDef } from "./widgets";
 import { draggable, dragging, dropTarget, markAt, type DropHandlers, type Payload } from "../dnd";
@@ -35,6 +35,7 @@ import { recordError } from "../diagnostics";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 import { ownMenu, paneTabMenu } from "../menu_target";
 import { nextTask } from "../next_task";
+import { focusScreen } from "../focus_return";
 import { SEPARATOR, type MenuEntry } from "../actions/action";
 
 // Loaded with the extensions, which start after the first screen is drawn.
@@ -193,6 +194,9 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // The size of the box with the panes, in pixels, for their least sizes.
   const [room, setRoom] = createSignal({ width: 0, height: 0, gap: 0 });
   const [tick, setTick] = createSignal(0);
+  // Bumped when a widget draws or drops a header button, which can be once it
+  // has loaded, with the menu of panes open.
+  const [tooled, setTooled] = createSignal(0);
   const [trayOpen, setTrayOpen] = createSignal(false);
   // On a narrow screen one pane is shown: this index into `leaves(layout)`.
   // It is not saved, so the tiled layout comes back unchanged when the
@@ -787,7 +791,8 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   // The shown pane's title for narrow screens, where the leaves are shown
   // one at a time and their own headers are hidden. With more than one
   // pane it opens a menu of every pane's widgets; the main view is one
-  // entry, named after its active tab.
+  // entry, named after its active tab. The shown widget's header buttons
+  // follow as entries that press them.
   function Switcher() {
     const s = useStore(store);
     const shownLeaf = () => {
@@ -813,11 +818,25 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       if (!tab) return "";
       return currentRoute(tab.route).route.split("/")[0] === "page" ? "Notes" : tabName(tab);
     };
+    const buttons = () => {
+      tick(); tooled();
+      const leaf = shownLeaf();
+      const tools = leaf && bodies.get(leaf.widgets[leaf.active])?.tools;
+      return tools ? [...tools.querySelectorAll<HTMLElement>("button[aria-label]")] : [];
+    };
+    // A menu's button opens on the pointer, a popover's on the click.
+    const press = (button: HTMLElement) => {
+      for (const type of ["pointerdown", "pointerup"]) button.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      button.click();
+    };
     const title = () => (shownLeaf() ? entries().find((e) => e.key === current())?.label || "" : mainName());
     const remove = (leaf: LeafNode) => {
       const last = leaf.widgets.length === 1;
       closeWidget(leaf, leaf.active);
-      if (last) showMain();
+      if (!last) return;
+      showMain();
+      // The button went with the pane.
+      queueMicrotask(() => { focusName(); if (document.activeElement === document.body) focusScreen(main); });
     };
     return (
       <Show when={narrow()}>
@@ -830,10 +849,16 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
               <DropdownMenuRadioGroup value={current()} onChange={(key) => entries().find((e) => e.key === key)?.pick()}>
                 <Index each={entries()}>{(e) => <DropdownMenuRadioItem value={e().key}>{e().label}</DropdownMenuRadioItem>}</Index>
               </DropdownMenuRadioGroup>
+              <Show when={buttons().length}><DropdownMenuSeparator /></Show>
+              <For each={buttons()}>{(b) => {
+                const label = b.getAttribute("aria-label")!;
+                const Glyph = !b.hasAttribute("aria-haspopup") ? ArrowUpRight : label === "View settings" ? SlidersHorizontal : MoreHorizontal;
+                return <DropdownMenuItem onSelect={() => press(b)}><Glyph size={16} aria-hidden="true" />{label}</DropdownMenuItem>;
+              }}</For>
             </DropdownMenuContent>
           </DropdownMenu>
           <Show when={shownLeaf()}>{(leaf) => (
-            <IconButton label={(tick(), leaf().widgets.length > 1) ? `Close ${(s(), widgetTitle(store, leaf().widgets[leaf().active]))}` : "Close pane"} onClick={() => remove(leaf())}><X size={16} /></IconButton>
+            <IconButton label={`Close ${title()}`} onClick={() => remove(leaf())}><X size={16} /></IconButton>
           )}</Show>
         </Show>
       </Show>
@@ -1071,6 +1096,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     const s = useStore(store);
     const [size, setSize] = createSignal<TileSize>("full");
     const buttons = (<div class="leaf-tools" />) as HTMLElement;
+    new MutationObserver(() => setTooled((n) => n + 1)).observe(buttons, { childList: true, subtree: true });
     // Read again on each store change: an extension registers its
     // widgets once it has started, which can be after this pane drew.
     const component = createMemo(() => (s(), widgetByKind(w.kind)?.component));

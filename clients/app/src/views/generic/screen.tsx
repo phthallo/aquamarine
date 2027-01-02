@@ -4,6 +4,7 @@ import "../../styles/saved_views.css";
 import { Portal } from "solid-js/web";
 import { ArrowUpRight, CalendarPlus, Copy, Ellipsis, LayoutGrid, ListFilter, Pencil, Plus, SlidersHorizontal, Trash2 } from "lucide-solid";
 import type { PaletteItem } from "../../screens/palette";
+import { focusName, settingsAnchor } from "~/ui/bar_title";
 import { IconButton } from "~/ui/icon-button";
 import { WidgetBody, WidgetEmpty } from "~/ui/widget";
 import type { WidgetProps } from "../../screens/widgets";
@@ -237,7 +238,7 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
     set({ columns: next });
   };
   return (
-    <Popover open={props.panel.open()} onOpenChange={props.panel.setOpen}>
+    <Popover open={props.panel.open()} onOpenChange={props.panel.setOpen} {...(props.pane && { getAnchorRect: settingsAnchor })}>
       <Show when={props.pane} fallback={
         <PopoverTrigger as={Button} size="sm" variant="outline" class="view-picker" aria-label={`Display: ${current().name}`} title="Display">
           <SlidersHorizontal size={16} aria-hidden="true" />
@@ -246,7 +247,7 @@ function Display(props: { view: SavedView; source: Source; compact: boolean; set
       }>
         <PopoverTrigger as={IconButton} class="widget-settings" label="View settings"><Ellipsis size={16} aria-hidden="true" /></PopoverTrigger>
       </Show>
-      <PopoverContent class="gview-display" data-view={props.pane ? undefined : props.view.id} trapFocus onCloseAutoFocus={() => props.panel.closed()}>
+      <PopoverContent class="gview-display" data-view={props.pane ? undefined : props.view.id} trapFocus onCloseAutoFocus={() => { props.panel.closed(); if (props.pane) focusName(); }}>
         <div class="gview-kinds" role="radiogroup" aria-label="Show as">
           <Index each={KIND_OPTIONS}>{(k) => (
             <button type="button" role="radio" aria-checked={props.view.kind === k().id} onClick={() => set({ kind: k().id as ViewKind })}>

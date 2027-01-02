@@ -45,13 +45,14 @@ The drawer opens with the menu button, labelled "Open sidebar". It slides in ove
 - The notifications bell has a badge of the unread count ("9+" past nine). It and the palette entry "Notifications" open the list as a full-screen sheet ([notifications](notifications.md)).
 - The More button's sheet starts with the sidebar's Extensions section, in the same order: "Collections", the collections that have a link of their own, and the other extension views ([sidebar](sidebar.md)). Under a line come AI, Focus, Activity, "Workflows and agents", Routines, Unscheduled and Settings, then the open tabs, sync status and Sign out.
 - Sync problems show as a strip under the top bar ([sync status](sync-status.md)); there is no footer.
-- With more than one pane, the screen's name in the top bar opens a menu with one entry for the main view (named like the active tab) and one per widget of every pane. Picking an entry shows that pane, and for a widget also selects that widget in its pane. Pane headers are hidden, so the menu is the only way to switch.
+- With more than one pane, the screen's name in the top bar opens a menu with one entry for the main view (named like the active tab) and one per widget of every pane. Picking an entry shows that pane, and for a widget also selects that widget in its pane. Pane headers are hidden, so the menu is the only way to switch. Under a line the menu has the shown widget's own header buttons: "View settings" ("Conversation" in AI chat) and the one that opens its full screen, such as "Open list". Its settings open under the name, and closing them gives the focus back to the name.
+- Beside the name, an "x" labelled "Close <widget name>" closes the shown widget. Nothing closes a whole pane with several widgets at once.
 - The tab strip keeps working ([tabs](tabs.md)).
 
 ### Finishing
 
 - Running a sidebar entry, a palette entry or a notification link closes the drawer and the notifications sheet.
-- Removing the last widget of the shown pane returns to the main view.
+- Removing the last widget of the shown pane returns to the main view. After the "x", the focus goes to the name in the top bar, or to the screen's heading when no other pane is left.
 - Escape closes the drawer first. It does not close anything else in the same press (a dialog or menu that is open handles Escape itself).
 
 ## Modifiers
@@ -119,7 +120,7 @@ The drawer opens with the menu button, labelled "Open sidebar". It slides in ove
 
 ## Open questions and verification
 
-- The code shows one pane at a time with a switcher (`clients/app/src/screens/workspace.tsx`, `Switcher`; `clients/app/src/styles/app.css` from line 214). [Navigation](../foundations/navigation.md#modifiers) now says the same.
+- The code shows one pane at a time with a switcher (`clients/app/src/screens/workspace.tsx`, `Switcher`; `clients/app/src/styles/app/chrome.css`, `.workspace.narrow`). [Navigation](../foundations/navigation.md#modifiers) now says the same.
 - **Not confirmed:** whether the drawer closes when the window is widened while it is open.
 - **Not confirmed:** which pane is shown after a workspace switch.
 - Kept tests: `clients/app/test/responsive.test.tsx` the width table (the `it.each` at line 55, from 1000 px down to 419 px), "marks a tile short below 420px tall", "follows the tile when it is resized", "keeps everything on the bar outside a tile", "follows the tile it is moved into", "runs an action picked from the menu once", "keeps the last size while the tile has no layout". No kept test covers the 768 px drawer or the pane labels.
