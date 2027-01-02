@@ -763,7 +763,7 @@ function ExtensionView(props: { store: Store; nav: Nav; extensionId: string; vie
         </Show>
         <Show when={html() === null && !highlights()}><p class="empty ext-loading">Loading</p></Show>
         <Show when={inkLink()}>{(link) => (
-          <div class="ink-tools ext-ink-tools" role="toolbar" aria-label="Handwriting">
+          <div class="ink-tools" role="toolbar" aria-label="Handwriting">
             <IconButton size="sm" label="Pen" pressed={inkTool() === "pen"} onClick={() => setInkTool(inkTool() === "pen" ? null : "pen")}><PenTool size={16} /></IconButton>
             <Show when={inkTool()}>
               <IconButton size="sm" label="Eraser" pressed={inkTool() === "eraser"} onClick={() => setInkTool("eraser")}><Eraser size={16} /></IconButton>
