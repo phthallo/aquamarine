@@ -542,6 +542,40 @@ pub(crate) async fn offers(
     .await
 }
 
+/// Gives the task `id`, which the app made again from the deleted tasks `from`,
+/// the times a member was already reminded of them, as they were kept.
+pub(crate) async fn keep_sent(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+    from: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    let kept: Vec<String> = sqlx::query_scalar(
+        "SELECT data FROM deleted_items \
+         WHERE account_id = $1 AND record_type = $2 AND record_ids && $3",
+    )
+    .bind(account)
+    .bind(TASK)
+    .bind(from)
+    .fetch_all(&mut *conn)
+    .await?;
+    for data in kept {
+        // One that can't be read holds back no reminder.
+        let Some(mut kept) = encryption::decrypt(&data)
+            .ok()
+            .and_then(|data| serde_json::from_str::<Value>(&data).ok())
+        else {
+            continue;
+        };
+        for task in rows(&mut kept, "tasks") {
+            if uuid(&task["id"]).is_some_and(|task| from.contains(&task)) {
+                reminders::add_kept(conn, id, &task).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Forgets the deletes whose tasks or events the app made again under new ids
 /// from its own copy, as Undo of a delete does, so that none comes back twice.
 pub(crate) async fn made_again(
