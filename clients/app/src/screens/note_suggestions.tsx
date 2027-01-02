@@ -1824,6 +1824,9 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const offer = a.off ? { key: `off|${a.key}`, label: a.off.label } : offering?.key === a.key ? { key: `trust|${offering.kind}`, label: "Do this without asking" } : null;
       notes.push({ from: block.from, at: block.from + block.text.length, key: a.key, text: a.text, label: `${a.text}: ${a.title}`, icon: a.made?.type ?? "link", action: "Undo", hidden: !!(a.put || a.moved), ...(offer ? { offer } : {}) });
     }
+    // Two in one paragraph say what each Undo takes back.
+    const undos = notes.filter((l) => !l.hidden);
+    for (const l of undos) if (undos.some((o) => o !== l && o.from === l.from)) l.text = l.label;
     const status = s.ai().on ? ai.status(frame.blocks) : null;
     const statusBlock = status && blockAt(status.at);
     if (status?.status === "nothing" && notes.some((n) => n.from === statusBlock?.from && !n.hidden)) {
@@ -2433,7 +2436,11 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const accepted = a.kind ? null : doneKind.get(a.key);
       if (accepted) s.count(accepted.kind, "undone", accepted.about);
       a.restore?.();
-      if (a.link) edit.unlink(a.link.markdown, a.link.text, blocks[a.block]?.from ?? 0, a.link.was);
+      if (a.link) {
+        // Not the person writing there, so another Undo of the paragraph stays.
+        writing = true;
+        try { edit.unlink(a.link.markdown, a.link.text, blocks[a.block]?.from ?? 0, a.link.was); } finally { writing = false; }
+      }
       if (a.linked?.refs.length) s.removeRefs(a.linked.record, a.linked.refs);
     }
     // An Undo of what Auto applied sets that kind to Ask, once.
