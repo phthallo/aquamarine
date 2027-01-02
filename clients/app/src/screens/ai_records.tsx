@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
-import { CalendarDays, FileText, MessageSquare, SquareCheckBig, User } from "lucide-solid";
+import { Dynamic } from "solid-js/web";
+import { CalendarDays, FileText, MessageSquare, User } from "lucide-solid";
 import { draggable } from "../dnd";
 import type { Store } from "../store";
 import type { AiBlock, AiRecordItem } from "../types";
@@ -11,6 +12,8 @@ import { fmtDay, fmtTime, noteTitle, parseTime } from "../format";
 import { Button } from "~/ui/button";
 import { todayOf } from "../needs";
 import { openRecord } from "./open_reference";
+import { EXTENSION_ICONS } from "../extensions/icons";
+import { coreIcon } from "../links";
 import { dayOf } from "../zone";
 import { referencePill } from "../links";
 import { hostFor } from "../extensions/hosts";
@@ -92,7 +95,7 @@ export function repeatedNames(names: string[]) {
 
 const squash = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
 
-const RECORD_ICONS = { task: SquareCheckBig, event: CalendarDays, note: FileText, person: User, conversation: MessageSquare };
+const RECORD_ICONS = { event: CalendarDays, note: FileText, person: User, conversation: MessageSquare };
 const SHOWN = 5;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -182,8 +185,8 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
       <Show when={props.block.items.length} fallback={<p class="ai-records-empty">{proseDates(props.block.empty || "Nothing found")}</p>}>
         <ul>
           <For each={shown()}>{(item) => {
-            const Icon = RECORD_ICONS[item.kind] || FileText;
             const { kind, id } = item;
+            const icon = () => (kind === "task" ? EXTENSION_ICONS[coreIcon(store(), kind, id)] : RECORD_ICONS[kind]) || FileText;
             const drag = kind === "person" ? { "data-ref": `record:people/people/${id}` }
               : kind === "conversation" ? {} : draggable(() => ({ type: "record", kind, id, title: titleOf(item) }), () => titleOf(item));
             const state = createMemo(() => stateOf(item));
@@ -191,7 +194,7 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
             return (
               <li>
                 <button type="button" class="ai-ref" classList={{ done: state().done }} {...drag} onClick={() => open(item)}>
-                  <Icon size={16} class="ref-icon" aria-hidden="true" />
+                  <Dynamic component={icon()} size={16} class="ref-icon" aria-hidden="true" />
                   <span class="t">{titleOf(item)}</span>
                   <span class="about">
                     <Show when={when()}>{(text) => <span class="when"><Show when={state().late}><span class="late">Overdue</span>{" "}</Show>{text()}</span>}</Show>

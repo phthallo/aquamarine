@@ -9,7 +9,7 @@ import { keysFor } from "./collection_keys";
 import { linkIndexFor } from "./link_index";
 import { ApiError, type Connections } from "./api";
 import { isClosed } from "./task_status";
-import { CORE_ICONS, type Backlink, referencePill, type Pill, type Linked } from "./links";
+import { CORE_ICONS, coreIcon, type Backlink, referencePill, type Pill, type Linked } from "./links";
 
 export const CORE = "aquamarine";
 
@@ -59,7 +59,7 @@ export function linkPill(store: Store, ref: string): Promise<Pill | null> {
 // matches `text`, to link. Events are only those of the days last shown.
 export function coreSuggestions(store: Store, text: string, exclude: string[], kinds?: string[]) {
   return (["note", "task", "event", "project", "routine"] as const).filter((kind) => !kinds || kinds.includes(kind))
-    .flatMap((kind) => coreOfKind(store, kind, text).map((s) => ({ value: coreRef(kind, s.id), label: s.label, icon: CORE_ICONS[kind] })))
+    .flatMap((kind) => coreOfKind(store, kind, text).map((s) => ({ value: coreRef(kind, s.id), label: s.label, icon: coreIcon(store, kind, s.id) })))
     .filter((s) => !exclude.includes(s.value)).slice(0, SUGGESTIONS);
 }
 

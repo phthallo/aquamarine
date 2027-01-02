@@ -14,7 +14,14 @@ import { wasmReady } from "./wasm";
 
 export { parseAnyRef, parseCoreRef, type AnyRef, type CoreKind } from "./references";
 
-export const CORE_ICONS: Record<CoreKind, string> = { note: "file", task: "check-square", event: "calendar", project: "folder", routine: "refresh" };
+export const CORE_ICONS: Record<CoreKind, string> = { note: "file", task: "circle-dashed", event: "calendar", project: "folder", routine: "refresh" };
+
+// The icon of a task is its tick as its row shows it, while this device has
+// the task; of any other record, its kind's.
+export function coreIcon(store: Store, kind: CoreKind, id: string): string {
+  const status = kind === "task" ? store.tasks.get(kept(id))?.status : undefined;
+  return !status ? CORE_ICONS[kind] : status === "done" ? "circle-check" : status === "wont_do" ? "circle-x" : "circle";
+}
 
 // A record that links to another. `kind` "record" is an extension's.
 export interface Backlink { ref: string; label: string; kind: CoreKind | "record" }
@@ -81,7 +88,7 @@ async function holdsDay(store: Store, text: string) {
 // before the record's current name is read.
 export function savedPill(store: Store, extensionId: string, recordId: string, label: string): Pill {
   const core = parseCoreRef(`${extensionId}/${recordId}`);
-  if (core) return { text: label, icon: CORE_ICONS[core.kind] };
+  if (core) return { text: label, icon: coreIcon(store, core.kind, core.id) };
   const claim = hostFor(store)?.referenceFor(extensionId, label);
   return claim?.icon && label.startsWith(claim.prefix) ? { text: label.slice(claim.prefix.length), icon: claim.icon } : { text: label, icon: null };
 }

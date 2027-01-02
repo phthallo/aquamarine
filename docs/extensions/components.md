@@ -818,7 +818,8 @@ accessible name and tooltip.
 
 Extension HTML cannot contain SVG, so the app draws icons from a fixed
 set: `archive`, `book`, `bot`, `box`, `briefcase`, `calendar`, `check`,
-`check-square`, `chef-hat`, `credit-card`, `download`, `file`, `film`,
+`check-square`, `chef-hat`, `circle`, `circle-check`, `circle-dashed`,
+`circle-x`, `credit-card`, `download`, `file`, `film`,
 `filter`, `folder`, `gift`, `graduation-cap`, `heart`, `home`, `hourglass`,
 `map-pin`, `more`, `music`, `palette`, `pencil`, `plus`, `quote`, `refresh`,
 `search`, `settings`, `share`, `star`, `tag`, `target`, `trash`, `upload`,
