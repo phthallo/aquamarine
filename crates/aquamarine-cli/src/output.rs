@@ -148,6 +148,9 @@ pub fn search(answer: &Value) -> String {
         // The server cannot read encrypted notes, so it cannot search them.
         return "No matches. Encrypted notes are searched only in the app.".into();
     }
+    if answer["close"] == true {
+        out.insert(0, "No exact matches.".into());
+    }
     out.join("\n")
 }
 

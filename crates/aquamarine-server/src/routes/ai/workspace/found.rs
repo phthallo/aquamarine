@@ -282,7 +282,7 @@ const ROWS_AHEAD: usize = 32;
 /// until the search is done, so that searches sent together leave
 /// connections for other requests. Never wait for one while holding a
 /// connection: those that have a turn wait for connections.
-pub(in crate::routes::ai) async fn turn() -> Option<SemaphorePermit<'static>> {
+pub(in crate::routes) async fn turn() -> Option<SemaphorePermit<'static>> {
     SEARCHES.acquire().await.ok()
 }
 
@@ -350,8 +350,8 @@ pub(in crate::routes::ai) async fn asked(
 
 /// The records a scan found, best first, and what cuts their text to the
 /// part that matched.
-pub(in crate::routes::ai) struct Notes {
-    pub(in crate::routes::ai) ids: Vec<Uuid>,
+pub(in crate::routes) struct Notes {
+    pub(in crate::routes) ids: Vec<Uuid>,
     /// For each part of the query, the records that match it best, equally.
     pub(in crate::routes::ai) parts: Vec<Vec<Uuid>>,
     /// Those that match nearly as much of the query as any does.
@@ -378,6 +378,25 @@ async fn ranked(
     limit: usize,
 ) -> Result<Notes, sqlx::Error> {
     scan(sqlx::query(sql).bind(account).fetch(conn), query, limit).await
+}
+
+/// [`ranked`] for the search that people type in, where `sql` can also read
+/// the `tag` that narrows it, as `$2`. Without one nothing else is bound: a
+/// connection keeps one prepared statement for the same text, and [`ranked`]
+/// can send that text with the workspace alone.
+pub(in crate::routes) async fn close(
+    conn: &mut PgConnection,
+    account: Uuid,
+    query: Query,
+    sql: &str,
+    tag: Option<&str>,
+    limit: usize,
+) -> Result<Notes, sqlx::Error> {
+    let mut rows = sqlx::query(sql).bind(account);
+    if let Some(tag) = tag {
+        rows = rows.bind(tag);
+    }
+    scan(rows.fetch(conn), query, limit).await
 }
 
 /// The records in `rows`, with the columns [`ranked`] names, best match
@@ -435,7 +454,7 @@ async fn scan(
 
 /// Those of `records`, each its id, title and text, that share a word with
 /// `query`, best match first.
-pub(in crate::routes::ai) async fn matching(
+pub(in crate::routes) async fn matching(
     query: Query,
     records: Vec<(Uuid, String, String)>,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
@@ -633,6 +652,12 @@ impl Notes {
     /// The words of the query that `text` doesn't match.
     pub(in crate::routes::ai) fn absent_in(&self, text: &str) -> Vec<String> {
         self.query.absent_in(text)
+    }
+
+    /// The words of `text`, a found record's, that made it match, or nothing
+    /// when `title` has as many of the query's.
+    pub(in crate::routes) fn matched(&self, title: &str, text: &str) -> String {
+        note_search::matched(&self.query, &self.weights, title, text).join(" ")
     }
 
     /// `text`, a found note's, cut to its best passages.

@@ -13,8 +13,10 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{Days, NaiveDate, NaiveDateTime, TimeDelta};
+use chrono_tz::Tz;
 use regex::Regex;
 use serde_json::{Value, json};
+use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -27,6 +29,8 @@ use crate::auth::{Controller, Ctx, Rule};
 use crate::params::{self, Params};
 use crate::recurrence::Span;
 use crate::{ApiError, AppState, preferences, presence, recurrence, reminders, reports, time};
+
+mod close;
 
 pub struct ChangesController;
 
@@ -930,14 +934,14 @@ impl SearchFilter {
     }
 
     /// The SQL the filters add for a table, `taggable` naming its records in
-    /// `taggings`. The tag, when there is one, is bound as `$7`.
-    fn clauses(&self, table: &str, taggable: &str) -> String {
+    /// `taggings`. The tag, when there is one, is bound as `bound`.
+    fn clauses(&self, table: &str, taggable: &str, bound: &str) -> String {
         let mut sql = String::new();
         if let Some((_, negated)) = &self.tag {
             sql.push_str(&format!(
                 " AND {}EXISTS (SELECT 1 FROM taggings tg JOIN tags t ON t.id = tg.tag_id \
                  WHERE tg.taggable_type = '{taggable}' AND tg.taggable_id = {table}.id \
-                 AND t.account_id = $1 AND lower(t.name) = lower($7))",
+                 AND t.account_id = $1 AND lower(t.name) = lower({bound}))",
                 if *negated { "NOT " } else { "" }
             ));
         }
@@ -1287,11 +1291,61 @@ pub(crate) async fn daily_notes_on(
     Ok(ids)
 }
 
+/// The notes and canvases of `rows` as search answers them. The body stays out;
+/// the `line` of it that matched goes in.
+async fn shown_pages(
+    conn: &mut PgConnection,
+    zone: Tz,
+    rows: &[PgRow],
+    line: impl Fn(&str, &str) -> Option<String>,
+) -> Result<Vec<Value>, ApiError> {
+    let mut pages = records::pages(conn, zone, rows, false).await?;
+    for (page, row) in pages.iter_mut().zip(rows) {
+        let mut body: Option<String> = row.try_get("body")?;
+        let kind: String = row.try_get("kind")?;
+        let title: String = row.try_get("title")?;
+        if kind == canvas::KIND {
+            body = body.map(|b| canvas::search_text(&b));
+        }
+        if let Some(line) = body.as_deref().and_then(|b| line(&title, b))
+            && let Some(page) = page.as_object_mut()
+        {
+            page.insert("snippet".into(), json!(line));
+        }
+    }
+    Ok(pages)
+}
+
+/// The tasks of `rows` as search answers them, with the `line` of the notes
+/// that matched.
+async fn shown_tasks(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    rows: &[PgRow],
+    line: impl Fn(&str, &str) -> Option<String>,
+) -> Result<Vec<Value>, ApiError> {
+    let stored = tasks::rows(rows)?;
+    let found = tasks::serialize(conn, ws, &stored).await?;
+    let mut found: Vec<Value> = found.iter().map(|t| json!(t)).collect();
+    for (task, row) in found.iter_mut().zip(rows) {
+        let notes: Option<String> = row.try_get("notes")?;
+        let title: String = row.try_get("title")?;
+        if let Some(line) = notes.as_deref().and_then(|n| line(&title, n))
+            && let Some(task) = task.as_object_mut()
+        {
+            task.insert("snippet".into(), json!(line));
+        }
+    }
+    Ok(found)
+}
+
 /// `GET /search?q=`: pages, tasks, projects, routines, events, extension
 /// records and messages in channels matching the text and the filters, each
 /// section empty for a family the token cannot read. Only the app's own session
 /// finds messages. Blank text finds everything the filters allow, but no records
-/// or messages; blank text and no filter finds nothing.
+/// or messages; blank text and no filter finds nothing. When nothing matches,
+/// the answer has what comes close (`close.rs`) and `close: true`, unless
+/// `close=0` was asked.
 async fn search(
     ctx: Ctx<SearchesController>,
     State(state): State<AppState>,
@@ -1328,7 +1382,7 @@ async fn search(
             records::PAGE_COLUMNS,
             filter.archive_clause(),
             matches("title", canvas::SEARCHED_BODY),
-            filter.clauses("pages", "Page"),
+            filter.clauses("pages", "Page", "$7"),
             page_rank(on)
         );
         let mut select = sqlx::query(&sql)
@@ -1343,21 +1397,8 @@ async fn search(
         }
         select = select.bind(&days);
         let rows = select.fetch_all(&mut *conn).await?;
-        pages = records::pages(&mut conn, ws.zone, &rows, false).await?;
-        // The body stays out of search results; a line of it around the match goes in.
-        for (page, row) in pages.iter_mut().zip(&rows) {
-            let mut body: Option<String> = row.try_get("body")?;
-            let kind: String = row.try_get("kind")?;
-            let title: String = row.try_get("title")?;
-            if kind == canvas::KIND {
-                body = body.map(|b| canvas::search_text(&b));
-            }
-            if let Some(line) = body.as_deref().and_then(|b| snippet(&title, b, query))
-                && let Some(page) = page.as_object_mut()
-            {
-                page.insert("snippet".into(), json!(line));
-            }
-        }
+        let line = |title: &str, body: &str| snippet(title, body, query);
+        pages = shown_pages(&mut conn, ws.zone, &rows, line).await?;
     }
     let mut found_tasks = Vec::new();
     if can_read(&ctx, Some("tasks")) && filter.wants("tasks", true, true) {
@@ -1367,7 +1408,7 @@ async fn search(
              ORDER BY {}, status IN ('done', 'wont_do'), updated_at DESC LIMIT $3",
             tasks::COLUMNS,
             matches("title", "notes"),
-            filter.clauses("tasks", "Task"),
+            filter.clauses("tasks", "Task", "$7"),
             match_rank("title", "notes")
         );
         let mut select = sqlx::query(&sql)
@@ -1381,22 +1422,8 @@ async fn search(
             select = select.bind(tag);
         }
         let rows = select.fetch_all(&mut *conn).await?;
-        let stored = tasks::rows(&rows)?;
-        found_tasks = tasks::serialize(&mut conn, &ws, &stored)
-            .await?
-            .iter()
-            .map(|t| json!(t))
-            .collect();
-        // A line of the notes around the match, as for notes.
-        for (task, row) in found_tasks.iter_mut().zip(&rows) {
-            let notes: Option<String> = row.try_get("notes")?;
-            let title: String = row.try_get("title")?;
-            if let Some(line) = notes.as_deref().and_then(|n| snippet(&title, n, query))
-                && let Some(task) = task.as_object_mut()
-            {
-                task.insert("snippet".into(), json!(line));
-            }
-        }
+        let line = |title: &str, notes: &str| snippet(title, notes, query);
+        found_tasks = shown_tasks(&mut conn, &ws, &rows, line).await?;
     }
     let mut found_projects = Vec::new();
     if can_read(&ctx, Some("projects")) && filter.wants("projects", false, false) {
@@ -1406,7 +1433,7 @@ async fn search(
             projects::COLUMNS,
             filter.archive_clause(),
             matches("name", projects::SEARCHED_NAMES),
-            filter.clauses("projects", "Project"),
+            filter.clauses("projects", "Project", "$7"),
             match_rank("name", projects::SEARCHED_NAMES)
         ))
         .bind(ws.account_id)
@@ -1429,7 +1456,7 @@ async fn search(
             routines::COLUMNS,
             filter.archive_clause(),
             matches("name", "NULL"),
-            filter.clauses("routines", "Routine"),
+            filter.clauses("routines", "Routine", "$7"),
             match_rank("name", "NULL")
         ))
         .bind(ws.account_id)
@@ -1444,7 +1471,7 @@ async fn search(
     }
     let mut found_events = Vec::new();
     if can_read(&ctx, Some("calendar")) && filter.wants("events", false, false) {
-        let clauses = filter.clauses("calendar_events", "CalendarEvent");
+        let clauses = filter.clauses("calendar_events", "CalendarEvent", "$7");
         found_events = matching_events(&mut conn, &ws, query, &clauses, SEARCH_LIMIT).await?;
         reminders::show_choices(&mut conn, ctx.user.id, &mut found_events).await?;
     }
@@ -1468,7 +1495,7 @@ async fn search(
     if ctx.session.app() && !params::blank(query) && filter.wants("messages", false, false) {
         found_messages = matching_messages(&mut conn, &ws, query, filter.days).await?;
     }
-    Ok(Json(json!({
+    let mut answer = json!({
         "query": query,
         "pages": pages,
         "tasks": found_tasks,
@@ -1477,7 +1504,20 @@ async fn search(
         "events": found_events,
         "records": found_records,
         "messages": found_messages,
-    })))
+    });
+    let found = |section: &Value| section.as_array().is_some_and(|rows| !rows.is_empty());
+    if params.text("close") != "0"
+        && let Some(answer) = answer.as_object_mut()
+        && !answer.values().any(found)
+    {
+        drop(conn);
+        let close = close::look(&ctx, &state, query, &filter).await?;
+        if !close.is_empty() {
+            answer.extend(close);
+            answer.insert("close".into(), json!(true));
+        }
+    }
+    Ok(Json(answer))
 }
 
 /// `GET /report`: the figures for the week holding `date` (`WeeklyReport`).

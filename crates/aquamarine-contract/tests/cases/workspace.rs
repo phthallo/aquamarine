@@ -1303,7 +1303,8 @@ fn search_order(env: &Env) -> Outcome {
 
 /// Records that hold every word of the query apart are found, after those
 /// that hold the whole query and before those that hold another form of a
-/// word. The app's search_order.test.ts checks the same tables on the device.
+/// word. When none does, those that come close are, best first, and the answer
+/// says so. The app's search_order.test.ts checks the same tables on the device.
 fn search_words(env: &Env) -> Outcome {
     let tables: Vec<Value> =
         serde_json::from_str(include_str!("search_order.json")).map_err(|e| e.to_string())?;
@@ -1353,6 +1354,9 @@ fn search_table(env: &Env, table: &Value) -> Outcome {
     for query in rows("queries") {
         let query = query.as_str().unwrap_or_default().replace(' ', "%20");
         let resp = ws.get(&format!("/search?q={query}"))?;
+        if *resp.at("/close") != table["close"] {
+            return Err(format!("q={query} close: {}", resp.at("/close")));
+        }
         for (section, key, want) in [
             ("/pages", "title", &all),
             ("/tasks", "title", &all),
@@ -1546,6 +1550,17 @@ fn search_scoped(env: &Env) -> Outcome {
     {
         return Err(format!("calendar and people token: {}", resp.at("")));
     }
+    // Nor does it learn that something there comes close.
+    let token = ws.scoped(&["read:notes", "read:extensions:recipes"])?;
+    let account = ws.account();
+    let close = "/search?q=gardening%20hose";
+    let resp = env.call("GET", close, Some(&token), Some(&account), Body::None)?;
+    resp.same(
+        "",
+        json!({ "query": "gardening hose", "pages": [], "tasks": [], "projects": [],
+            "routines": [], "events": [], "records": [], "messages": [] }),
+    )?;
+    ws.get(close)?.same("/close", json!(true))?;
     // Another extension's scope does not reach People's records.
     let resp = search(&["read:tasks", "read:extensions:recipes"])?;
     resp.status(200)?;
