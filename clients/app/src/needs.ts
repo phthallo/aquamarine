@@ -500,8 +500,7 @@ interface List { shown: () => boolean; decided: (key: string) => Decided }
 export const lists = new Set<List>();
 export const listShown = () => [...lists].find((l) => l.shown());
 
-// A title can hold a record's name in quotes.
-export const quoteTitle = (title: string) => `“${title.replaceAll("“", "‘").replaceAll("”", "’")}”`;
+export { quoteTitle } from "./format";
 
 // "99+" past 99; empty at 0, which shows nothing.
 export function countLabel(n: number) {
