@@ -272,14 +272,18 @@ export function timesOf(text: string, p: Span & { time: string | null; end?: str
   return [written, { time: other(p.time), end: written.end && other(written.end) }];
 }
 
-const EVENING = /\b(?:dinner|supper|drinks|concert|gig|tonight|evening|night)\b/i;
+const IN_EVENING = "(?:dinner|supper|drinks|concert|gig)";
+const EVENING = new RegExp(String.raw`\b(?:${IN_EVENING}|tonight|evening|night)\b`, "i");
+// Getting something for an evening isn't the evening: "book concert tickets",
+// "collect the suit for the gig", "buy drinks". A table is booked for its time.
+const GETS = new RegExp(String.raw`\b(?:buy|book|order|collect|pick\s+up|fetch|grab|get|print|reserve)\s+(?:[^;]*?\b${IN_EVENING}\s+(?:tickets?|tix|seats?|pass(?:es)?|food|ingredients|snacks|clothes|dress|outfit|suit|shoes|stuff|things|presents?|gifts?)\b|(?<!\bget\s+)(?!(?:an?\s+|the\s+|our\s+)?(?:table|restaurant|room|place|somewhere)\b)[^;]+?\sfor\s+(?:\p{L}+\s+){0,2}${IN_EVENING}\b|(?<=\b(?:buy|collect|pick\s+up)\s+)(?:\p{L}+\s+)?drinks\b)`, "iu");
 
 // The time to fill in for `p`, whose clause is `words`: "dinner at 8" is in
-// the evening, and "2-3:30" in the afternoon.
+// the evening.
 export function likelyTime(text: string, p: Span & { time: string | null; end?: string | null }, words: string) {
   const [written, other] = timesOf(text, p);
-  const small = written.time >= "01:00" && written.time < "07:00";
-  return other && (small || (written.time < "12:00" && EVENING.test(words))) ? other : written;
+  const evening = () => EVENING.test(words.replace(GETS, ""));
+  return other && written.time < "12:00" && evening() ? other : written;
 }
 
 const EDGE_LAST = /(?:[\s,;:.!?([–—-]|(?<=^|\s)(?:[*_~=]+|["'“‘]))$/;
