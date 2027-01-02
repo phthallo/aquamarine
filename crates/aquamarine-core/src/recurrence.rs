@@ -1182,6 +1182,17 @@ pub(crate) fn repeat_starting(
     starting(line, &repeats(line).collect::<Vec<_>>(), word, to, dated)
 }
 
+/// Whether the weekday that ends at `to` is the first day of a repeat or of a
+/// list of days, for `word` as in `repeat_starting`.
+pub(crate) fn days_starting(line: &str, word: &Range<usize>, to: usize) -> bool {
+    let lists = PATTERNS.joined_days.find_iter(&line[..word.start]);
+    let mut found: Vec<_> = repeats(line)
+        .chain(lists.map(|days| days.range()))
+        .collect();
+    found.sort_by_key(|days| days.end);
+    starting(line, &found, word, to, false).is_some()
+}
+
 /// Which of `repeats`, each the words of a repeat or a list of days, starts
 /// on the day, as for `repeat_starting`.
 fn starting(
