@@ -22,7 +22,7 @@ import { LinkLists, useNoteLinks } from "./note_links";
 import { RecordCard } from "~/ui/record_card";
 import { Segmented } from "~/ui/segmented";
 import { IconButton } from "~/ui/icon-button";
-import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
+import { WidgetBody, WidgetEmpty, WidgetFailed, WidgetHeading } from "~/ui/widget";
 import { Dialog, DialogContent, DialogTitle, openDialog } from "~/ui/dialog";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "~/ui/dropdown-menu";
 import { useBox } from "~/ui/responsive";
@@ -421,7 +421,7 @@ function GraphMenu(props: MenuProps) {
 // The bar, and the graph or the lists under it, sized to whatever holds it.
 // `head`: a pane's header, whose settings menu then holds the Graph / List
 // switch and the graph's settings.
-function LinksView(props: { store: Store; nav: GraphNav; page: Page; mode: Mode; setMode: (m: Mode) => void; settings: GraphSettings; change: (s: GraphSettings) => void; onOpen?: (() => void) | undefined; onEscape?: (() => void) | undefined; head?: (() => HTMLElement | undefined) | undefined }) {
+function LinksView(props: { store: Store; nav: GraphNav; page: Page; mode: Mode; setMode: (m: Mode) => void; settings: GraphSettings; change: (s: GraphSettings) => void; onOpen?: (() => void) | undefined; onEscape?: (() => void) | undefined; head?: (() => HTMLElement | undefined) | undefined; again?: (() => unknown) | undefined }) {
   const [root, setRoot] = createSignal<HTMLDivElement>();
   const [canvas, setCanvas] = createSignal<HTMLDivElement>();
   const box = useBox(root);
@@ -458,7 +458,7 @@ function LinksView(props: { store: Store; nav: GraphNav; page: Page; mode: Mode;
           </Show>
         </div>
       </Show>
-      <Show when={props.page.body != null} fallback={<WidgetEmpty text="Loading" />}>
+      <Show when={props.page.body != null} fallback={<Show when={props.again} fallback={<WidgetEmpty text="Loading" />}>{(again) => <WidgetFailed text="The note didn't load" retry={again()} />}</Show>}>
         <Show when={hasLinks()} fallback={<WidgetEmpty text={NO_LINKS} />}>
           <div class="lg-room" classList={{ list: props.mode === "list" }} ref={setCanvas}>
             <Show when={drawn()} fallback={<div class="note-links"><LinkLists store={props.store} nav={props.nav} pageId={props.page.id} out={out()} here={here()} more={more()} onOpen={props.onOpen} /></div>}>
@@ -494,7 +494,7 @@ export function openGraph(store: Store, nav: GraphNav, pageId: string) {
   });
 }
 
-export function LinkGraphWidget(props: { store: Store; nav: Nav; page: () => Page | null; config: Widget; tools: { save(): void }; head: () => HTMLElement | undefined }) {
+export function LinkGraphWidget(props: { store: Store; nav: Nav; page: () => Page | null; config: Widget; tools: { save(): void }; head: () => HTMLElement | undefined; again?: (() => unknown) | undefined }) {
   const config = props.config as LinksConfig;
   const [mode, setModeSignal] = createSignal<Mode>(config.mode === "list" ? "list" : "graph");
   const [settings, setSettings] = createSignal(settingsOf(config));
@@ -511,7 +511,7 @@ export function LinkGraphWidget(props: { store: Store; nav: Nav; page: () => Pag
   return (
     <WidgetBody class="links-widget">
       <Show when={!props.page()?.locked && props.page()} fallback={<WidgetEmpty text="No note open" />}>{(p) => (
-        <LinksView store={props.store} nav={props.nav} page={p()} mode={mode()} setMode={setMode} settings={settings()} change={change} head={props.head} />
+        <LinksView store={props.store} nav={props.nav} page={p()} mode={mode()} setMode={setMode} settings={settings()} change={change} head={props.head} again={props.again} />
       )}</Show>
     </WidgetBody>
   );

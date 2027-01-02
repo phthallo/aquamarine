@@ -1,4 +1,5 @@
-import { splitProps, type JSX } from "solid-js";
+import { createSignal, splitProps, type JSX } from "solid-js";
+import { Button } from "./button";
 import { EmptyState } from "./empty-state";
 
 // The frame every pane widget is built from, so widgets share one padding,
@@ -9,6 +10,7 @@ import { EmptyState } from "./empty-state";
 // A tile can be any size from about 150 × 270 px to the whole window, so:
 // - Put WidgetEmpty directly in WidgetBody: it centres in the room left,
 //   unless the body has WidgetHeading sections, where it stays under its heading.
+// - Put WidgetFailed there when the content didn't load.
 // - Only a list of rows scrolls. A board, a grid or a month fits its tile at
 //   every size: its rows and columns share the room (`minmax(0, 1fr)`), and a
 //   small tile shows less in each. The task boards are fitted by `board` in
@@ -35,4 +37,16 @@ export function WidgetHeading(props: { children: JSX.Element }) {
 // fills it when there is one.
 export function WidgetEmpty(props: { text: string; action?: JSX.Element }) {
   return <EmptyState size="line" title={props.text} action={props.action} />;
+}
+
+// What a widget says in place of content that didn't load. It stays, with the
+// focus on its button, until `retry` has brought the content.
+export function WidgetFailed(props: { text: string; retry: () => unknown }) {
+  const [busy, setBusy] = createSignal(false);
+  const again = async () => {
+    if (busy()) return;
+    setBusy(true);
+    try { await props.retry(); } finally { setBusy(false); }
+  };
+  return <WidgetEmpty text={props.text} action={<Button variant="link" size="sm" aria-disabled={busy() || undefined} onClick={() => void again()}>Try again</Button>} />;
 }

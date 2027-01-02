@@ -128,9 +128,14 @@
 /* The smallest tiles, where a name beside the result would keep only a word:
    the result goes under the name, in place of the change. Stop is beside both
    lines of a running row. After "Failed" comes the reason, as far as it fits.
-   360px, and 408px on e-ink. */
+   A name takes two lines before it is cut, and has no facts after it. 360px,
+   and 408px on e-ink. */
 @container pane (width < 24em) {
   .working-widget { --uc-ended-one: var(--uc-ended-two); }
+  .working-widget .uc-work-ended { height: auto; min-height: var(--uc-ended-two); padding-block: 4px; }
+  .working-widget .uc-work-name { height: auto; }
+  .working-widget .uc-work-name > .uc-work-fact { display: none; }
+  .working-widget :is(span.uc-work-title, .uc-work-title > span) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
   .working-widget .uc-work-row { grid-template-columns: 18px minmax(0, 1fr); }
   .working-widget .uc-work { grid-template: auto / 18px minmax(0, 1fr) auto; }
   .working-widget .uc-work-meta { grid-area: 2 / 2; }
