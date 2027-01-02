@@ -190,6 +190,32 @@ describe("study extension", () => {
     expect([task(moved).status, task(finished).status]).toEqual(["inbox", "inbox"]);
   });
 
+  it("follows a task ticked in Lists from the Coming up widget, and leaves a due date that another device saved after the task", async () => {
+    const s = await study();
+    const course = s.add("courses", { name: "Cell biology" });
+    const stamp = (row: object, minutes: number) => Object.assign(row, { updated_at: new Date(Date.now() + minutes * 60_000).toISOString() });
+    const made = (title: string, data: object, task: object) => {
+      const task_id = crypto.randomUUID();
+      const id = s.add("assessments", { course_id: course, title, due: "2099-03-10", task_id, task_due: "2099-03-10", ...data });
+      stamp(s.server.state.records.find((r: any) => r.id === id)!, -5);
+      s.server.state.tasks.push({ id: task_id, title, due_on: "2099-03-10", status: "inbox", position: 1, tags: [], record_refs: [`study/${id}`], ...task });
+      return { id, task: s.server.state.tasks.at(-1)! };
+    };
+    const essay = made("Essay", {}, { status: "done" }), report = made("Report", { due: "2099-03-20", task_due: "2099-03-20" }, {});
+    // This device has the record as it is now, and the task from before it.
+    for (const { task } of [essay, report]) stamp(task, -10);
+    const draw = async () => { await s.host.render("study", "coming-up", { route: "", pageId: null } as never); await new Promise((r) => setTimeout(r, 300)); };
+    await s.store.refresh();
+    await draw();
+    expect([s.data(essay.id).done, s.data(report.id).due]).toEqual([undefined, "2099-03-20"]);
+    s.server.state.tasks = s.server.state.tasks.filter((t: any) => t !== report.task);
+    s.server.state.records = s.server.state.records.filter((r: any) => r.id !== report.id);
+    stamp(essay.task, 0);
+    await s.store.refresh();
+    await draw();
+    await vi.waitFor(() => expect(s.data(essay.id).done).toBe(true));
+  });
+
   it("draws the open tab again once a visit has taken over ticks from Lists, and then stops", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     today("2027-03-01");
