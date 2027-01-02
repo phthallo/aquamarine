@@ -22,6 +22,9 @@ export function EmptyState(props: { title: string; children?: JSX.Element; actio
   );
 }
 
+// Above the rows that come close to a search that nothing matches.
+export const NoExactMatches = () => <EmptyState size="line" title="No exact matches" />;
+
 // What a search or filters that match nothing leave in a list's place, as
 // extensions/ui.js words it too. Pass `onClear` only while no search field is
 // on screen, or no words are in it: the field has its own clear button.

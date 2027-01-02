@@ -13,7 +13,7 @@ import { FAMILIES, UPDATED, anyFilter, familyWords, filterWords, flipped, update
 import { IconButton } from "~/ui/icon-button";
 import { RecordRow } from "~/ui/record-row";
 import { SearchField } from "~/ui/search-field";
-import { NothingMatches } from "~/ui/empty-state";
+import { NoExactMatches, NothingMatches } from "~/ui/empty-state";
 import { Snippet, snippetOf } from "~/ui/snippet";
 import { TaskRow } from "./task_row";
 import { createListSelection, SelectionSlot } from "../views/selection";
@@ -74,6 +74,8 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
   const [results, setResults] = createSignal<SearchResults | null>(null);
   const [error, setError] = createSignal("");
   const [searching, setSearching] = createSignal(false);
+  // Nothing matches, and what comes close is still looked for.
+  const [looking, setLooking] = createSignal(false);
   const [answer, setAnswer] = createSignal<Answer | null>(null);
   const [people, setPeople] = createSignal<LinkedPerson[]>([]);
   const [asking, setAsking] = createSignal(false);
@@ -122,9 +124,26 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
   // Runs again whichever of search and ask failed last.
   let retry = () => {};
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // The close matches of the words before stay until those of these are known.
+  async function look(none: SearchResults, q: string, f: SearchFilters, current: () => boolean) {
+    setLooking(true);
+    if (!results()?.close) setResults(none);
+    const close = await import("../close_matches").then((m) => m.closeMatches(props.store, q, f, current, onDevice)).catch(() => null);
+    const shown = close && await oneForSaved(props.store, close);
+    if (!current()) return;
+    setResults(shown ?? none);
+    setLooking(false);
+  }
+  const take = (next: SearchResults, q: string, f: SearchFilters, current: () => boolean) => {
+    setError("");
+    if (total(next) || !q.trim()) setResults(next);
+    else void look(next, q, f, current);
+  };
   createEffect(on([query, filters], ([q, f]) => {
     clearTimeout(timer);
     const mine = ++generation;
+    const current = () => mine === generation;
+    setLooking(false);
     entered = "";
     askedAgain = false;
     failed = "";
@@ -135,14 +154,14 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
     timer = setTimeout(async () => {
       try {
         const next = await oneForSaved(props.store, await props.store.search(q.trim(), f));
-        if (mine === generation) { setResults(next); setError(""); }
+        if (current()) take(next, q, f, current);
       } catch (e) {
         if (mine !== generation) return;
         // The records on this device answer while the server is unreachable.
         if (e instanceof ApiError && e.unreachable) {
           await import("../saved_offline").then((m) => m.openTexts(props.store)).catch(() => {});
           const next = await oneForSaved(props.store, props.store.localSearch(q, f));
-          if (mine === generation) { onDevice = true; setResults(next); setError(""); }
+          if (current()) { onDevice = true; take(next, q, f, current); }
         } else { setResults(null); retry = () => setFilters((x) => ({ ...x })); setError(errorText(e)); entered = ""; }
       } finally {
         if (mine === generation) {
@@ -220,10 +239,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
     props.nav.page(props.store.createPage(title, title === q ? "" : `${q}\n`).id);
   }
 
-  const total = () => {
-    const r = results();
-    return r ? r.pages.length + r.tasks.length + r.projects.length + r.routines.length + r.events.length + r.records.length + (r.messages?.length ?? 0) : 0;
-  };
+  const total = (r: SearchResults) => r.pages.length + r.tasks.length + r.projects.length + r.routines.length + r.events.length + r.records.length + (r.messages?.length ?? 0);
   // The records found, a section per collection, in the order found.
   const recordGroups = () => {
     const groups = new Map<string, SearchRecord[]>();
@@ -254,7 +270,7 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
     if (searching()) { entered = held ? entered || "held" : "pressed"; return; }
     const r = results();
     if (!r) return;
-    if (total() === 0) {
+    if (r.close || total(r) === 0) {
       // Also the repeats of an Enter pressed elsewhere, such as in the palette.
       if (!held && !onDevice && canAsk() && !store().offline && !asking() && !answer()) ask(typed);
       return;
@@ -354,7 +370,8 @@ export function Search(props: { store: Store; nav: Nav; initial?: string | undef
         return (
           // A result opened from here makes its query one of the recent searches.
           <div class="search-results" ref={selection.attach} onClick={() => noteSearched(props.store, r().query)}>
-            <Show when={total() === 0 && !searching() && !answer()}><NothingMatches words={r().query} filters={anyFilter(filters())} /></Show>
+            <Show when={r().close}><NoExactMatches /></Show>
+            <Show when={total(r()) === 0 && !searching() && !looking() && !answer()}><NothingMatches words={r().query} filters={anyFilter(filters())} /></Show>
             <Show when={r().pages.length}>
               <section class="section">
                 <h2>Notes <span class="count">{r().pages.length}</span></h2>
