@@ -86,6 +86,7 @@ fn columns() -> String {
           ORDER BY t.status IN ('done', 'wont_do'), t.created_at, t.id LIMIT 1) AS task_id, {} AS moves, s.name AS server_name, s.preset AS server_preset, \
          s.url AS server_url, (SELECT w.name FROM ai_runs r \
          JOIN workflows w ON w.id = r.workflow_id WHERE r.id = a.ai_run_id) AS workflow_name, \
+         (SELECT r.workflow_id FROM ai_runs r WHERE r.id = a.ai_run_id) AS workflow_id, \
          (SELECT r.prompt FROM ai_runs r WHERE r.id = a.ai_run_id AND r.context ? '{}') AS booking, \
          COALESCE((SELECT w.suggest_only FROM ai_runs r JOIN workflows w ON w.id = r.workflow_id \
           WHERE r.id = a.ai_run_id), false) AS suggest_only, \
@@ -156,6 +157,7 @@ pub(super) struct Action {
     send_started_at: Option<NaiveDateTime>,
     /// The workflow whose run made the change.
     pub(super) workflow_name: Option<String>,
+    workflow_id: Option<Uuid>,
     /// A booking request's run: its title, "Booking request from <name>".
     booking: Option<String>,
     /// Its workflow is on Suggest, so it shows only where it applies.
@@ -337,6 +339,7 @@ impl Action {
         }
         if let Some(name) = &self.workflow_name {
             out["workflow_name"] = json!(name);
+            out["workflow_id"] = json!(self.workflow_id.map(|id| id.to_string()));
         }
         if let Some(source) = &self.source {
             out["source"] = json!(source.0);

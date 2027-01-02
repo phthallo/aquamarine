@@ -12,6 +12,8 @@ The proposed changes show with AI off too: a workflow tool step and a task agent
 
 Nothing here decides by itself. A card with no answer stays, and the count stays with it.
 
+<a id="one-place"></a>**The one place to answer.** Where a set of changes has a card here, the [bell](../shell/notifications.md), ["Working now"](working-now.md), the [list of workflows, a workflow's runs and the "Runs" tab](../workflows.md) show neither how many changes wait nor buttons for them. They say "In Needs you" with the card's title, such as "Add 3 tasks". A press opens this page at that card, with the focus on it, and Back returns to the screen before. A system notification about the changes does the same. A workflow with several cards names each, and the newest opens. The server is asked first, for at most a second, whether the set still waits: one that was answered on another device goes from here too, and the press opens its run instead. Offline this device goes by what it holds. Changes without a card keep their number and their buttons where they are: those of a workflow on Suggest, those the Reviewer held back, and a card put off with "Tomorrow" until it is back.
+
 <a id="order"></a>**The order.** The page, the cards beside the timeline and the "Needs you" widget have one order, by fixed rules:
 
 1. booking requests, the one that ends first at the top;

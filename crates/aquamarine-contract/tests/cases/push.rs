@@ -398,7 +398,7 @@ fn decided(env: &Env) -> Outcome {
     device.subscribe(&kim)?;
     let garden = asking(&kim, "Garden")?;
     let ids = proposes(&kim, &garden, &["Water", "Weed"])?;
-    let once = ["Garden has 2 changes to review"];
+    let once = ["Garden in Needs you"];
     expect_titles(&device.messages(&kim)?, &once)?;
     decide(&kim, &garden, &ids[..1], "accept")?;
     quiet(&kim, true)?;

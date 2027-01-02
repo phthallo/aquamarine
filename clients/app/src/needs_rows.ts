@@ -5,7 +5,7 @@ import type { Store } from "./store";
 import type { AiAction, CalendarEvent } from "./types";
 import { accessTitle } from "./access_words";
 import { askText } from "./browser_task";
-import { ownAsk } from "./own_changes";
+import { ownAsk, ownTitle } from "./own_changes";
 import { askedLine } from "./screens/ai_args";
 import { waitingWords } from "./screens/entry_rows";
 import { hostFor } from "./extensions/hosts";
@@ -93,6 +93,11 @@ export function setWords(store: Store, set: AiAction[], before?: CalendarEvent) 
   const asks = !first || first.reply || first.burst_id || first.booking || first.memory || first.remote && !first.summary.includes("“") || askedLine(first) || ownAsk(first) || isOffer(first) || set.some(isTalk) || ["workflows_tune", "notes_add_results"].includes(first.tool);
   return asks ? undefined : waitingWords(store, first, { before });
 }
+
+// The title of a set's card, which every other place calls the card by. A set
+// of one is called by its record. `before`: as the event is now.
+export const cardTitle = (store: Store, set: AiAction[], before?: CalendarEvent) =>
+  (set.length === 1 && !set[0]!.burst_id && (ownTitle(set[0]!) || setWords(store, set, before)?.name)) || setLabel(store, set);
 
 // The row of a set: the first record's name, and how many changes wait.
 function setRow(store: Store, set: AiAction[], why: string): NeedRow {

@@ -8,6 +8,8 @@ import { isClosed } from "../task_status";
 import { dayOf } from "../zone";
 import { isOffer } from "../ai_session";
 import { laterDismissed } from "../later_dismissed";
+import { asksInNeeds } from "../needs_keys";
+import type { Store } from "../store";
 
 export abstract class StoreViews extends StoreState {
   // Views ------------------------------------------------------------------
@@ -46,8 +48,12 @@ export abstract class StoreViews extends StoreState {
     const hidden = laterDismissed();
     return this.ai.proposals.filter((a) => isOffer(a) && !a.review?.held && !hidden.has(a.id));
   }
-  // The bell's count: the unread rows that need the person, and the offers.
-  get attentionCount() { return new Set(this.notificationList.filter((n) => needsAttention(n)).map(notificationRow)).size + this.openOffers.length; }
+  // The bell's count: the unread rows that need the person, and the offers,
+  // without those that the count of Needs you has.
+  get attentionCount() {
+    const counted = (id: string) => { const a = this.ai.actions.get(id); return a?.status === "proposed" && asksInNeeds(this as unknown as Store, a); };
+    return new Set(this.notificationList.filter((n) => needsAttention(n) && !n.change_ids?.some(counted)).map(notificationRow)).size + this.openOffers.filter((a) => !counted(a.id)).length;
+  }
   // Notes only; folders and sections are in `pageTree`.
   get pageList() { return [...this.pages.values()].filter((p) => !p.archived_at && isNote(p)).sort(byRecent); }
   // pageList with canvases, for lists that only open what they show.

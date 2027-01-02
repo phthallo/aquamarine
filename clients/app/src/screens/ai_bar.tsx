@@ -163,8 +163,9 @@ function argsHeading(action: AiAction) {
 // shown in place of the prompt, for a run nobody typed a prompt for.
 // `detail`: a line after the reply, such as whose access a limited run had.
 // `bare`: no heading and no "Stopped", for a run whose row already says both.
-// `retry`, `edit` and `workflow` as in `RunFailure`.
-export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => void; store: Store; when?: string; detail?: JSX.Element; bare?: boolean; retry?: (() => void) | undefined; edit?: (() => void) | undefined; workflow?: string }) {
+// `retry`, `edit` and `workflow` as in `RunFailure`. `first`: the rows before
+// those of the changes.
+export function AiRunView(props: { first?: (() => JSX.Element) | undefined; run: AiRun; onUndo?: (action: AiAction) => void; store: Store; when?: string; detail?: JSX.Element; bare?: boolean; retry?: (() => void) | undefined; edit?: (() => void) | undefined; workflow?: string }) {
   const store = useStore(props.store);
   const session = !props.onUndo ? store : undefined;
   const [el, setEl] = createSignal<HTMLElement>();
@@ -193,8 +194,9 @@ export function AiRunView(props: { run: AiRun; onUndo?: (action: AiAction) => vo
       {props.detail}
       <Show when={props.run.status === "failed"}><RunFailure run={props.run} store={props.store} retry={props.retry} edit={props.edit} workflow={props.workflow} /></Show>
       <Show when={props.run.status === "cancelled" && !props.bare}><p class="muted">Stopped</p></Show>
-      <Show when={props.run.actions.length}>
+      <Show when={props.run.actions.length || props.first}>
         <ResultList>
+          {props.first?.()}
           <For each={props.run.actions}>{(given) => {
             // One undone in another place is so here too.
             const action = () => { const now = store().ai.latest(given); return session || now.status === "undone" ? now : given; };

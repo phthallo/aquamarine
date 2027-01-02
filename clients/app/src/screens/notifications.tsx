@@ -20,7 +20,9 @@ import { setLevel } from "../workflow_levels";
 import { fetchActivity, named, type Receipt, statusWords, undoPlan, verbLine, type WriterKind, writerLabel } from "../activity";
 import { TOOL_OFFER, type BulkVerb } from "../ai_session";
 import { fmtRelative } from "../format";
-import { type ChangeLine, changeLines, type ExtensionUpdate, extensionUpdates, joined, newestFirst, type NoticeGroup, noticeGroups, offerWords, reviewDetail, withReceipt, type Words, wordsOf } from "../notification_rows";
+import { type ChangeLine, changeLines, type ExtensionUpdate, extensionUpdates, joined, newestFirst, type NoticeGroup, noticeGroups, offerWords, reviewDetail, reviewWords, withReceipt, type Words, wordsOf } from "../notification_rows";
+import { cardSets, openSet } from "../needs";
+import { cardTitle } from "../needs_rows";
 import { dayOf } from "../zone";
 import { confirmLeave } from "./confirm";
 import { LoadState } from "./load_state";
@@ -69,6 +71,10 @@ export async function followClicked(store: Store, nav: Go, path: string) {
     if (store.accountId !== account) return;
     if (!store.tasks.has(task) && (store.offline || store.error)) return nav.go("tasks");
   }
+  // Only a review's path names a workflow and no run.
+  const workflow = /\/settings\/ai\?workflow=([^&]+)$/.exec(path)?.[1];
+  const sets = () => cardSets(store, (a) => !!workflow && a.workflow_id === workflow);
+  if (workflow) return openSet(store, sets, () => nav.go("today"), () => void follow(nav, path));
   follow(nav, path);
 }
 
@@ -254,10 +260,14 @@ function NotificationRow(props: { store: Store; nav: Go; group: NoticeGroup; dev
   const read = () => {
     for (const x of props.group.all) if (!x.read_at) attempt(() => props.store.markNotification(x.id));
   };
+  // The cards in Needs you that have the changes of a review.
+  const setsIn = (store: Store) => { const ids = n().kind === "workflow_review" && n().change_ids; return ids ? cardSets(store, (a) => ids.includes(a.id)) : []; };
+  const sets = createMemo(() => setsIn(store()));
   const open = () => {
     const { path } = n();
     read();
-    follow(props.nav, path);
+    if (!sets().length) return void follow(props.nav, path);
+    void openSet(props.store, () => setsIn(props.store), () => props.nav.go("today"), (run) => void follow(props.nav, run ? `${path}&run=${run}` : path));
   };
   const markRead = () => {
     settle(row);
@@ -315,11 +325,12 @@ function NotificationRow(props: { store: Store; nav: Go; group: NoticeGroup; dev
   const words = createMemo((): Words => {
     const l = limited(n());
     const name = l && workflowName(n(), l);
-    return name ? { source: "workflow", name, result: l.ran ? "Limited access" : "Didn't run" } : wordsOf(n());
+    return name ? { source: "workflow", name, result: l.ran ? "Limited access" : "Didn't run" } : n().kind === "workflow_review" ? reviewWords(n(), sets().length > 0) : wordsOf(n());
   });
   const detail = () => {
     const l = limited(n());
     if (l) return limitedBody(n(), l, props.devices);
+    if (sets().length) return sets().map((set) => cardTitle(store(), set)).join(", ");
     if (n().kind === "workflow_review") return reviewDetail(n(), store().ai.proposals);
     if (n().kind === "digest" || n().kind.startsWith("workflow_")) return joined(n().body);
     return store().noticeBody(n()) ?? "";

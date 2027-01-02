@@ -1,5 +1,6 @@
 // Every run of the member's workflows, newest first, each with the one
-// thing to do about it: Stop, Review, Try again, Edit workflow or Undo.
+// thing to do about it: Stop, Open its card in Needs you, Review, Try again,
+// Undo or Edit workflow.
 import { batch, createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import type { Store } from "../../store";
 import type { AiRun, Workflow } from "../../types";
@@ -9,12 +10,14 @@ import { attempt, notice, partly } from "../../notify";
 import { asSentence, causeOf, mayRetry, needsEdit, runState } from "../../run_result";
 import { startWorkflowRun } from "../../device_workflows";
 import { noticeWhenDone } from "../../background_notices";
+import { openNeeds, openSet, runSets } from "../../needs";
+import { cardTitle } from "../../needs_rows";
 import { Button } from "~/ui/button";
 import { EmptyState, NothingMatches } from "~/ui/empty-state";
 import { MoreButton } from "~/ui/more-list";
 import { LoadState } from "../load_state";
 import { choiceField, FilterRow } from "~/ui/filter-row";
-import { SearchBox, shortWhen, Table } from "./shared";
+import { capital, SearchBox, shortWhen, Table } from "./shared";
 
 // The server sends 30 at a time.
 const PAGE = 30;
@@ -97,11 +100,12 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
     const { text, result, also } = runState(store(), r);
     if (r.status !== "failed" || !r.error) return [text];
     const cause = causeOf(r.error);
-    return also ? [`${result}: ${asSentence(cause)}`, also] : [`${result}: ${cause}`];
+    return also ? [`${result}: ${asSentence(cause)}`, capital(also)] : [`${result}: ${cause}`];
   };
   const summary = (r: AiRun) => parts(r).join(" ");
-  // The first line of the reply of a run that changed nothing.
-  const said = (r: AiRun) => (runState(store(), r).text === "No changes" && r.reply ? proseDates(r.reply.replace(/[#*_`>]/g, "").trim().split("\n")[0]!) : "");
+  const sets = (r: AiRun) => runSets(store(), r);
+  // The card in Needs you, or the first line of the reply of a run that changed nothing.
+  const said = (r: AiRun) => (r.status !== "failed" && sets(r).length ? sets(r).map((set) => cardTitle(store(), set)).join(", ") : runState(store(), r).text === "No changes" && r.reply ? proseDates(r.reply.replace(/[#*_`>]/g, "").trim().split("\n")[0]!) : "");
 
   async function act(r: AiRun, run: () => Promise<unknown>) {
     setBusy(r.id);
@@ -124,9 +128,13 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
     void noticeWhenDone(props.store, w, id);
   });
 
+  const openRun = (r: AiRun) => { if (r.workflow) props.onOpen(r.workflow.id, r.id); };
+  const openCard = (r: AiRun) => openSet(props.store, () => runSets(props.store, r), openNeeds, () => { void refresh(); openRun(r); });
+
   const action = (r: AiRun) => {
     const w = props.workflows.find((x) => x.id === r.workflow?.id);
     if (r.status === "running") return { label: "Stop", run: () => act(r, () => props.store.api.cancelAiRun(r.id)) };
+    if (sets(r).length) return { label: "Open", run: () => openCard(r) };
     if (w && r.actions.some((a) => { const now = store().ai.latest(a); return now.status === "proposed" && !now.auto_apply; })) return { label: "Review", run: () => props.onOpen(w.id, r.id) };
     if (w && mayRetry(r, r.actions.map((a) => store().ai.latest(a)))) return { label: "Try again", run: () => retry(r, w) };
     if (undoable(r).length) return { label: "Undo", run: () => undo(r) };
@@ -150,8 +158,9 @@ export function RunsTab(props: { store: Store; workflows: Workflow[]; onOpen: (w
             </tr></thead>
             <tbody>
               <For each={runs()}>{(r) => {
-                // Every press on a row opens the workflow at that run.
-                const open = () => { if (r.workflow) props.onOpen(r.workflow.id, r.id); };
+                // Every press on a row opens the card that has its changes, or
+                // the workflow at a run that has none, failed or asks.
+                const open = () => (sets(r).length && r.status !== "failed" && !r.asks ? void openCard(r) : openRun(r));
                 const failed = () => runState(store(), r).tone === "error";
                 const outcome = (oneLine?: boolean) => (
                   <Show when={failed()} fallback={<>{summary(r)}<Show when={said(r)}>{(text) => <>. <span class="workflows-said">{text()}</span></>}</Show></>}>

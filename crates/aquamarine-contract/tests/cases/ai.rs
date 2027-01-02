@@ -12483,7 +12483,7 @@ fn workflow_run_now(env: &Env) -> Outcome {
                 review.len()
             ));
         };
-        if review["title"] != json!("Garden has 1 change to review")
+        if review["title"] != json!("Garden in Needs you")
             || review["path"] != json!(format!("/{}/settings/ai?workflow={asks}", ws.account()))
         {
             return Err(format!("the review notification: {review}"));
@@ -12555,7 +12555,7 @@ fn workflow_run_now(env: &Env) -> Outcome {
         let review = notified(&ws, &ws.token, "workflow_review")?;
         if !review
             .iter()
-            .any(|n| n["title"] == json!("Weather has 1 change to review"))
+            .any(|n| n["title"] == json!("Weather in Needs you"))
         {
             return Err(format!("the review notifications: {review:?}"));
         }
