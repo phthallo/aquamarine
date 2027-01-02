@@ -73,7 +73,7 @@ The card shows the reply, or the error of a failed task, then "Add to canvas" an
 
 ## Where else a task shows
 
-**Working now** lists a task from its start until it ends, with "finding sites", "ready to open", "2 of 4 sites", "needs you" or "paused", and the site at work with its last step. The title opens the task in a sheet beside the screen, with the same content as the card. "Start again" is there only while the app still has the answer that suggested the task, on the device that started it. The sheet then shows the new task.
+**Working now** lists a task from its start until it ends, with "finding sites", "ready to open", "2 of 4 sites", "needs you" or "paused", and the site at work with its last step. The title opens the task in a sheet beside the screen, with the same content as the card. A failed task is also under "Recently finished", and its row opens the same sheet. A task that could be started again has one button there. On the device that started it, "Open in AI chat" opens the conversation that suggested the task, with the card and its "Start again" in view. Another device does not know that conversation, so there, and when the conversation was deleted, the button is "Start again". It makes a new task from this one's request and sites, whose results go on a new canvas, and the sheet then shows it. A phone that did not start the task has no button, as a task starts from a computer.
 
 **Needs you** has a card for a task that waits for an approval or an answer. "Open task" opens the same sheet. The results of an ended task wait there too until they are added or discarded, with the same two buttons above them.
 
