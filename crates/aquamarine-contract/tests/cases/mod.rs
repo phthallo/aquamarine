@@ -59,6 +59,7 @@ mod notes_agents;
 mod notifications;
 mod old_instructions;
 mod pages;
+mod past_failures;
 mod people_pages;
 mod presence;
 mod projects;
@@ -216,6 +217,7 @@ pub fn all() -> Vec<Case> {
         whats_new::CASES,
         interrupted_runs::CASES,
         retries::CASES,
+        past_failures::CASES,
         scenarios::CASES,
     ]
     .into_iter()

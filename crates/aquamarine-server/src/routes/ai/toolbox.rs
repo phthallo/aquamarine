@@ -1320,6 +1320,17 @@ impl Toolbox {
         Ok(listing)
     }
 
+    /// Whether the run has a tool that reads the records of an extension's
+    /// `collection`.
+    pub(super) fn reads_collection(&self, extension: &str, collection: &str) -> bool {
+        self.tools.iter().any(|tool| {
+            let declared = tool.extension.as_ref().filter(|_| !tool.write);
+            declared.is_some_and(|declared| {
+                declared.install.extension_id == extension && declared.collection() == collection
+            })
+        })
+    }
+
     /// Whether the run may read what `scope` covers: everything, unless it
     /// is limited to an extension's scopes, which always reach the
     /// extension's own records, or to those of a client that sent it input.
@@ -2716,7 +2727,7 @@ pub(super) async fn search_web(
 }
 
 /// What a `web_fetch` of a page that the person didn't link answers.
-const LINKS_ONLY: &str = "Only the links in the user's own messages can be opened.";
+pub(super) const LINKS_ONLY: &str = "Only the links in the user's own messages can be opened.";
 
 /// A page's text, already cut to `RESULT_LIMIT` with a note, and what the
 /// server says that it leaves out.

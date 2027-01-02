@@ -87,7 +87,7 @@ pub(super) fn answer(
 
 impl Problem {
     /// By its words only: a number can be any count or place in a text.
-    fn known(text: &str) -> Option<Self> {
+    pub(super) fn known(text: &str) -> Option<Self> {
         static LIMIT: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"(?i)resource_exhausted|quota|rate.?limit|(too many|no more) requests")
                 .unwrap()

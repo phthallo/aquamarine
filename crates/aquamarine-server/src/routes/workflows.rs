@@ -5880,6 +5880,10 @@ async fn upkeep(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
     let done = workflow_tries::forget_old(conn).await;
     settle(conn, "forget_old_tries", done.map_err(|e| e.to_string())).await?;
     savepoint(conn).await?;
+    let done = super::ai::past_failures::forget_old(conn).await;
+    let done = done.map_err(|e| e.to_string());
+    settle(conn, "forget_old_failures", done).await?;
+    savepoint(conn).await?;
     let done = notify_waiting(conn).await;
     settle(conn, "notify_waiting", done.map_err(|e| e.to_string())).await?;
     savepoint(conn).await?;

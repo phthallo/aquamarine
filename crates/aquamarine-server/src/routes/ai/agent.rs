@@ -60,9 +60,9 @@ use super::written::{Entries, Written};
 use super::{
     actions, ask, changes_since, corrections, drawing, executor, existing_records, extension_tools,
     filing_places, first_names, fixed_step, left_off, mail, meeting_notes, member_memory,
-    member_rules, near_tasks, own_collections, own_style, pictures, relied, same_section, servers,
-    service_jobs, settled, sheet, sign_in_offer, step, unable, whats_new, which_person,
-    workflow_draft, workspace,
+    member_rules, near_tasks, own_collections, own_style, past_failures, pictures, relied,
+    same_section, servers, service_jobs, settled, sheet, sign_in_offer, step, unable, whats_new,
+    which_person, workflow_draft, workspace,
 };
 use crate::ai_hours::Hours;
 use crate::auth::Account;
@@ -337,7 +337,7 @@ pub(crate) async fn forget_sealed_text(
          WHERE id = $1 AND status <> 'running' AND context ?| $2",
     )
     .bind(run)
-    .bind([near_tasks::KEY, own_style::KEY])
+    .bind([near_tasks::KEY, own_style::KEY, past_failures::CALLS])
     .execute(&mut *conn)
     .await?;
     let context: Option<Value> = sqlx::query_scalar("SELECT context FROM ai_runs WHERE id = $1")
@@ -666,6 +666,17 @@ fn result(id: &Value, content: impl Into<String>, error: bool) -> Value {
     json!({ "id": id, "content": content.into(), "error": error })
 }
 
+/// The [`result`] of a call that was not made, because of what the run may do
+/// or so that the model looks at it once more. It is no failure of the call
+/// ([`past_failures`]).
+fn not_made(id: &Value, content: impl Into<String>) -> Value {
+    let mut told = result(id, content, true);
+    told[NOT_MADE] = json!(true);
+    told
+}
+
+const NOT_MADE: &str = "not_made";
+
 /// The [`result`] of a call that changed nothing because of `record`, named
 /// in a field of its own for [`relied`], here and in a reply: the sentences
 /// can quote a record's name, which anyone may have written.
@@ -822,12 +833,19 @@ async fn perform(pool: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
             let tool = step.tool.clone();
             at.tool = failure::name(&tool);
             let by = (run.id, run.user_id, run.account_id);
-            match boxed(|| fixed_step::run(pool, by, step)).await {
+            let (arguments, saves) = (step.arguments.clone(), step.saves);
+            let done = boxed(|| fixed_step::run(pool, by, step)).await;
+            if let Ok(Err(failed)) = &done {
+                boxed(|| blame(pool, run.user_id, &tool, failed, &mut at)).await;
+            }
+            if let Ok(done) = &done {
+                let (call, how) = ((tool.as_str(), &arguments), (saves, at.cause));
+                let context = &run.context;
+                boxed(|| past_failures::stepped(pool, by, context, call, done, how)).await;
+            }
+            match done {
                 Ok(Ok(reply)) => Ok((reply, None)),
-                Ok(Err(failed)) => {
-                    boxed(|| blame(pool, run.user_id, &tool, &failed, &mut at)).await;
-                    Err(Stop::Provider(failed.message))
-                }
+                Ok(Err(failed)) => Err(Stop::Provider(failed.message)),
                 Err(error) => {
                     let error = error.body();
                     tracing::error!(%id, %error, "a workflow's fixed step could not be run");
@@ -978,13 +996,22 @@ async fn run_steps(
                 let filled = workflow_steps::uses_output_since(arguments, 1);
                 let arguments = workflow_steps::fill(arguments, &outputs);
                 let saves = saves || notifies_now(&run.context, tool);
+                let sent = arguments.clone();
                 let mut step =
                     fixed_step::Step::new(tool.clone(), arguments, saves, servers.clone(), rules);
                 step.filled = filled;
-                match boxed(|| fixed_step::run(pool, by, step)).await {
+                let done = boxed(|| fixed_step::run(pool, by, step)).await;
+                if let Ok(Err(stopped)) = &done {
+                    boxed(|| blame(pool, run.user_id, tool, stopped, at)).await;
+                }
+                if let Ok(done) = &done {
+                    let (call, how) = ((tool.as_str(), &sent), (saves, at.cause));
+                    let context = &run.context;
+                    boxed(|| past_failures::stepped(pool, by, context, call, done, how)).await;
+                }
+                match done {
                     Ok(Ok(reply)) => reply,
                     Ok(Err(stopped)) => {
-                        boxed(|| blame(pool, run.user_id, tool, &stopped, at)).await;
                         return Err(Stop::Provider(failed(&outputs, &stopped.message)));
                     }
                     Err(error) => {
@@ -1268,6 +1295,7 @@ async fn end(
     let answered = settled::named_in(&shown);
     // One transaction, so a poll never sees the run finished with its prompt.
     let mut tx = pool.begin().await?;
+    let calls = past_failures::of_run(&mut tx, id).await?;
     let left_out: Option<i32> =
         sqlx::query_scalar("SELECT jsonb_array_length(context -> $2) FROM ai_runs WHERE id = $1")
             .bind(id)
@@ -1321,6 +1349,9 @@ async fn end(
     } else {
         None
     };
+    if finished {
+        past_failures::ended(&mut tx, id, calls).await?;
+    }
     tx.commit().await?;
     if let Some(followed) = followed {
         followed.go(pool).await;
@@ -2729,6 +2760,21 @@ impl Calls<'_> {
                 };
                 let mut answer =
                     handle(pool, ws, run, &self.tools, &mut self.seen, call, now).await?;
+                let skipped = answer.as_object_mut().and_then(|a| a.remove(NOT_MADE));
+                if skipped.is_none()
+                    && run.workflow_id.is_some()
+                    && let Some(tool) = self.tools.find(&call.name)
+                {
+                    let told = answer["content"].as_str().unwrap_or_default();
+                    past_failures::answered(
+                        &mut *pool.acquire().await?,
+                        (run.id, &run.context),
+                        (tool, &call.input),
+                        (told, answer["error"] == json!(true)),
+                        saves,
+                    )
+                    .await?;
+                }
                 if let Some(more) = self.seen.asks_for_reply.take()
                     && answer["error"] == json!(false)
                     && let Some(content) = answer["content"].as_str()
@@ -3076,6 +3122,14 @@ pub(crate) async fn device_offer(pool: &PgPool, id: Uuid) -> Result<Value, ApiEr
                 left_off::sealed_of(&mut conn, run.account_id, run.user_id, setting.ws.zone)
                     .await?,
             );
+        }
+        // The device puts a workflow's message together around these.
+        if let Some(instructions) = offer["instructions"].as_str() {
+            let failed = failed_before(&mut conn, &run, &tools, setting.ws.zone).await?;
+            offer["instructions"] = json!(match instructions {
+                "" => failed.trim_start().to_string(),
+                _ => format!("{instructions}{failed}"),
+            });
         }
         // A run asked from the app starts from the first user message the
         // server's loop would send; a reply retells the earlier runs.
@@ -3938,10 +3992,11 @@ async fn replies_to(conn: &mut PgConnection, run: &Run) -> Result<String, sqlx::
 
 /// The first user message of a run that starts a new transcript: the
 /// context, the tasks earlier runs of its workflow made for the same
-/// records, what became of the conversation's earlier changes, which a
-/// stopped run can leave too, and the time. When the run follows on from
-/// finished ones (`follows`), those come first, retold as text. A device
-/// that drives the run starts from the same text.
+/// records, the calls that failed in earlier runs, what became of the
+/// conversation's earlier changes, which a stopped run can leave too, and the
+/// time. When the run follows on from finished ones (`follows`), those come
+/// first, retold as text. A device that drives the run starts from the same
+/// text.
 async fn first_text(
     conn: &mut PgConnection,
     ws: &Ws,
@@ -3952,7 +4007,8 @@ async fn first_text(
 ) -> Result<String, Stop> {
     let now = tools.pictures().line() + &last_lines(run, ws.zone);
     let text = user_text(conn, ws, run, tools, connected).await?;
-    let made = earlier_results(conn, run, tools, ws.zone).await?;
+    let made = earlier_results(conn, run, tools, ws.zone).await?
+        + &failed_before(conn, run, tools, ws.zone).await?;
     let changes = changes_text(conn, run).await?
         + &waiting_elsewhere(conn, run, tools).await?
         + &settled::listing(tools.unanswered())
@@ -3973,6 +4029,17 @@ async fn first_text(
     };
     store_relied(conn, run, tools).await?;
     Ok(text)
+}
+
+/// The calls of earlier runs of the run's workflow that failed.
+async fn failed_before(
+    conn: &mut PgConnection,
+    run: &Run,
+    tools: &Toolbox,
+    zone: Tz,
+) -> Result<String, ApiError> {
+    let of = (run.account_id, run.user_id, run.workflow_id);
+    past_failures::told(conn, of, &run.context, tools, zone).await
 }
 
 /// `opening`: the transcript this run starts from: the previous run's,
@@ -5529,7 +5596,7 @@ async fn handle(
     };
     if verdict.rule == Rule::Block {
         let why = tools.reason(verdict).unwrap_or_default();
-        return Ok(result(&call.id, format!("Not done. {why}{without}"), true));
+        return Ok(not_made(&call.id, format!("Not done. {why}{without}")));
     }
     if tool.write
         && let Some(server) = &tool.server
@@ -5538,7 +5605,7 @@ async fn handle(
             .as_deref()
             .and_then(|n| server.read_is_off(n))
     {
-        return Ok(result(&call.id, off, true));
+        return Ok(not_made(&call.id, off));
     }
     // An allowed tool of a remote server waits like a write, unless it is a
     // listed read.
@@ -5551,7 +5618,7 @@ async fn handle(
     };
     if !tool.write && verdict.rule == Rule::Ask && !asks_first {
         let refused = tools.read_refused(verdict).unwrap_or_default();
-        return Ok(result(&call.id, refused + without, true));
+        return Ok(not_made(&call.id, refused + without));
     }
     if let Some(refused) = tool.input_refused(&input) {
         return Ok(result(&call.id, refused, true));
@@ -5560,7 +5627,7 @@ async fn handle(
         // Nothing is held while another service answers.
         drop(acquired);
         if let Some(told) = seen.styles.hold(pool, tools, tool, call).await {
-            return Ok(result(&call.id, told, true));
+            return Ok(not_made(&call.id, told));
         }
         acquired = pool.acquire().await?;
         conn = &mut *acquired;
@@ -5584,10 +5651,10 @@ async fn handle(
         if tool.server.is_none() && tool.name == toolbox::WEB_FETCH {
             page = opened_as(tools, &input);
             if page.as_ref().is_some_and(|page| seen.opened.contains(page)) {
-                return Ok(result(&call.id, ALREADY_OPEN, true));
+                return Ok(not_made(&call.id, ALREADY_OPEN));
             }
             if seen.fetches >= MAX_FETCHES {
-                return Ok(result(&call.id, FETCH_LIMIT, true));
+                return Ok(not_made(&call.id, FETCH_LIMIT));
             }
             seen.fetches += 1;
             // A device's next request, and the next run, start from the row.
@@ -5783,7 +5850,7 @@ async fn handle(
     };
     // Ahead of `quick_task`, which counts a checkbox line as dealt with.
     if let Some(told) = rule_to_weigh(conn, ws, run, tools, seen, tool, &args).await? {
-        return Ok(result(&call.id, told, true));
+        return Ok(not_made(&call.id, told));
     }
     let mut tool = tool;
     let claimed = seen.quick.len();
@@ -5926,7 +5993,7 @@ async fn handle(
             if let Some(id) = covers {
                 seen.near.time_left_out(id);
             }
-            return Ok(result(&call.id, refused, true));
+            return Ok(not_made(&call.id, refused));
         }
     };
     // Every model's tool call, on the server or sent by a device or runner,
@@ -6110,10 +6177,9 @@ async fn handle(
         )
         .await?
     {
-        return Ok(result(
+        return Ok(not_made(
             &call.id,
             format!("{stale} Leave it: the next run reads it again."),
-            true,
         ));
     }
     // A device run checked the body against the note its device sent.
@@ -6149,7 +6215,7 @@ async fn handle(
                 if workspace::reads_clip(&text) {
                     tools.read_outside(Outside::elsewhere());
                 }
-                return Ok(result(&call.id, text, true));
+                return Ok(not_made(&call.id, text));
             }
         }
     }
@@ -6562,7 +6628,7 @@ async fn handle(
             }
             _ => result(
                 &call.id,
-                format!("Change {action} goes into the note: {summary}. Don't make it again."),
+                format!("Change {action}{IN_NOTE}{summary}. Don't make it again."),
                 false,
             ),
         });
@@ -6825,6 +6891,7 @@ async fn handle(
                     return Ok(result(&call.id, told, false));
                 }
                 let failed = reply.filter(|reply| reply.error);
+                let outdated = failed.as_ref().is_some_and(|failed| failed.outdated);
                 if let Some(refused) = failed.as_ref().filter(|failed| failed.outdated)
                     && workspace::reads_clip(&refused.text)
                 {
@@ -6835,11 +6902,11 @@ async fn handle(
                     .map(|failed| failed.text.chars().take(toolbox::RESULT_LIMIT).collect())
                     .or(row.error)
                     .unwrap_or_else(|| "not found".into());
-                return Ok(result(
-                    &call.id,
-                    format!("The change failed: {error}"),
-                    true,
-                ));
+                let told = format!("The change failed: {error}");
+                return Ok(match outdated {
+                    true => not_made(&call.id, told),
+                    false => result(&call.id, told, true),
+                });
             }
             // An encrypted calendar's event is saved by the app, which
             // encrypts it; it stays proposed until then.
@@ -7014,6 +7081,8 @@ async fn refused_before(
 /// `service_text::answered_calls` reads both from stored transcripts.
 pub(super) const WAITING: &str = "Waiting as change";
 pub(super) const NOT_SAVED: &str = "Not saved";
+/// What the result of an edit that is in its note already says of it.
+pub(super) const IN_NOTE: &str = " goes into the note: ";
 
 /// What the model is told of a change that waits for the member. It says
 /// first that nothing is saved: a reply otherwise says "Added".

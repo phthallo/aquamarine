@@ -67,7 +67,7 @@ pub(super) fn mark(tool: &mut Tool) {
 
 /// The kind of record the argument `key` of a workspace tool names, and what
 /// the form calls it.
-fn own(tool: &str, key: &str) -> Option<(&'static str, &'static str)> {
+pub(super) fn own(tool: &str, key: &str) -> Option<(&'static str, &'static str)> {
     let kind = match key {
         "id" | "from" | "parent_id" => match tool.split('_').next()? {
             "notes" => "note",

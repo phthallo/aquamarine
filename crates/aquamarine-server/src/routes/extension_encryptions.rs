@@ -1310,6 +1310,7 @@ async fn redact_ai_history(
     collection: &str,
 ) -> Result<(), ApiError> {
     blocks::forget_collection(tx, account, &install.extension_id, collection).await?;
+    ai::past_failures::forget_collection(tx, account, &install.extension_id, collection).await?;
     // A run still going clears its own when it ends (`agent::forget_sealed_text`);
     // clearing it here would take the prompt from a run not yet started, or
     // from the retry that a failed one waits for.
