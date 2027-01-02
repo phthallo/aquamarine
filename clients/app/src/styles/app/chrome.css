@@ -130,9 +130,8 @@
 
 .workspace.narrow .tiles { display: contents; }
 .workspace.narrow .panes > .leaf { position: relative; left: auto; top: auto; width: auto; height: auto; }
-/* The pane picker names the shown pane, so its header keeps only the widget's own buttons. */
-.workspace.narrow .divider, .workspace.narrow .leaf-head:not(:has(.leaf-tools:not(:empty))) { display: none; }
-.workspace.narrow .leaf-head :is(.wtabs, .full-toggle) { visibility: hidden; }
+/* The top bar names and closes the shown widget, and its menu lists the widget's own buttons. */
+.workspace.narrow :is(.divider, .leaf-head) { display: none; }
 .workspace.narrow .leaf { flex: 1; }
 .workspace.narrow .leaf:not(.pane-on) { display: none; }
 
