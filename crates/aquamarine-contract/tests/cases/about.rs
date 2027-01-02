@@ -916,10 +916,14 @@ fn first_message_of_a_task(env: &Env) -> Outcome {
     })
 }
 
-/// Turns on encryption for the People extension's gifts, with the owner the
-/// only member.
 fn encrypt_gifts(env: &Env, ws: &Workspace) -> Outcome {
-    let path = "/extensions/people/encryption/gifts";
+    encrypt_of_people(env, ws, "gifts")
+}
+
+/// Turns on encryption for a collection of the People extension, with the
+/// owner the only member.
+pub(super) fn encrypt_of_people(env: &Env, ws: &Workspace, collection: &str) -> Outcome {
+    let path = format!("/extensions/people/encryption/{collection}");
     let desktop = keys::device(env, ws, ws.token.clone())?;
     let (resp, owner) = keys::create_key(env, ws, &desktop)?;
     resp.status(201)?;
@@ -933,12 +937,12 @@ fn encrypt_gifts(env: &Env, ws: &Workspace) -> Outcome {
             })
             .collect()
     };
-    let mut grant = keys::key_grant(ws.account_id, &owner.key, &owner, "gifts", 1)?;
+    let mut grant = keys::key_grant(ws.account_id, &owner.key, &owner, collection, 1)?;
     let text = |field: &str| grant[field].as_str().unwrap_or_default().to_string();
     let signed = messages::collection_grant(
         &ws.account_id.to_string(),
         "people",
-        "gifts",
+        collection,
         1,
         &owner.key.encryption_public_key,
         &text("ephemeral_public_key"),
@@ -946,13 +950,13 @@ fn encrypt_gifts(env: &Env, ws: &Workspace) -> Outcome {
     );
     grant["extension_id"] = json!("people");
     grant["signature"] = json!(crypto::sign(&owner.signing, &signed));
-    let records = sealed("/extensions/people/records/gifts")?;
+    let records = sealed(&format!("/extensions/people/records/{collection}"))?;
     let attached = sealed(&format!("{path}/attached"))?;
     ws.put(
-        path,
+        &path,
         json!({ "key_version": 1, "records": records, "attached": attached, "grants": [grant] }),
     )?
-    .same("/encrypted_collections/gifts", json!(1))
+    .same(&format!("/encrypted_collections/{collection}"), json!(1))
 }
 
 /// [`fair`] with a People extension without tools, so that only `about` can

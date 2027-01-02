@@ -89,7 +89,8 @@ An update of an extension's record sends each list whole, so an item that the mo
 
 - It saves at once when the member's words in that conversation have the person's full name, their first and last name, one of their other names or an email address of theirs, or link their record. The case of letters and accents don't count. An answer that the member picked counts as their words.
 - A first name, a nickname, the start of a first name or a surname alone waits, and so does a change when the words name nobody, as in "she moved". A person saved under one word, such as "Nora", has that as their full name.
-- Once the member accepts such a change, a later one to the same person by the same name saves at once. It waits again after the member accepted one for another person whom that name fits. Undoing the accepted change takes this back.
+- Once the member accepts such a change, a later one to the same person by the same name saves at once. It waits again after the member accepted one for another person whom that name fits. Undoing the accepted change takes this back. A [choice on an entry](../shell/quick-capture.md#which-person) counts as accepting one.
+- In a capture, a name that fits two or more people doesn't wait here. The member chooses on the entry, and the change is saved for the person they choose.
 - In a workflow's run nobody writes along, so its instructions count, and what it read: messages, events, notes, tasks and web pages. What it found in People or by a search doesn't count, as that has everybody's full name. A run that read nothing else saves as its level says.
 - The server can't read the names in an encrypted People collection, so a change about such a person waits with the reason "The server can't read who this is".
 

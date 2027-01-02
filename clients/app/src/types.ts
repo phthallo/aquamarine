@@ -1379,6 +1379,8 @@ export interface AiRun {
   // The answer in the order it shows: the reply, lists of records the model
   // looked up, where the proposed changes go, and follow-up buttons.
   blocks?: AiBlock[];
+  // A name in its entry fits several people (which_person.ts).
+  unclear_names?: true;
   actions: AiAction[];
   created_at: string;
   // A workflow run that read with the server's copy of a collection key.

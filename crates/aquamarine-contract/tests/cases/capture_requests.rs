@@ -55,6 +55,10 @@ pub const CASES: &[Case] = &[
         "capture_requests/a-first-name-alone-waits",
         first_name_waits,
     ),
+    case(
+        "capture_requests/a-name-of-two-people-changes-the-one-chosen",
+        two_people_fit,
+    ),
 ];
 
 const PAGE: &str =
@@ -357,6 +361,106 @@ fn first_name_waits(env: &Env) -> Outcome {
     stop.store(true, Ordering::Relaxed);
     let _ = listener.join();
     result
+}
+
+/// A name that fits two people links and changes nobody. The change goes to
+/// the one who is chosen, without what the other's record says, and Undo asks
+/// again. Encrypting People takes the name and the change out of the run.
+fn two_people_fit(env: &Env) -> Outcome {
+    let ws = enabled(env)?;
+    super::extensions::install(&ws, "people")?;
+    let person = |name: &str, notes: &str| {
+        ws.create(
+            "/extensions/people/records/people",
+            json!({ "data": { "name": name, "notes": notes } }),
+        )
+    };
+    let okafor = person("Sam Okafor", "Afraid of geese")?;
+    let whitlock = person("Sam Whitlock", "Plays the oboe")?;
+    let page = ws.create("/pages", json!({ "title": "2026-11-02" }))?;
+    let turns: Vec<Turn> = vec![
+        vec![
+            (
+                "people_update",
+                json!({ "id": okafor, "notes": "Afraid of geese. Has the shed keys" }),
+            ),
+            (
+                "journal_note",
+                json!({ "links": [{ "words": "sam", "id": okafor }] }),
+            ),
+            ("tasks_create", json!({ "title": "Call the printer" })),
+        ],
+        vec![],
+        vec![(
+            "people_update",
+            json!({ "id": whitlock, "notes": "Has a dog" }),
+        )],
+        vec![],
+    ];
+    with_model(&ws, turns, || {
+        let capture = |prompt: &str, anchor: &str| -> Result<Resp, String> {
+            let context = json!({ "capture": true, "written_at": WRITTEN,
+                "journal_page_id": page, "journal_anchor": anchor });
+            let started = ws.post("/ai/runs", json!({ "prompt": prompt, "context": context }))?;
+            started.status(202)?;
+            finished(&ws, &id_of(&started.body)?)
+        };
+        let notes = |who: &str, text: &str| {
+            ws.get(&format!("/extensions/people/records/people/{who}"))?
+                .same("/data/notes", json!(text))
+        };
+        let run = capture("sam has the shed keys, call the printer", "09:15")?;
+        run.same("/unclear_names", json!(true))?;
+        run.same("/actions/0/tool", json!("tasks_create"))?;
+        run.same("/actions/1", Value::Null)?;
+        let linked = run.at("/blocks").to_string().contains("\"journal\"");
+        if linked {
+            return Err("the name was linked before it was chosen".into());
+        }
+        let listed = || ws.get(&format!("/ai/which_person?page_id={page}"));
+        let asked = listed()?;
+        asked.same("/0/anchor", json!("09:15"))?;
+        asked.same("/0/names/0/word", json!("sam"))?;
+        asked.same("/0/names/0/chosen", Value::Null)?;
+        ws.get("/needs")?.same("/count", json!(0))?;
+        let path = format!("/ai/runs/{}/which_person", id_of(&run.body)?);
+        let choose = |person: Value| ws.post(&path, json!({ "key": "sam", "person": person }));
+        choose(json!(whitlock))?.same("/names/0/chosen", json!(whitlock))?;
+        notes(&whitlock, "Plays the oboe\nHas the shed keys")?;
+        notes(&okafor, "Afraid of geese")?;
+        choose(json!(okafor))?.status(409)?;
+        choose(Value::Null)?.same("/names/0/chosen", Value::Null)?;
+        notes(&whitlock, "Plays the oboe")?;
+        let new = choose(json!("new"))?;
+        new.same("/names/0/made", json!(true))?;
+        let made = new
+            .at("/names/0/chosen")
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        ws.get(&format!("/extensions/people/records/people/{made}"))?
+            .same("/data/name", json!("Sam"))?;
+        choose(Value::Null)?.ok()?;
+        ws.get(&format!("/extensions/people/records/people/{made}"))?
+            .status(404)?;
+        // Once it is settled the name isn't asked about again.
+        choose(json!(whitlock))?.ok()?;
+        let again = capture("sam has a dog", "10:15")?;
+        again.same("/unclear_names", Value::Null)?;
+        again.same("/actions/0/status", json!("applied"))?;
+        super::about::encrypt_of_people(env, &ws, "people")?;
+        listed()?.same("/0", Value::Null)?;
+        let left: i64 = env.scalar(
+            sqlx::query_scalar(
+                "SELECT count(*) FROM ai_runs WHERE account_id = $1 AND blocks::text LIKE '%which_person%'",
+            )
+            .bind(ws.account_id),
+        )?;
+        if left != 0 {
+            return Err("the run still has the name".into());
+        }
+        Ok(())
+    })
 }
 
 /// An entry for `POST /journal` with `read`, written now.

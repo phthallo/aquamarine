@@ -2,9 +2,12 @@
 //! alone can be another person's, so a change found by one waits for the
 //! member, until they accepted one for the same person by the same name.
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
+use std::sync::LazyLock;
 
 use aquamarine_core::identity::{self as names, Merges};
-use aquamarine_core::people::fold;
+use aquamarine_core::people::{EVERYDAY, fold};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sqlx::PgConnection;
@@ -34,6 +37,12 @@ struct Person {
     parts: Vec<String>,
     first: String,
     emails: Vec<String>,
+    /// The words of the nickname.
+    nickname: Vec<String>,
+    /// Hidden from People's list.
+    archived: bool,
+    /// How much the member has to do with them.
+    near: u8,
 }
 
 #[derive(Debug, PartialEq)]
@@ -114,6 +123,7 @@ impl Person {
     fn new(data: &Value) -> Self {
         let text = |field: &str| words_of(data[field].as_str().unwrap_or_default());
         let (name, nickname) = (text("name"), text("nickname"));
+        let near = u8::from(data["favorite"] == true) + u8::from(data["close"].is_object());
         let mut full = vec![name.join(" ")];
         if let [first, _, .., last] = &name[..] {
             full.push(format!("{first} {last}"));
@@ -129,9 +139,12 @@ impl Person {
             .collect();
         Self {
             first: name.first().cloned().unwrap_or_default(),
-            parts: name.into_iter().chain(nickname).collect(),
+            parts: name.into_iter().chain(nickname.clone()).collect(),
             full,
             emails,
+            nickname,
+            archived: data["archived"] == true,
+            near,
         }
     }
 
@@ -314,15 +327,36 @@ pub(crate) async fn forget_words(conn: &mut PgConnection, account: Uuid) -> Resu
     Ok(())
 }
 
-/// Whether the member accepted a change to the person `id` that waited as
-/// `word` named them, and none to another person whom it fits.
+/// Whether the member settled that `word` means the person `id`, and not that
+/// it means another person whom it fits.
 async fn accepted(
     conn: &mut PgConnection,
-    (account, user): (Uuid, Uuid),
+    who: (Uuid, Uuid),
     merges: &Merges,
     id: Uuid,
     word: &str,
 ) -> Result<bool, ApiError> {
+    let word = fold(word);
+    let mut ids = settled(conn, who, merges, &word).await?;
+    if !ids.remove(&id) {
+        return Ok(false);
+    }
+    let others: Vec<Uuid> = ids.into_iter().collect();
+    let others = saved(conn, who.0, Some(&others)).await?;
+    Ok(!others
+        .values()
+        .any(|other| other.as_ref().is_none_or(|other| other.fits(&word))))
+}
+
+/// The people whom the member said the folded `word` means: by accepting a
+/// change that waited as it named them, or by a choice on an entry
+/// ([`super::which_person`]).
+pub(super) async fn settled(
+    conn: &mut PgConnection,
+    (account, user): (Uuid, Uuid),
+    merges: &Merges,
+    word: &str,
+) -> Result<HashSet<Uuid>, ApiError> {
     let changes: Vec<(String, Value)> = sqlx::query_as(
         "SELECT wait_reason, arguments FROM ai_actions WHERE account_id = $1 AND user_id = $2 \
          AND status = 'applied' AND tool LIKE 'people\\_%' AND starts_with(wait_reason, $3) \
@@ -334,7 +368,6 @@ async fn accepted(
     .bind(LOOKED_THROUGH)
     .fetch_all(&mut *conn)
     .await?;
-    let word = fold(word);
     let quoted = format!("“{word}”");
     let mut ids: HashSet<Uuid> = HashSet::new();
     for (reason, args) in changes {
@@ -344,19 +377,15 @@ async fn accepted(
             ids.extend(about(conn, account, merges, args).await?);
         }
     }
-    if !ids.remove(&id) {
-        return Ok(false);
+    for chosen in super::which_person::chosen(conn, (account, user), word, LOOKED_THROUGH).await? {
+        ids.insert(merges.kept(&chosen.to_string()).parse().unwrap_or(chosen));
     }
-    let others: Vec<Uuid> = ids.into_iter().collect();
-    let others = saved(conn, account, Some(&others)).await?;
-    Ok(!others
-        .values()
-        .any(|other| other.as_ref().is_none_or(|other| other.fits(&word))))
+    Ok(ids)
 }
 
 /// The people that a change with `args` is about: the person it changes, or
 /// those of the interaction, gift or debt as it is and as it will be.
-async fn about(
+pub(super) async fn about(
     conn: &mut PgConnection,
     account: Uuid,
     merges: &Merges,
@@ -432,6 +461,484 @@ async fn saved(
     Ok(people)
 }
 
+/// What the record of the person `id` holds, when the server can read it.
+pub(super) async fn details(
+    conn: &mut PgConnection,
+    account: Uuid,
+    id: Uuid,
+) -> Result<Option<Map<String, Value>>, ApiError> {
+    let row: Option<(Option<String>, bool)> = sqlx::query_as(&format!(
+        "SELECT data, COALESCE(ciphertext, '') <> '' FROM extension_records \
+         WHERE account_id = $1 AND extension_id = 'people' AND collection = 'people' \
+         AND id = $2 AND {RECORD_SHOWN}"
+    ))
+    .bind(account)
+    .bind(id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(match row {
+        Some((data, false)) => opened(data)?.and_then(|data| data.as_object().cloned()),
+        _ => None,
+    })
+}
+
+/// A name that an entry has and that fits several people.
+#[derive(Debug, PartialEq)]
+pub(super) struct Unclear {
+    /// As the entry writes it.
+    pub(super) word: String,
+    /// The word folded, which tells it from the entry's other names.
+    pub(super) key: String,
+    /// Likeliest first.
+    pub(super) people: Vec<Uuid>,
+}
+
+/// A word, or one character where words are written together.
+struct Unit {
+    text: String,
+    at: Range<usize>,
+}
+
+/// Whether `c` is of a script that writes words without a space between, or
+/// with endings on a name: "田中さん", "민수가".
+fn together(c: char) -> bool {
+    matches!(c, '\u{0e00}'..='\u{0eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}'
+        | '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}' | '\u{f900}'..='\u{faff}')
+}
+
+fn units_of(text: &str) -> Vec<Unit> {
+    let mut out: Vec<Unit> = Vec::new();
+    let mut open = false;
+    for (at, c) in text.char_indices() {
+        let to = at + c.len_utf8();
+        if c.is_alphanumeric() && together(c) {
+            out.push(Unit {
+                text: fold(&text[at..to]),
+                at: at..to,
+            });
+            open = false;
+        } else if c.is_alphanumeric() && !open {
+            out.push(Unit {
+                text: String::new(),
+                at: at..to,
+            });
+            open = true;
+        } else if open && (c.is_alphanumeric() || !c.is_ascii() && fold(&text[at..to]).is_empty()) {
+            // An accent written as a character of its own stays in the word.
+            if let Some(last) = out.last_mut() {
+                last.at.end = to;
+            }
+        } else {
+            open = false;
+        }
+    }
+    for unit in out.iter_mut().filter(|unit| unit.text.is_empty()) {
+        unit.text = fold(&text[unit.at.clone()]);
+    }
+    out
+}
+
+fn texts(units: &[Unit]) -> Vec<&str> {
+    units.iter().map(|unit| unit.text.as_str()).collect()
+}
+
+fn owned(name: &str) -> Vec<String> {
+    units_of(name).into_iter().map(|unit| unit.text).collect()
+}
+
+/// Parts of an entry that name nobody by their words: links, addresses, tags
+/// and code.
+static TAKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"`[^`\n]*`|!?\[\[[^\]\n]*\]\]|!?\[(?:\\.|[^\]\\\n])*\]\([^()\n]*\)|<[^<>\s]+>|[A-Za-z][A-Za-z0-9+.-]*://\S+|\bwww\.\S+|[^\s@]+@[^\s@]+\.\S+|(?:^|\s)#[^\s#]+",
+    )
+    .expect("a valid pattern")
+});
+
+/// How a short form fits a person, the best first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Fit {
+    /// Their first name or nickname.
+    Called,
+    /// Another word of the name.
+    Part,
+    /// How the first name starts.
+    Start,
+}
+
+impl Person {
+    /// The words of the entry from `units` on that are short for the name: how
+    /// many, and how they fit.
+    fn short_at(&self, units: &[&str]) -> Option<(usize, Fit)> {
+        let first = *units.first()?;
+        if !first.starts_with(together) {
+            let called = self.first == first || matches!(&self.nickname[..], [one] if one == first);
+            return if called {
+                Some((1, Fit::Called))
+            } else if self.parts.iter().any(|part| part == first) {
+                Some((1, Fit::Part))
+            } else {
+                self.fits(first).then_some((1, Fit::Start))
+            };
+        }
+        let whole = self.parts.iter().map(|part| owned(part));
+        let whole = whole
+            .filter(|part| !part.is_empty() && part.len() <= units.len())
+            .filter(|part| part.iter().zip(units).all(|(part, unit)| part == unit))
+            .map(|part| (part.len(), Fit::Called));
+        let name = owned(&self.first);
+        let same = name.iter().zip(units).take_while(|(n, u)| n == u).count();
+        whole
+            .chain((same >= 2).then_some((same, Fit::Called)))
+            .max_by_key(|(len, _)| *len)
+    }
+}
+
+/// An entry and everybody whom its words can name.
+pub(super) struct Entry {
+    raw: String,
+    units: Vec<Unit>,
+    /// The places that TAKEN covers.
+    taken: Vec<Range<usize>>,
+    people: Vec<(Uuid, Person)>,
+    /// Named by a link or an address.
+    sure: HashSet<Uuid>,
+    /// Where the entry has whole names, each with whom it names.
+    whole: Vec<(Range<usize>, Vec<Uuid>)>,
+}
+
+impl Entry {
+    pub(super) async fn read(
+        conn: &mut PgConnection,
+        account: Uuid,
+        text: &str,
+    ) -> Result<Self, ApiError> {
+        let merges = standing(conn, account).await?;
+        let people = saved(conn, account, None).await?;
+        let people = people.into_iter().filter_map(|(id, p)| Some((id, p?)));
+        Ok(Self::new(&merges.follow_text(text), people.collect()))
+    }
+
+    fn new(text: &str, mut people: Vec<(Uuid, Person)>) -> Self {
+        let named = Text::new(text);
+        let sure = people.iter().filter(|(id, person)| {
+            named.links(*id) || person.emails.iter().any(|email| named.has_email(email))
+        });
+        let sure = sure.map(|(id, _)| *id).collect();
+        people.retain(|(_, person)| !person.archived);
+        people.sort_by(|(a, x), (b, y)| (&x.full, a).cmp(&(&y.full, b)));
+        let taken = TAKEN.find_iter(text).map(|found| found.range()).collect();
+        let mut entry = Self {
+            raw: text.to_string(),
+            units: units_of(text),
+            taken,
+            people,
+            sure,
+            whole: Vec::new(),
+        };
+        entry.whole = entry.whole_names();
+        entry
+    }
+
+    fn free(&self, units: &Range<usize>) -> bool {
+        let Some(units) = self.units.get(units.clone()) else {
+            return false;
+        };
+        let taken = |at: &Range<usize>| {
+            self.taken
+                .iter()
+                .any(|t| t.start < at.end && at.start < t.end)
+        };
+        !units.iter().any(|unit| taken(&unit.at))
+    }
+
+    /// The longest whole names, none over another. A name that is also how
+    /// somebody else is called for short, such as "Sam" alone, is not one.
+    fn whole_names(&self) -> Vec<(Range<usize>, Vec<Uuid>)> {
+        let all = texts(&self.units);
+        let mut found: BTreeMap<(usize, usize), Vec<Uuid>> = BTreeMap::new();
+        for (id, person) in &self.people {
+            for name in &person.full {
+                let name = owned(name);
+                let name: Vec<&str> = name.iter().map(String::as_str).collect();
+                let short = |(other, person): &(Uuid, Person)| {
+                    other != id
+                        && person
+                            .short_at(&name)
+                            .is_some_and(|(len, _)| len == name.len())
+                };
+                if name.is_empty() || self.people.iter().any(short) {
+                    continue;
+                }
+                for at in 0..(all.len() + 1).saturating_sub(name.len()) {
+                    let to = at + name.len();
+                    if all[at..to] == name[..] && self.free(&(at..to)) {
+                        let ids = found.entry((at, to)).or_default();
+                        if !ids.contains(id) {
+                            ids.push(*id);
+                        }
+                    }
+                }
+            }
+        }
+        let mut found: Vec<_> = found.into_iter().map(|((a, b), ids)| (a..b, ids)).collect();
+        found.sort_by_key(|(at, _)| std::cmp::Reverse(at.len()));
+        let mut kept: Vec<(Range<usize>, Vec<Uuid>)> = Vec::new();
+        for (at, ids) in found {
+            if !kept
+                .iter()
+                .any(|(k, _)| k.start < at.end && at.start < k.end)
+            {
+                kept.push((at, ids));
+            }
+        }
+        kept
+    }
+
+    fn words(&self, units: &Range<usize>) -> &str {
+        let at = self.units.get(units.clone()).unwrap_or_default();
+        match (at.first(), at.last()) {
+            (Some(first), Some(last)) => &self.raw[first.at.start..last.at.end],
+            _ => "",
+        }
+    }
+
+    /// What the entry has between two of its names, the first one first.
+    fn between(&self, a: &Range<usize>, b: &Range<usize>) -> (usize, &str) {
+        let (a, b) = if a.start < b.start { (a, b) } else { (b, a) };
+        let (from, to) = (self.units[a.end - 1].at.end, self.units[b.start].at.start);
+        (b.start - a.end, &self.raw[from..to])
+    }
+
+    /// Whom the short name at `at` can mean, likeliest first; none when the
+    /// entry says who it is.
+    fn fitting(&self, at: &Range<usize>) -> Vec<(Fit, Uuid)> {
+        let rest = texts(&self.units[at.start..]);
+        let mut out = Vec::new();
+        for (id, person) in &self.people {
+            let Some((_, fit)) = person.short_at(&rest).filter(|(len, _)| *len == at.len()) else {
+                continue;
+            };
+            if self.sure.contains(id) {
+                return Vec::new();
+            }
+            let mut other = false;
+            for (whole, _) in self.whole.iter().filter(|(_, ids)| ids[..] == [*id]) {
+                let (words, text) = self.between(at, whole);
+                let most = if self.units[at.start].text.starts_with(together) {
+                    3
+                } else {
+                    1
+                };
+                // "Sam and Sam Whitlock" are two people. In "Sam Whitlock
+                // came. Sam has the keys" it is one.
+                if (1..=most).contains(&words)
+                    && !text.contains(['.', '!', '?', ';', ':', '\n', '。'])
+                {
+                    other = true;
+                } else if words > 0 || !text.trim_end().ends_with(',') {
+                    return Vec::new();
+                }
+            }
+            if !other {
+                out.push((fit, person.near, *id));
+            }
+        }
+        out.sort_by_key(|(fit, near, _)| (*fit, std::cmp::Reverse(*near)));
+        out.into_iter().map(|(fit, _, id)| (fit, id)).collect()
+    }
+
+    /// The short names in the entry, each once: a first name or a nickname.
+    fn short_names(&self) -> Vec<Range<usize>> {
+        let all = texts(&self.units);
+        let mut out = Vec::new();
+        let mut next = 0;
+        for at in 0..all.len() {
+            let over = |(whole, _): &(Range<usize>, Vec<Uuid>)| whole.contains(&at);
+            if at < next || self.whole.iter().any(over) || !self.free(&(at..at + 1)) {
+                continue;
+            }
+            let fits = self
+                .people
+                .iter()
+                .filter_map(|(_, p)| p.short_at(&all[at..]));
+            let called = fits.filter(|(_, fit)| *fit == Fit::Called);
+            let Some(len) = called.map(|(len, _)| len).max() else {
+                continue;
+            };
+            next = at + len;
+            let alone = all[at].starts_with(together) && len < 2;
+            if !alone && !self.everyday(at) {
+                out.push(at..next);
+            }
+        }
+        out
+    }
+
+    /// Whether the word can be another than a name: "will", or "Mark" at the
+    /// start of a sentence.
+    fn everyday(&self, at: usize) -> bool {
+        let unit = &self.units[at];
+        if !EVERYDAY.contains(&unit.text.as_str()) && !["the", "a"].contains(&unit.text.as_str()) {
+            return unit.text.chars().count() < 2 && !unit.text.starts_with(uncased_char);
+        }
+        let before = self.raw[..unit.at.start].trim_end();
+        let starts = before.is_empty() || before.ends_with(['.', '!', '?', ':']);
+        let small = !self.raw[unit.at.start..].starts_with(char::is_uppercase);
+        !before.ends_with('@') && (starts || small)
+    }
+
+    /// The names that fit several people, where nothing else in the entry says
+    /// which.
+    pub(super) fn unclear(&self) -> Vec<(Unclear, Vec<Uuid>)> {
+        let mut out: Vec<(Unclear, Vec<Uuid>)> = Vec::new();
+        let mut places: Vec<(usize, Unclear, Vec<Uuid>)> = Vec::new();
+        for (at, ids) in &self.whole {
+            if ids.len() > 1 && !ids.iter().any(|id| self.sure.contains(id)) {
+                let mut ids = ids.clone();
+                ids.sort_by_key(|id| std::cmp::Reverse(self.near(*id)));
+                places.push((at.start, self.named(at, ids.clone()), ids));
+            }
+        }
+        for at in self.short_names() {
+            let fitting = self.fitting(&at);
+            if fitting.len() > 1 {
+                let (name, best) = self.with_best(&at, &fitting);
+                places.push((at.start, name, best));
+            }
+        }
+        places.sort_by_key(|(at, ..)| *at);
+        for (_, name, best) in places {
+            if !out.iter().any(|(other, _)| other.key == name.key) {
+                out.push((name, best));
+            }
+        }
+        out
+    }
+
+    fn near(&self, id: Uuid) -> u8 {
+        let person = self.people.iter().find(|(of, _)| *of == id);
+        person.map_or(0, |(_, person)| person.near)
+    }
+
+    /// With those of whom no one fits better.
+    fn with_best(&self, at: &Range<usize>, fitting: &[(Fit, Uuid)]) -> (Unclear, Vec<Uuid>) {
+        let best = fitting.first().map(|(fit, _)| *fit);
+        let best = fitting.iter().filter(|(fit, _)| Some(*fit) == best);
+        let best = best.map(|(_, id)| *id).collect();
+        let ids = fitting.iter().map(|(_, id)| *id).collect();
+        (self.named(at, ids), best)
+    }
+
+    fn named(&self, at: &Range<usize>, people: Vec<Uuid>) -> Unclear {
+        let word = self.words(at).to_string();
+        Unclear {
+            key: words_of(&word).join(" "),
+            word,
+            people,
+        }
+    }
+
+    /// The same for the words that the model says name somebody.
+    pub(super) fn called(&self, words: &str) -> Option<(Unclear, Vec<Uuid>)> {
+        let asked = owned(words);
+        let all = texts(&self.units);
+        (0..all.len()).find_map(|at| {
+            let over = |(whole, _): &(Range<usize>, Vec<Uuid>)| whole.contains(&at);
+            if self.whole.iter().any(over) || !self.free(&(at..at + 1)) {
+                return None;
+            }
+            let fits = self
+                .people
+                .iter()
+                .filter_map(|(_, p)| p.short_at(&all[at..]));
+            let len = fits.map(|(len, _)| len).max()?;
+            let to = at + len;
+            let said = asked.len() >= len
+                && all.len() >= at + asked.len()
+                && asked.iter().zip(&all[at..]).all(|(a, b)| a == b);
+            let fitting = if said {
+                self.fitting(&(at..to))
+            } else {
+                Vec::new()
+            };
+            (fitting.len() > 1).then(|| self.with_best(&(at..to), &fitting))
+        })
+    }
+
+    /// The same for the word by which the entry names the person `id`.
+    pub(super) fn of_person(&self, id: Uuid) -> Option<(Unclear, Vec<Uuid>)> {
+        let (_, person) = self.people.iter().find(|(of, _)| *of == id)?;
+        let all = texts(&self.units);
+        let words = (0..all.len()).filter_map(|at| {
+            let (len, fit) = person.short_at(&all[at..])?;
+            let capital = self.raw[self.units[at].at.start..].starts_with(char::is_uppercase);
+            // "the" starts Theodora too.
+            (fit != Fit::Start || capital).then(|| self.words(&(at..at + len)).to_string())
+        });
+        let words: Vec<String> = words.collect();
+        let found = words.iter().filter_map(|word| self.called(word));
+        found
+            .into_iter()
+            .find(|(name, _)| name.people.contains(&id))
+    }
+
+    /// Whether the entry has the whole name `name`, with `word` in it.
+    pub(super) fn has_whole(&self, name: &str, word: &str) -> bool {
+        let (name, word) = (owned(name), owned(word));
+        let all = texts(&self.units);
+        name.len() > word.len()
+            && name.windows(word.len().max(1)).any(|part| part == word)
+            && all.windows(name.len()).any(|part| part == name)
+    }
+}
+
+/// Whether `text` has the folded `name` as whole words.
+pub(super) fn has_word(text: &str, name: &str) -> bool {
+    !name.is_empty() && Text::new(text).has(name)
+}
+
+/// Whether the two are the same name, whatever the case: "Sam" and "sam's".
+pub(super) fn same_words(a: &str, b: &str) -> bool {
+    let bare = |text: &str| {
+        let mut words = owned(text);
+        if words.len() > 1 && words.last().is_some_and(|last| last == "s") {
+            words.pop();
+        }
+        words
+    };
+    !owned(a).is_empty() && bare(a) == bare(b)
+}
+
+/// How many longer words of `new` are in `old` and not in `entry`.
+pub(super) fn repeats(new: &str, old: &str, entry: &str) -> usize {
+    let words = |text: &str| -> HashSet<String> { owned(text).into_iter().collect() };
+    let (old, entry) = (words(old), words(entry));
+    let repeated = words(new).into_iter().filter(|word| {
+        let long = word.chars().count() > 3 || word.starts_with(together);
+        long && old.contains(word) && !entry.contains(word)
+    });
+    repeated.count()
+}
+
+/// The name as written, or with capitals when it has none.
+pub(super) fn as_name(word: &str) -> String {
+    if word.chars().any(char::is_uppercase) {
+        return word.to_string();
+    }
+    let capital = |word: &str| {
+        let mut chars = word.chars();
+        let first = chars.next().map(|c| c.to_uppercase().to_string());
+        first.unwrap_or_default() + chars.as_str()
+    };
+    let words: Vec<String> = word.split_whitespace().map(capital).collect();
+    words.join(" ")
+}
+
+fn uncased_char(c: char) -> bool {
+    c.is_alphabetic() && !c.is_lowercase() && !c.is_uppercase()
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -486,6 +993,68 @@ mod tests {
                 want,
                 "{name}: {text}"
             );
+        }
+    }
+
+    /// A name taken for one person's when it is another's puts the entry in
+    /// the wrong person's history.
+    #[test]
+    fn a_name_that_fits_several_people_is_found_where_the_entry_says_no_more() {
+        let people = |names: &[&str]| {
+            let people = names.iter().enumerate();
+            let people = people.map(|(i, name)| {
+                let (name, nickname) = name.split_once('/').unwrap_or((name, ""));
+                let data = json!({ "name": name, "nickname": nickname });
+                (Uuid::from_u128(i as u128 + 1), Person::new(&data))
+            });
+            people.collect::<Vec<_>>()
+        };
+        let sams = &["Sam Okafor", "Sam Whitlock", "Samantha Ruiz", "Ada Bell"][..];
+        let three = &["Sam Okafor", "Sam Whitlock", "Sam Ito"][..];
+        let whitlock = format!(
+            "[@Sam](aquamarine:people/{}) has the keys",
+            Uuid::from_u128(2)
+        );
+        for (names, text, want) in [
+            (sams, "sam has the shed keys", "sam: 1 2 3"),
+            (sams, "Sam's keys", "Sam: 1 2 3"),
+            (sams, "ada rang", ""),
+            (sams, "the same again", ""),
+            (sams, "Sam Okafor came. Sam has the keys", ""),
+            (sams, "sam okafor came", ""),
+            (sams, "see sam@example.com and [[Sam]] #sam", ""),
+            (sams, &whitlock, ""),
+            (three, "Sam and Sam Whitlock have the keys", "Sam: 3 1"),
+            (
+                &["Sam Okafor", "Sam Okafor"],
+                "sam okafor rang",
+                "sam okafor: 1 2",
+            ),
+            (&["Sam", "Sam Okafor"], "sam rang", "sam: 1 2"),
+            (&["Robert Lee/Bo", "Bo Ito"], "bo rang", "bo: 2 1"),
+            (&["José García", "Jose Ruiz"], "josé rang", "josé: 1 2"),
+            (&["Will Ito", "Will Bell"], "i will call Ada", ""),
+            (&["Will Ito", "Will Bell"], "saw Will today", "Will: 2 1"),
+            (&["田中太郎", "田中花子"], "田中さんと話した", "田中: 1 2"),
+            (&["田中太郎", "田中花子"], "田中太郎さんと話した", ""),
+            (&["علي حسن", "علي سالم"], "اتصل علي", "علي: 1 2"),
+            (&["علي حسن", "علي سالم"], "سلم عليه", ""),
+            (
+                &["Sam Ito", "Sam Bell", "Nora Ito", "Nora Bell"],
+                "sam met nora",
+                "sam: 2 1, nora: 4 3",
+            ),
+        ] {
+            let entry = Entry::new(text, people(names));
+            let found = entry.unclear().into_iter().map(|(name, _)| {
+                let ids: Vec<String> = name
+                    .people
+                    .iter()
+                    .map(|id| id.as_u128().to_string())
+                    .collect();
+                format!("{}: {}", name.word, ids.join(" "))
+            });
+            assert_eq!(found.collect::<Vec<_>>().join(", "), want, "{text}");
         }
     }
 }

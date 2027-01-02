@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, type JSX, on, Show } from "solid-js";
-import { CircleCheck, CircleHelp, FilePen, FileText, Folder, Link2, MessageSquare, Workflow } from "lucide-solid";
+import { CircleCheck, CircleHelp, FilePen, FileText, Folder, Link2, MessageSquare, User, Workflow } from "lucide-solid";
 import { ApiError } from "../api";
 import { askedWords, followAsked } from "../asked_run";
 import { blocksOf, isDraftAction, isSentNotification, itemLabel, sentText, summaryText } from "../ai_session";
@@ -24,6 +24,8 @@ import { coveredWords, leftOut } from "./covered_line";
 import { madeOf, type Made, wordsOf as rowWords } from "./entry_rows";
 import { movePage, moveDestinations } from "./page_tree";
 import { type Fold, shows } from "./today_tray";
+import { openAgain, WhichPeople } from "./which_person";
+import { answer, type Which } from "../which_person";
 import "../styles/entry_line.css";
 
 // Words that say nothing new beside the changes themselves.
@@ -115,6 +117,8 @@ export function EntryLine(props: {
   tasks: Task[]; made: number; untask: (() => Promise<unknown>) | undefined;
   // The workflow that it asked for.
   asked: JSX.Element;
+  // Its names that fit several people. `alone`: nothing else came of it.
+  which: Which[]; alone: boolean; later: number;
   open: boolean; onToggle: () => void;
   focusBox: () => void;
 }) {
@@ -126,7 +130,9 @@ export function EntryLine(props: {
   const latest = createMemo(() => runs().flatMap((r) => r.actions).map((a) => store().ai.latest(a)));
   // Made, or made and taken back. A draft and a notification are no such row.
   const settled = (a: AiAction) => (a.status === "applied" || a.status === "undone") && !isDraftAction(a);
-  const inRows = createMemo(() => latest().filter((a) => settled(a) && !isSentNotification(a)));
+  // What a choice of a person saved is in the row of that choice.
+  const chosen = (a: AiAction) => props.which.some((w) => w.actions.includes(a.id));
+  const inRows = createMemo(() => latest().filter((a) => settled(a) && !isSentNotification(a) && !chosen(a)));
   const waits = (status: AiAction["status"]) => latest().filter((a) => a.status === status && !(a.auto_apply && status === "proposed"));
 
   // The records that this device doesn't hold, such as an event months away,
@@ -187,6 +193,7 @@ export function EntryLine(props: {
     const m = props.message, chat = store().captureChat, openNote = (id: string) => props.nav.page(id);
     const out: Row[] = [];
     if (m?.linked) out.push({ key: "linked", icon: Link2, name: m.linked.names.join(", "), state: "Linked", undo: () => chat.unlink(m.id, openNote) });
+    for (const w of props.which) if (w.answer) out.push({ key: `which:${w.key}`, icon: w.made ? User : Link2, ...w.answer, undo: async () => { await answer(props.store, w, null); openAgain(w, props.later); } });
     if (m?.saved) out.push({ key: "saved", icon: Folder, name: m.saved.names.join(", "), state: "Filed", undo: () => chat.unsave(m.id) });
     if (m?.filed) out.push({ ...filedRow(store(), m.filed, props.nav), undo: () => chat.unfileMessage(m.id, openNote) });
     return out;
@@ -234,7 +241,7 @@ export function EntryLine(props: {
     const at = undos().indexOf(button);
     await attempt(run);
     if (button.isConnected || document.activeElement?.matches("input, textarea")) return;
-    const next = undos()[at] ?? undos().at(-1) ?? root.querySelector<HTMLElement>(".uc-result-foot > button");
+    const next = undos()[at] ?? undos().at(-1) ?? root.querySelector<HTMLElement>(".uc-choices button") ?? root.querySelector<HTMLElement>(".uc-result-foot > button");
     if (next?.isConnected) next.focus({ preventScroll: true });
     else props.focusBox();
   };
@@ -304,7 +311,7 @@ export function EntryLine(props: {
 
   return (
     <div class="tray-done" ref={root} onPointerDown={(e) => { pressed = e.target as Element; }} onKeyDown={(e) => { pressed = e.target as Element; }}>
-      <Results open={props.open} onToggle={() => props.onToggle()} line={line()} of={entry()} listed={list().length > 0}
+      <Show when={!props.alone || list().length}><Results open={props.open} onToggle={() => props.onToggle()} line={line()} of={entry()} listed={list().length > 0}
         rows={<For each={keys()}>{(key) => {
           const row = createMemo<Row>((had) => list().find((r) => r.key === key) ?? had!);
           return (
@@ -324,7 +331,8 @@ export function EntryLine(props: {
         {props.asked}
         <Show when={kept().length}><p class="tray-quiet tray-kept" role="status">Couldn't undo {kept().map((f) => `“${changeText(store().ai.latest(f.action))}”`).join(", ")}: {kept()[0]!.error}</p></Show>
         <Show when={talks()}><div class="tray-reply">{props.fold!.talk(skip, (run) => rest().get(run.id))}</div></Show>
-      </Results>
+      </Results></Show>
+      <WhichPeople store={props.store} list={props.which.filter((w) => !w.answer)} of={entry()} later={props.later} answered={() => root.querySelector<HTMLElement>(".uc-result-act")?.focus({ preventScroll: true })} />
     </div>
   );
 }

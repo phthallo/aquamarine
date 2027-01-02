@@ -24,7 +24,7 @@ use super::{
     actions, asks_words, blocks, browser, browser::suggest, fact_look, fact_tidy, filing_places,
     fixed_step, left_off, line_changes, member_memory, member_questions, memory_tidy,
     note_conflicts, pictures, providers, require_ai_enabled, settled, sheet, sign_in_offer,
-    whats_new,
+    whats_new, which_person,
 };
 use crate::auth::{Controller, Ctx, Rule, User};
 use crate::params::{self, Params};
@@ -59,6 +59,8 @@ pub fn router() -> Router<AppState> {
         .route("/ai/runs/{id}/forget_reply", post(forget_reply))
         .route("/ai/runs/{id}/dismiss_question", post(dismiss_question))
         .route("/ai/runs/{id}/sheet", post(press_sheet))
+        .route("/ai/runs/{id}/which_person", post(which_person_chosen))
+        .route("/ai/which_person", get(which_people))
         .route("/ai/runs/{id}/tool_calls", post(tool_calls))
         .route("/ai/runs/{id}/finish", post(finish))
 }
@@ -261,6 +263,9 @@ impl AiRun {
             blocks::ask_before_start(&mut answer);
         }
         out.insert("blocks".into(), answer);
+        if which_person::any(&self.blocks) {
+            out.insert("unclear_names".into(), json!(true));
+        }
         out.insert(
             "created_at".into(),
             json!(time::json(self.created_at, zone)),
@@ -992,6 +997,39 @@ async fn press_sheet(
     let sheet = sheet::pressed(&mut tx, run.id, &sent, ctx.zone).await?;
     tx.commit().await?;
     Ok(Json(sheet))
+}
+
+/// `GET /ai/which_person`: the member's entries in the note `page_id` with a
+/// name that fits several people: whom it can mean, or who was chosen.
+async fn which_people(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+    params: Params,
+) -> Result<Json<Vec<Value>>, ApiError> {
+    let page = params.get("page_id").map(params::to_s).unwrap_or_default();
+    let page = Uuid::parse_str(&page).map_err(|_| ApiError::not_found())?;
+    let mut conn = state.pool.acquire().await?;
+    let who = (ctx.account.id, ctx.user.id);
+    Ok(Json(which_person::of_page(&mut conn, who, page).await?))
+}
+
+/// `POST /ai/runs/:id/which_person`: the member's answer for such a name of
+/// the run's entry, or null to take it back. Answers the entry as it is then.
+async fn which_person_chosen(
+    ctx: Ctx<RunsController>,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    params: Params,
+) -> Result<Json<Value>, ApiError> {
+    let mut tx = state.pool.begin().await?;
+    let run = find_conversation(&mut tx, ctx.user.id, ctx.account.id, &id).await?;
+    let sent: Value = params.parse()?;
+    let by = (run.id, ctx.user.id, ctx.account.id);
+    let ws = tasks::Ws::of(&ctx);
+    let (answer, events) = Box::pin(which_person::pressed(&mut tx, by, &ws, &sent)).await?;
+    tx.commit().await?;
+    events.send(&state.pool);
+    Ok(Json(answer))
 }
 
 /// `GET /ai/runs/:id/conversation`: the latest runs of the conversation,
