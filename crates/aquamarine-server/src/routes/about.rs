@@ -59,7 +59,7 @@ pub fn router() -> Router<AppState> {
 }
 
 pub(crate) const TOOL: &str = "about";
-pub(crate) const DESCRIPTION: &str = "What is connected to one record, one step away in both directions: the notes, tasks, events, projects, routines and extension records that link it, and those it links; for a task also the tasks that block it, those it blocks, its parent task and its subtasks; and those that hold the same web address, which have `through` and may have nothing else to do with each other. Use it for questions about a person, project or other record, such as what is planned with someone or which notes mention a course; `search` finds words. `record` is `note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`, `<extension id>/<record id>`, a web address, a name, or `me` for the person you work for, of whom something is known only where the workspace never had a second member. A name that fits several records, or only part of a word in one, answers `candidates` and no connections: ask again with the `kind` and `id` of one. Each connection has `how` it is connected; a note may have the `passage` with the link. A task has its `status`, and a task or event that repeats has its rule as `repeats` and its next day as `date`. Of each kind, what is coming up is first, nearest first, then open tasks without a day, then the rest, newest first; `more` counts those left out by kind. `encrypted` names the kinds that are end-to-end encrypted, whose links are missing here. Only the kinds the token can read are included. `facts` is what is known about the record itself, such as where a person works: `relation` and `value`, `from` and `to` when a date is known, and `source`, the record or note that says so. One from a note always has `unsure`, with the line as `quote` and the day it was written as `said_on`. It is only what that line says: give it as \"a note from <said_on> says\", never as something you know, and never propose a change from it. The note may mean someone else of that name, or not mean it at all. What the record's own fields or the memory note say counts above it. Lines that disagree are all given, the newest first. One with `earlier` is over, and one with `coming` holds from its date. One with `maybe_outdated` was written before what `because` says, which is so since the day in `since`, and may no longer be true: don't rely on it, say when it was written, and change nothing because of it. One with `disagrees_with` can't be true together with what that says, and nobody knows which holds: give both. A `life_event` happened on the day in `from`; the newest are given, in order.";
+pub(crate) const DESCRIPTION: &str = "What is connected to one record, one step away in both directions: the notes, tasks, events, projects, routines and extension records that link it, and those it links; for a task also the tasks that block it, those it blocks, its parent task and its subtasks; and those that hold the same web address or file, which have `through` and may have nothing else to do with each other. Use it for questions about a person, project or other record, such as what is planned with someone or which notes mention a course; `search` finds words. `record` is `note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`, `<extension id>/<record id>`, a web address, a name, or `me` for the person you work for, of whom something is known only where the workspace never had a second member. A name that fits several records, or only part of a word in one, answers `candidates` and no connections: ask again with the `kind` and `id` of one. Each connection has `how` it is connected; a note may have the `passage` with the link. A task has its `status`, and a task or event that repeats has its rule as `repeats` and its next day as `date`. Of each kind, what is coming up is first, nearest first, then open tasks without a day, then the rest, newest first; `more` counts those left out by kind. `encrypted` names the kinds that are end-to-end encrypted, whose links are missing here. Only the kinds the token can read are included. `facts` is what is known about the record itself, such as where a person works: `relation` and `value`, `from` and `to` when a date is known, and `source`, the record or note that says so. One from a note always has `unsure`, with the line as `quote` and the day it was written as `said_on`. It is only what that line says: give it as \"a note from <said_on> says\", never as something you know, and never propose a change from it. The note may mean someone else of that name, or not mean it at all. What the record's own fields or the memory note say counts above it. Lines that disagree are all given, the newest first. One with `earlier` is over, and one with `coming` holds from its date. One with `maybe_outdated` was written before what `because` says, which is so since the day in `since`, and may no longer be true: don't rely on it, say when it was written, and change nothing because of it. One with `disagrees_with` can't be true together with what that says, and nobody knows which holds: give both. A `life_event` happened on the day in `from`; the newest are given, in order.";
 
 pub(crate) fn properties() -> Value {
     json!({ "record": { "type": "string", "description": "A record's reference, or its name" } })
@@ -129,6 +129,7 @@ pub(crate) enum Kind {
     Project,
     Routine,
     Address,
+    File,
 }
 
 impl Kind {
@@ -213,7 +214,7 @@ struct Inward {
 const NEVER: [&str; 2] = ["false", "false"];
 
 /// Every kind, in the order in which an answer has them.
-static KINDS: LazyLock<[Entry; 6]> = LazyLock::new(|| {
+static KINDS: LazyLock<[Entry; 7]> = LazyLock::new(|| {
     [
         Entry {
             kind: Kind::Note,
@@ -393,6 +394,12 @@ static KINDS: LazyLock<[Entry; 6]> = LazyLock::new(|| {
             name: "address",
             scope: None,
             reads: Reads::Shared(shared::ADDRESS),
+        },
+        Entry {
+            kind: Kind::File,
+            name: "file",
+            scope: Some("read:notes"),
+            reads: Reads::Shared(shared::FILE),
         },
     ]
 });

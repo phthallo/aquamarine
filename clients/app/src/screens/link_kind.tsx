@@ -2,11 +2,11 @@
 // with an icon.
 import { Show, type Component } from "solid-js";
 import { render, Dynamic } from "solid-js/web";
-import { Globe, type LucideProps } from "lucide-solid";
+import { Globe, Paperclip, type LucideProps } from "lucide-solid";
 import type { Backlink } from "../links";
 import { linkWords } from "../link_search";
 
-const ICONS: Record<string, Component<LucideProps>> = { address: Globe };
+const ICONS: Record<string, Component<LucideProps>> = { address: Globe, file: Paperclip };
 const iconOf = (link: Backlink) => ICONS[link.through ?? link.kind];
 
 export function LinkKind(props: { link: Backlink }) {

@@ -22,6 +22,10 @@ A week later the author sends a corrected paper. The user opens `paper.pdf`, cho
 
 The header holds the file name and the actions. For a PDF: "Zoom out" and "Zoom in" as icon buttons around the zoom level (such as "100%"), then "Highlights" (shows or hides the list) and "History". For an image: "Annotate" and "History". For a video or a sound: "History". "New version", "Download" and "Add to Saved" ([Saved](../extensions/saved.md)) are in the "More file actions" menu; the last is left out where the person turned Saved off. In a narrow window, "History" moves into that menu when it stops fitting. Escape, a click outside or the close button shuts the viewer.
 
+## What else has the file
+
+A note, a canvas, a task or a saved file with the same file as another shows it under "Links here" or "Linked from" with a paperclip and "Same file" ([about a record](../ai/about.md#the-same-file)).
+
 ## Videos and sounds
 
 - `![[clip.mp4]]` shows as a card: a video's picture with its length, or a name and a length (`clients/app/src/media_card.ts`). A press loads the whole file, opens it on this device and plays it in the card's place with the browser's own controls (`clients/app/src/ui/media_player.tsx`). Nothing is loaded before that. A file that can't be loaded says "Couldn't open <name>. Try again."

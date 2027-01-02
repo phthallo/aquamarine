@@ -2,7 +2,7 @@
 
 ## Summary
 
-`about` answers what is connected to one record: the notes, tasks, events, projects, routines and extension records that link it, those it links, and those that hold the same web address. One query serves the `about` tool of the assistant, workflows and MCP clients, the "Links here" and "Linked from" lists in the app (`GET /about`), the "Related" list, and the connections in a run's first message. It goes one step from the record and uses only what the records hold, with no model involved, and never opens an address.
+`about` answers what is connected to one record: the notes, tasks, events, projects, routines and extension records that link it, those it links, and those that hold the same web address or file. One query serves the `about` tool of the assistant, workflows and MCP clients, the "Links here" and "Linked from" lists in the app (`GET /about`), the "Related" list, and the connections in a run's first message. It goes one step from the record and uses only what the records hold, with no model involved, and never opens an address.
 
 ## The simple case
 
@@ -35,7 +35,8 @@ Connections come from:
 - a project's note and tasks, a task's note, and the notes of a routine's steps;
 - a task's [Blocked by](../tasks/task-editor.md#blocked-by), its parent and its [subtasks](../tasks/subtasks.md), from either task;
 - the fields of extension records whose collection says in its schema that they link a record;
-- the web addresses in notes, canvases, tasks, events and extension records ([below](#the-same-web-address)).
+- the web addresses in notes, canvases, tasks, events and extension records ([below](#the-same-web-address));
+- the files in notes, canvases, tasks and extension records ([below](#the-same-file)).
 
 Each has its kind, id, title, date and `how` it is connected. A task has its `status`. A task or event that repeats has `repeats`, and its next day as `date`. A note that links the record also has the passage around the link.
 
@@ -52,6 +53,12 @@ Two addresses are the same without regard to `http` or `https`, capital letters 
 - An address that more than 50 records of a kind have, such as a home page, connects none of them. Asked about itself, it still gives them.
 - These come after all others of their kind, so they never take the place of a link, and `more` counts those left out.
 - A user name or password in an address is never given.
+
+### The same file
+
+Records that show, link or keep the same file are connected like those with the same address, with the `how` "has the same file" and `through: "file"`. A note, a canvas or a task has a file by its name, as in `![[photo.png]]`, in any letter case and whatever folder is written before it. An extension record has it by its id or name in a field called `attachment` or `file`, or in an image field. A name that no file of the workspace has connects nothing. The limits of 50 and 100 hold here too.
+
+Files need `read:notes`: without it two tasks with the same file aren't connected for the caller. Where notes are end-to-end encrypted the server doesn't know the files' names, and the app finds these connections on the device.
 
 ### A run's first message
 
@@ -95,7 +102,7 @@ With `me` as the record, the answer has what the caller wrote about themselves, 
 | Record out of scope, deleted or unknown | "Not found", the same answer for each. |
 | Extension the caller turned off | Its records are left out, for that member only. |
 | Archived note, project or routine | Left out of the connections. |
-| End-to-end encrypted notes, events or collections | Left out, and their kinds are named in `encrypted`. The app adds those that this device can open, also where they hold the same web address. It doesn't ask the server for an address in an encrypted record, so a readable extension record with the same one isn't listed there. |
+| End-to-end encrypted notes, events or collections | Left out, and their kinds are named in `encrypted`. The app adds those that this device can open, also where they hold the same web address or file. It doesn't ask the server for an address in an encrypted record, so a readable extension record with the same one isn't listed there. |
 | Record that a public form filled in, or that is end-to-end encrypted | Its fields give no facts, and an encrypted one has none at all. |
 | A clip, or a record that a public form filled in | The row has `untrusted: true`, and the run counts as having read outside text. |
 | A task or an event whose text a connected service or a calendar feed wrote | The run counts as having read outside text, as with [any other read](proposed-actions.md). The row looks like any other. |

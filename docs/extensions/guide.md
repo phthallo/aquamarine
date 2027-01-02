@@ -379,7 +379,9 @@ after adding it.
 
 A property that holds a web address connects the record to the notes, tasks,
 events and records with the same one. Give it `"format": "uri"`, or a name
-that is `url` or ends in `_url`.
+that is `url` or ends in `_url`. A property called `attachment` or `file`, or
+an `x-input: image` field, does the same for a workspace file, by its id
+(`attachment:<id>` too) or its name.
 
 To show records of your extension that hold refs on the linked record's
 page, add `links` to the manifest:

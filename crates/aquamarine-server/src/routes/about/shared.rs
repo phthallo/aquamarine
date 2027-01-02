@@ -1,5 +1,5 @@
-//! What connects two records because both hold it, such as the same web
-//! address. No link to it is stored: the indexes on `record_ties` find the
+//! What connects two records because both hold it: the same web address or
+//! the same file. No link to it is stored: the indexes on `record_ties` find the
 //! texts that may hold what the subject does, and each is then read here. No
 //! address is ever opened.
 use std::collections::{HashMap, HashSet};
@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::{Entry, KINDS, Key, Kind, Links, Lookup, Named, Reads, Rows, Shape};
 use crate::ApiError;
 use crate::routes::extension_records::{self, Opened};
-use crate::routes::pages::canvas;
+use crate::routes::pages::{canvas, text};
 
 /// How records hold something of a kind, and how that connects two of them.
 pub(super) struct Shared {
@@ -52,6 +52,29 @@ pub(super) const ADDRESS: Shared = Shared {
         let longest = runs.flatten().max_by_key(|run| run.len())?;
         (!longest.is_empty()).then(|| longest.to_string())
     },
+};
+
+pub(super) const FILE: Shared = Shared {
+    how: "has the same file",
+    // By its name, as `![[photo.png]]` has it. `of_files` finds the file.
+    in_text: |text| {
+        let names = text::wikilink_titles(text).into_iter();
+        names
+            .filter_map(|title| {
+                let name = title.rsplit('/').next()?.trim();
+                Some(name.to_lowercase())
+            })
+            .collect()
+    },
+    field: |name, schema| {
+        matches!(name, "attachment" | "file") || schema["x-input"].as_str() == Some("image")
+    },
+    // Its id, or its name.
+    in_value: |value| {
+        let value = value.strip_prefix("attachment:").unwrap_or(value).trim();
+        (!value.is_empty()).then(|| value.to_lowercase())
+    },
+    needle: |file| (!file.contains(['"', '\\'])).then(|| file.to_string()),
 };
 
 /// The text in which a kind's rows hold what they share.
@@ -125,7 +148,10 @@ impl Things {
 
     /// A text that holds all of it, for `record_ties`.
     fn text(&self) -> String {
-        let of = |(_, one): &Thing| format!("https://{one}");
+        let of = |(kind, one): &Thing| match kind {
+            Kind::File => format!("[[{one}]]"),
+            _ => format!("https://{one}"),
+        };
         self.0.iter().map(of).collect::<Vec<_>>().join("\n")
     }
 
@@ -214,6 +240,40 @@ pub(super) fn connected<T>(
     })
 }
 
+/// Leaves of the files in `held` those that the workspace has, each by its id
+/// and by its name, in lower case and as it is written.
+async fn of_files(
+    conn: &mut PgConnection,
+    account: Uuid,
+    held: &mut Things,
+) -> Result<(), sqlx::Error> {
+    let files = held.0.extract_if(.., |(kind, _)| *kind == Kind::File);
+    let files: Vec<String> = files.map(|(_, file)| file).collect();
+    if files.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<Uuid> = files.iter().filter_map(|file| file.parse().ok()).collect();
+    let found: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT id, name FROM attachments WHERE account_id = $1 \
+         AND (lower(name) = ANY($2) OR id = ANY($3))",
+    )
+    .bind(account)
+    .bind(&files)
+    .bind(&ids)
+    .fetch_all(conn)
+    .await?;
+    for (id, name) in found {
+        let name = name.unwrap_or_default();
+        for file in [id.to_string(), name.to_lowercase(), name] {
+            let file = (Kind::File, file);
+            if !file.1.is_empty() && !held.0.contains(&file) {
+                held.0.push(file);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The app's own records of the kinds in `of` that hold what the subject `key`
 /// does, by kind, each with how that connects the two, and what it holds.
 /// `known`: what it holds, for one that isn't the app's own.
@@ -221,7 +281,7 @@ async fn holding(
     conn: &mut PgConnection,
     account: Uuid,
     key: &Key,
-    known: Option<Things>,
+    mut known: Option<Things>,
     reads: impl Fn(Kind) -> bool,
     of: impl Fn(Kind) -> bool,
 ) -> Result<(Things, Vec<(Kind, Uuid, &'static str)>), sqlx::Error> {
@@ -239,8 +299,16 @@ async fn holding(
         },
         _ => "SELECT false AS canvas, $2::text AS text".into(),
     };
-    if known.as_ref().is_some_and(Things::is_empty) {
-        return Ok(Default::default());
+    let own_kinds = |held: &mut Things| {
+        held.0.retain(|(kind, _)| reads(*kind));
+        held.0.truncate(MOST);
+    };
+    if let Some(known) = &mut known {
+        own_kinds(known);
+        of_files(conn, account, known).await?;
+        if known.is_empty() {
+            return Ok(Default::default());
+        }
     }
     let mut sql = format!(
         "WITH own AS MATERIALIZED \
@@ -276,9 +344,15 @@ async fn holding(
         of_kind.push((row.try_get("id")?, held));
     }
     let own = read.remove("").and_then(|mut own| own.pop());
-    let mut held = known.or(own.map(|(_, held)| held)).unwrap_or_default();
-    held.0.retain(|(kind, _)| reads(*kind));
-    held.0.truncate(MOST);
+    let held = match known {
+        Some(known) => known,
+        None => {
+            let mut held = own.map(|(_, held)| held).unwrap_or_default();
+            own_kinds(&mut held);
+            of_files(conn, account, &mut held).await?;
+            held
+        }
+    };
     let mut found = Vec::new();
     for (kind, rows) in read {
         let Some(kind) = Kind::of(kind) else { continue };

@@ -1,8 +1,9 @@
 //! `GET /related?ref=task:<id>` or `?ref=event:<id>`: up to 3 notes
 //! related to a task or event, for Resurfacing's strip on Today (G33).
 //! Plain rules, no model, so it works with AI off: notes the item links or
-//! that link it, notes that have the same web address, notes that share its
-//! people, notes of its project, then notes matching its title's words.
+//! that link it, notes that have the same web address or file, notes that
+//! share its people, notes of its project, then notes matching its title's
+//! words.
 //! Answers nothing unless the member added Resurfacing and its workflow isn't
 //! Off.
 use std::collections::HashMap;

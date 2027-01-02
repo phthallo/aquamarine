@@ -23,7 +23,7 @@ export function coreRef(kind: CoreKind, id: string) {
 // What each kind is called beside its title; an extension's record needs no name.
 export const LINK_KINDS: Record<Backlink["kind"], string> = { note: "Note", task: "Task", event: "Event", project: "Project", routine: "Routine", record: "" };
 
-const THROUGH: Record<string, string> = { address: "Same address" };
+const THROUGH: Record<string, string> = { address: "Same address", file: "Same file" };
 
 export const linkWords = (link: Backlink) => (link.through ? THROUGH[link.through] : LINK_KINDS[link.kind]) ?? "";
 
