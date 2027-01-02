@@ -30,7 +30,7 @@ async function openBehaviour(store: Store) {
   const { el } = settingsScreen(store, "behaviour");
   document.body.append(el);
   await waitFor(() => expect(el.textContent).toContain("Check with AI"));
-  const labels = () => [...el.querySelectorAll<HTMLElement>(".row label")].filter((l) => l.textContent!.startsWith("Send "));
+  const labels = () => [...el.querySelectorAll<HTMLElement>(".row label")].filter((l) => /^Send (what|my) /.test(l.textContent!));
   const names = () => labels().map((l) => l.textContent);
   const checked = () => labels().map((l) => l.closest(".row")!.querySelector<HTMLInputElement>('input[role="switch"]')!.checked);
   const hints = () => labels().map((l) => l.closest(".row")!.querySelector(".hint")?.textContent);

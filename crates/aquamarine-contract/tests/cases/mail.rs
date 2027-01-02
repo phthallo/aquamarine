@@ -498,7 +498,7 @@ fn reads_never_wait(env: &Env) -> Outcome {
         allow(chat, json!(["slack_read_thread"]))?;
         run(&ws, mail, true)?.same("/actions", json!([]))?;
         let refused = "Error: Not done: a read can't wait for the person's answer, and this run read outside text \
-             (Settings › Behaviour: After reading outside text, sending out: Ask).";
+             (Settings › Behaviour: Send or publish after reading outside text: Ask).";
         if told().last().map(String::as_str) != Some(refused) || read() != (earlier + 1, 0) {
             return Err(format!(
                 "{called}, after an unlisted server's text, the model was told {:?}, after {:?} reads",

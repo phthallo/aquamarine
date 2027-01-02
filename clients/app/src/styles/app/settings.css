@@ -82,8 +82,9 @@
 .settings .swatches:not(.theme-swatch) { display: flex; gap: 6px; }
 .settings .row > select, .settings .row > input { width: auto; }
 /* One control column: a text field, alone or in a form with its buttons,
-   takes the same width, so their left edges line up down the page. */
-.settings { --settings-control: 22rem; }
+   takes the same width, so their left edges line up down the page. In a narrow
+   row it is a part of the row, which leaves a short label its line. */
+.settings { --settings-control: min(22rem, 55%); }
 .settings .row > input:is([type="text"], [type="email"], [type="url"], [type="password"], [type="search"]),
 .settings .row:not(.block) > form.row { flex: 0 1 var(--settings-control); width: var(--settings-control); min-width: 0; }
 .settings .row:not(.block) > form.row { flex-wrap: nowrap; }
@@ -97,9 +98,9 @@
 /* The group goes under its label where both don't fit on one line. */
 .settings .row:not(.block):has(> .segment) { flex-wrap: wrap; row-gap: 6px; }
 .settings .row:not(.block) > div:first-child ~ .segment { margin-left: auto; }
-/* Beside a control-column control, the control shrinks before the label does,
-   so a short label never breaks inside a word. The label wraps past half the row. */
-.settings .row:not(.block):has(> :where(select, .segment, .tz-trigger, .member-picker, form.row, input:is([type="text"], [type="email"], [type="url"], [type="password"], [type="search"]))) > div:first-child { flex-shrink: 0; max-width: 50%; }
+/* Beside a control-column control, the label wraps in what that leaves, so
+   that no long label or hint makes its control narrower than the others. */
+.settings .row:not(.block):has(> :where(select, .segment, .tz-trigger, .member-picker, form.row, input:is([type="text"], [type="email"], [type="url"], [type="password"], [type="search"]))) > div:first-child { flex-shrink: 0; max-width: calc(100% - var(--settings-control) - 16px); }
 /* As tall as the selects and fields beside it. */
 .settings .row:not(.block) > .segment { min-height: var(--btn-h); }
 .settings .row.block { flex-direction: column; align-items: stretch; }

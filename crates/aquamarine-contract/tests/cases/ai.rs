@@ -12840,7 +12840,7 @@ fn workflow_web_fetch(env: &Env) -> Outcome {
 
 /// After a run reads a web page, another service's tool that the member
 /// lets run without asking waits instead, with the setting named, while the
-/// member's "After reading outside text, sending out" is Ask. With Block
+/// member's "Send or publish after reading outside text" is Ask. With Block
 /// the call is refused, and a workflow's own "allow" lets it run. A call by
 /// the tool's name and one through `call_tool` are judged alike.
 fn workflow_send_after_outside_text(env: &Env) -> Outcome {
@@ -12963,7 +12963,7 @@ fn workflow_send_after_outside_text(env: &Env) -> Outcome {
 
         let asks = run()?;
         let reason = "Waits for you because this run read outside text (Settings › Behaviour: \
-            After reading outside text, sending out: Ask).";
+            Send or publish after reading outside text: Ask).";
         for (n, words) in ["notes", "plans"].iter().enumerate() {
             asks.same(&format!("/actions/{n}/status"), json!("proposed"))?;
             asks.same(&format!("/actions/{n}/wait_reason"), json!(reason))?;
@@ -12987,7 +12987,7 @@ fn workflow_send_after_outside_text(env: &Env) -> Outcome {
         let blocked = run()?;
         blocked.same("/actions", json!([]))?;
         let refused = "Error: Not done. Blocked because this run read outside text (Settings › Behaviour: \
-            After reading outside text, sending out: Block).";
+            Send or publish after reading outside text: Block).";
         if calls_made() != 0 || told() != [refused, refused, WRONG_PLACE] {
             return Err(format!("with Block the search was told {:?}", told()));
         }
@@ -13261,7 +13261,7 @@ fn workflow_read_clip(env: &Env) -> Outcome {
             "/actions/0/wait_reason",
             json!(
                 "Waits for you because this run read outside text (Settings › Behaviour: \
-                After reading outside text, sending out: Ask)."
+                Send or publish after reading outside text: Ask)."
             ),
         )?;
         if calls_made() != 0 {
