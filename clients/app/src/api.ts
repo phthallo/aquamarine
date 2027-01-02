@@ -305,7 +305,13 @@ export class Api {
     let response: Response;
     const started = performance.now();
     const sentAt = Date.now();
-    const limit = AbortSignal.timeout(timeout ?? (multipart || raw ? 120000 : 20000));
+    const wait = timeout ?? (multipart || raw ? 120000 : 20000);
+    // An upload that tells how far it is has as long as it moves.
+    const still = progress && new AbortController();
+    let stillTimer: ReturnType<typeof setTimeout> | undefined;
+    const moved = () => { clearTimeout(stillTimer); stillTimer = setTimeout(() => still!.abort(), wait); };
+    if (still) moved();
+    const limit = still ? still.signal : AbortSignal.timeout(wait);
     const quiet = silent ? new AbortController() : null;
     const quietTimer = quiet && setTimeout(() => quiet.abort(), silent);
     const stop = quiet ? eitherSignal(limit, quiet.signal) : limit;
@@ -316,7 +322,7 @@ export class Api {
         ...(body !== undefined && { body: multipart || raw ? (body as BodyInit) : JSON.stringify(body) }),
         signal: signal ? eitherSignal(stop, signal) : stop,
         ...(keepalive && { keepalive }),
-        ...(progress && { progress })
+        ...(progress && { progress: (part: number) => { moved(); progress(part); } })
       };
       response = await this.fetch(url.toString(), init);
     } catch {
@@ -328,6 +334,7 @@ export class Api {
       throw new ApiError(0, UNREACHABLE);
     } finally {
       if (quietTimer) clearTimeout(quietTimer);
+      clearTimeout(stillTimer);
     }
     if (![502, 503, 504].includes(response.status)) Api.downSince = 0;
     else Api.downSince ||= sentAt;
@@ -528,7 +535,8 @@ export class Api {
   // ciphertext and key version.
   attachments() { return this.get<{ attachments: StoredAttachment[] }>("/attachments").then((r) => r.attachments); }
   async uploadAttachment(id: string, query: Query, body: Blob | Uint8Array, contentType: string, watch: UploadWatch = {}): Promise<StoredAttachment> {
-    const response = await this.request("POST", "/attachments", { query: { id, ...query }, body, contentType, timeout: 300000, ...watch });
+    // Files go with `progress`, so that `timeout` is the time without any.
+    const response = await this.request("POST", "/attachments", { query: { id, ...query }, body, contentType, timeout: 300000, progress: () => {}, ...watch });
     return response.json();
   }
   async attachmentBytes(id: string): Promise<Blob> {
@@ -539,7 +547,7 @@ export class Api {
   // A new version of the file under the same id; `version` names the
   // version its current bytes become, so a retry makes no second one.
   async replaceAttachment(id: string, version: string, query: Query, body: Blob | Uint8Array, contentType: string): Promise<StoredAttachment> {
-    const response = await this.request("PUT", `/attachments/${encodeURIComponent(id)}`, { query: { version, ...query }, body, contentType, timeout: 300000 });
+    const response = await this.request("PUT", `/attachments/${encodeURIComponent(id)}`, { query: { version, ...query }, body, contentType, timeout: 300000, progress: () => {} });
     return response.json();
   }
   // What a video or a sound looks like: in the body, since proxies log addresses.
