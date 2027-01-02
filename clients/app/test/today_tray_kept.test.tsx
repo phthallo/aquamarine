@@ -848,7 +848,7 @@ describe("today's tray photos and files", () => {
     send(box);
     expect(await screen.findByText("Not uploaded: Files can be at most 25 MB")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Discard" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Remove / })).toBeTruthy();
     store.stop();
   });
 

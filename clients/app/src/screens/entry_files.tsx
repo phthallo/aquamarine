@@ -84,7 +84,7 @@ function Line(props: Props & { name: string }) {
         </Show>
         <Switch>
           <Match when={state() === "stored"}><Show when={stored()}>{(a) => <span class="entry-file-note">{isHeic(a()) ? "Can't preview HEIC" : fileSize(a().size)}</span>}</Show></Match>
-          <Match when={state() === "missing"}><span class="entry-file-note">{store().attachments.complete ? "Not uploaded yet" : "Not available"}</span></Match>
+          <Match when={state() === "missing"}><span class="entry-file-note">{store().attachments.complete ? "Not uploaded yet" : "Can't open on this device"}</span></Match>
           <Match when={state() === "waiting"}><span class="entry-file-note">Waiting{suffix()}</span></Match>
           <Match when={state() === "sending"}><span class="entry-file-note">{fileSize(upload()?.size ?? 0)}{suffix()}</span></Match>
           <Match when={state() === "offline"}><span class="entry-file-note">Uploads when online{suffix()}</span></Match>
@@ -96,7 +96,7 @@ function Line(props: Props & { name: string }) {
         <Match when={state() === "failed"}>
           <span class="entry-file-actions">
             <Show when={!upload()?.refused}><Button variant="link" size="sm" class="h-auto p-0" onClick={() => { const u = upload(); if (u) props.store.attachments.retry(u.id); }}>Try again</Button></Show>
-            <Button variant="link" size="sm" class="h-auto p-0" onClick={remove}>Discard</Button>
+            <Button variant="link" size="sm" class="h-auto p-0" aria-label={`Remove ${props.name}`} onClick={remove}>Remove</Button>
           </span>
         </Match>
         <Match when={stored() && savesFiles(props.store)}>
