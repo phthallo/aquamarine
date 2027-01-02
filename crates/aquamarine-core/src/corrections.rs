@@ -685,6 +685,12 @@ fn time_words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Whether `text` names a day or time. A number may count things: "2 milk".
+fn names_time(text: &str) -> bool {
+    let digit = |word: &String| word.contains(|c: char| c.is_ascii_digit());
+    TIME_NUMBER.is_match(&text.to_lowercase()) || time_words(text).iter().any(|w| !digit(w))
+}
+
 /// Whether `text` names a day or time that `before` does not.
 fn adds_time(text: &str, before: &str) -> bool {
     let before = time_words(before);
@@ -711,7 +717,11 @@ fn new_time(old: Option<&Subject>, old_text: &str, p: &Proposed) -> bool {
         old.and_then(|o| o.title.as_deref()),
     ];
     let known: Vec<&str> = known.into_iter().flatten().chain([old_text]).collect();
-    let now = p.about.said.as_ref().filter(|_| old.is_some());
+    // One kept without its day can't tell that day from the day of another plan
+    // in the sentence, but the words of the suggestion can when they name it.
+    let undated = old.is_some_and(|o| o.day.is_none() && o.time.is_none());
+    let now = p.about.said.as_ref();
+    let now = now.filter(|_| old.is_some() && !(undated && names_time(&p.text)));
     adds_time(now.unwrap_or(&p.text), &known.join("\n"))
 }
 
