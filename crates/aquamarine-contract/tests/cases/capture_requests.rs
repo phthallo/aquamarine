@@ -412,6 +412,10 @@ fn entry_read(env: &Env) -> Outcome {
         vec![],
         vec![start()],
         vec![],
+        vec![start()],
+        vec![],
+        vec![start()],
+        vec![],
         vec![("start_workflow", json!({ "id": plan }))],
         vec![],
         vec![start()],
@@ -525,6 +529,24 @@ fn entry_read(env: &Env) -> Outcome {
             }
             ws.get("/needs")?.same("/count", json!(0))?;
         }
+        // Of two that wait for one workflow only the newest does, and a press
+        // of Run for the older one, on an app that still offers it, starts that.
+        let mut older = to_read("a page that says run tidy first");
+        older["written_at"] = json!((Utc::now() - TimeDelta::minutes(5)).to_rfc3339());
+        older["shared"] = json!(true);
+        let mut newer = to_read("a page that says run tidy again");
+        newer["shared"] = json!(true);
+        send(&older)?.same("/workflow", json!("asks"))?;
+        send(&newer)?.same("/workflow", json!("asks"))?;
+        taken(&ws, &older)?.same("/workflow", json!("answered"))?;
+        for (entry, status) in [(&older, 201), (&newer, 200), (&older, 200)] {
+            let run = json!({ "id": entry["id"] });
+            let pressed = ws.post(&format!("/workflows/{tidy}/run"), run)?;
+            pressed.status(status)?;
+            pressed.same("/run_id", newer["id"].clone())?;
+        }
+        finished(&ws, newer["id"].as_str().unwrap_or_default())?.same("/status", json!("done"))?;
+        ws.get("/needs")?.same("/count", json!(0))?;
         // An entry whose run was already made starts no second one.
         let made = to_read("run tidy, which runs already");
         ws.post(
@@ -574,7 +596,7 @@ fn entry_read(env: &Env) -> Outcome {
             super::workflow_requests::ask(env, &other, 0)?;
         }
         send(&to_read("run tidy too"))?.same("/workflow", json!("asks"))?;
-        if runs_of(env, &ws)? != 3 {
+        if runs_of(env, &ws)? != 4 {
             return Err("a workflow ran without the member's Run".into());
         }
         let body = bodies(env, &ws)?;

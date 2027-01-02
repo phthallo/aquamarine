@@ -159,6 +159,35 @@ async fn withdraw(
     Ok(())
 }
 
+/// The run that a newer entry asked `workflow` for, when the entry's own
+/// request no longer waits: an app that has not heard of it still offers Run.
+pub(super) async fn newer(
+    conn: &mut PgConnection,
+    (account, user): (Uuid, Uuid),
+    entry: Uuid,
+    workflow: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT r.id FROM journal_entries e \
+         JOIN journal_entries n ON n.account_id = e.account_id AND n.user_id = e.user_id \
+           AND (COALESCE(n.written_at, n.created_at), n.id) \
+             > (COALESCE(e.written_at, e.created_at), e.id) \
+         CROSS JOIN LATERAL (SELECT COALESCE(n.workflow_run_id, n.id) AS id) r \
+         WHERE e.account_id = $1 AND e.user_id = $2 AND e.id = $3 \
+           AND e.workflow_id IS NULL AND e.workflow_answered AND (n.workflow_id = $4 \
+             OR EXISTS (SELECT 1 FROM workflow_requests q \
+               WHERE q.run_id = r.id AND q.workflow_id = $4) \
+             OR EXISTS (SELECT 1 FROM ai_runs a WHERE a.id = r.id AND a.workflow_id = $4)) \
+         ORDER BY COALESCE(n.written_at, n.created_at) DESC, n.id DESC LIMIT 1",
+    )
+    .bind(account)
+    .bind(user)
+    .bind(entry)
+    .bind(workflow)
+    .fetch_optional(conn)
+    .await
+}
+
 /// Ends the wait of the entry's workflow for Run.
 pub(super) async fn answered(
     conn: &mut PgConnection,
@@ -386,6 +415,7 @@ async fn leave_note(
     pages::change_body(&mut tx, entry.account_id, &mut changes, page, |body| {
         let without = without_entry(body, &line);
         left = without.is_some();
+        shared = without.as_deref().is_some_and(|b| has_entry(b, anchor));
         without.unwrap_or_else(|| body.to_string())
     })
     .await?;
@@ -403,6 +433,7 @@ async fn leave_note(
     .bind(page)
     .bind(anchor)
     .bind(time::now())
+    .bind(shared)
     .fetch_all(&mut *tx)
     .await?;
     for task in tasks {
@@ -416,7 +447,6 @@ async fn leave_note(
 
 async fn mark_left(conn: &mut PgConnection, entry: &Entry) -> Result<(), sqlx::Error> {
     sqlx::query(
-        shared = without.as_deref().is_some_and(|b| has_entry(b, anchor));
         "UPDATE journal_entries SET left_note = true \
          WHERE account_id = $1 AND user_id = $2 AND id = $3",
     )
@@ -427,4 +457,3 @@ async fn mark_left(conn: &mut PgConnection, entry: &Entry) -> Result<(), sqlx::E
     .await?;
     Ok(())
 }
-    .bind(shared)
