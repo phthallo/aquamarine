@@ -92,6 +92,9 @@ export abstract class StoreSearch extends StoreNotifications {
     return body?.trim() ? body : undefined;
   }
 
+  // Whether the server can't read `event`.
+  sealedEvent(event: CalendarEvent) { return this._sealedEvents.has(event.id); }
+
   // The server's search, with the encrypted bodies it cannot read searched
   // here. The server still matches their titles.
   async search(typed: string, chosen: SearchFilters = {}): Promise<SearchResults> {
@@ -101,7 +104,7 @@ export abstract class StoreSearch extends StoreNotifications {
     const results = { ...answer, events: answer.events || [], records: answer.records || [] };
     // The server cannot read a sealed event, so this device's copy is searched.
     const shown = new Set(results.events.map((e) => e.id));
-    const sealed = this.localSearch(query, filters).events.filter((e) => this._sealedEvents.has(e.id) && !shown.has(e.id));
+    const sealed = this.localSearch(query, filters).events.filter((e) => this.sealedEvent(e) && !shown.has(e.id));
     const q = query.trim().toLowerCase();
     if (sealed.length) results.events = byMatch(q, [...results.events, ...sealed], eventFields, latestStart);
     if (!(await this.encryptsPages())) return results;
@@ -143,10 +146,11 @@ export abstract class StoreSearch extends StoreNotifications {
 
   // What the server's search answers, in its order, from the records on
   // this device: events of the days it last fetched, and no extension records.
-  localSearch(typed: string, chosen: SearchFilters = {}): SearchResults {
+  // `all`: without words, every record that passes the filters.
+  localSearch(typed: string, chosen: SearchFilters = {}, all = false): SearchResults {
     const { query, filters } = typedFilters(typed, chosen);
     const q = query.trim().toLowerCase();
-    const open = q === "" && anyFilter(filters);
+    const open = q === "" && (all || anyFilter(filters));
     const hit = (...fields: (string | null | undefined)[]) => open || (q !== "" && holdsWords(q, ...fields));
     const notes = [...this.pageList, ...this.archivedPages.filter(isNote)].filter((p) => passes(filters, "pages", p));
     const days = this.dailyNotesOn(q, notes);

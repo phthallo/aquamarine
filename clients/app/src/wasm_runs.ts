@@ -12,7 +12,7 @@ let loading: Promise<Runs> | null = null;
 export const runsJson = (value: unknown) => JSON.stringify(value, (_, v) => (typeof v === "string" ? v.replace(/\p{Surrogate}/gu, "\ufffd") : v));
 
 // The rules that read every note.
-type Call = "note_pass" | "filing_places" | "filing_settled";
+type Call = "close_matches" | "note_pass" | "filing_places" | "filing_settled";
 
 // One of them in a worker, or on the page where there are none.
 export async function runsCall<C extends Call>(call: C, ...args: Parameters<Runs[C]>): Promise<string> {

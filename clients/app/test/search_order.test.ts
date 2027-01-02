@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { closeMatches } from "../src/close_matches";
 import { Store } from "../src/store";
 import { fakeServer, memoryStorage } from "./fake_server.js";
 import tables from "../../../crates/aquamarine-contract/tests/cases/search_order.json";
@@ -17,7 +18,7 @@ const cases = tables.flatMap((table) => table.queries.map((query) => ({ query, t
 
 describe("search on this device", () => {
   // The server's search is checked with the same tables (workspace/search-words).
-  it.each(cases)("finds the records that hold every word of $query, after those that hold all of it", async ({ query, table }) => {
+  it.each(cases)("finds the records that hold every word of $query, after those that hold all of it, or else what comes close", async ({ query, table }) => {
     const rows = [...table.found, ...table.missing];
     const store = await open({
       pages: rows.map((r, i) => ({ id: `n${i}`, kind: "page", title: r.title, body: r.text, updated_at: at(i) })),
@@ -27,7 +28,10 @@ describe("search on this device", () => {
       events: rows.map((r, i) => ({ id: `e${i}`, title: r.title, location: r.text, starts_at: `2026-11-03T10:0${i}:00`, ends_at: "2026-11-03T11:00:00" })),
       projects: rows.map((r, i) => ({ id: `p${i}`, name: r.title, other_names: r.text ? [r.text] : [], position: i }))
     });
-    const found = store.localSearch(query);
+    const exact = store.localSearch(query);
+    const close = await closeMatches(store, query, {}, () => true, true);
+    expect(!!close).toBe(!!table.close);
+    const found = close ?? exact;
     const want = table.found.map((r) => r.title);
     expect(found.pages.map((p) => p.title)).toEqual(want);
     expect(found.tasks.map((t) => t.title)).toEqual(want);
