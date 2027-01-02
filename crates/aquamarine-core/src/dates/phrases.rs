@@ -742,7 +742,21 @@ fn date_context(m: &Match) -> bool {
     TIME_AFTER.is_match(rest)
         || DATE_AFTER.is_match(rest)
         || abbreviation
+        || starts_days(m)
         || (rest.starts_with(':') && LABEL_HEAD.is_match(m.before()))
+}
+
+/// Whether the day is where the repeat or the list of days before it starts:
+/// "every day starting mon". "Every day from sun" may be about the sun.
+fn starts_days(m: &Match) -> bool {
+    static START: LazyLock<Regex> =
+        LazyLock::new(|| re(r"(?i)\b(?:(from)|starting|starts|beginning)[\t ]+(?:on[\t ]+)?$"));
+    START.captures(m.before()).is_some_and(|word| {
+        let sun =
+            word.get(1).is_some() && m.group(2).is_some_and(|d| d.eq_ignore_ascii_case("sun"));
+        let word = word.get(0).expect("group 0").range();
+        !sun && recurrence::days_starting(m.text, &word, m.whole().end())
+    })
 }
 
 /// Whether the text starts with a word naming a day: "at 3 tmrw".

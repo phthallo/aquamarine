@@ -2155,6 +2155,20 @@ mod tests {
                 date(2026, 11, 6),
             ),
             (
+                "gym every day starting mon",
+                "gym",
+                "daily",
+                date(2026, 11, 9),
+                date(2026, 11, 9),
+            ),
+            (
+                "gym every mon and wed from sat",
+                "gym",
+                "FREQ=WEEKLY;BYDAY=MO,WE",
+                date(2026, 11, 9),
+                date(2026, 11, 7),
+            ),
+            (
                 "gym every wed starting next week",
                 "gym",
                 "weekly",
@@ -2222,6 +2236,10 @@ mod tests {
             ("daily: meds", "meds"),
             ("gym every tue 7pm for 45 min", "gym"),
             ("study mon-fri 7pm for 2 hours", "study"),
+            (
+                "protect plants every day from sun",
+                "protect plants from sun",
+            ),
         ] {
             let r = parsed(line);
             if r.title != title || r.recurrence.is_none() {
