@@ -12,7 +12,7 @@ import { suggestSource } from "../src/screens/note_suggestions";
 import { SourceEditor } from "../src/screens/source_editor";
 import type { Known } from "../src/suggestions";
 import type { Nav } from "../src/screens/shell";
-import type { AiSuggestionRequest, CalendarEvent, Task } from "../src/types";
+import type { AiSuggestionRequest, CalendarEvent, JournalCapture, Task } from "../src/types";
 
 // Accepting a suggestion changes only the matched words: the line keeps its
 // kind and the marks around the words, and Undo puts the note back exactly.
@@ -34,7 +34,7 @@ afterEach(() => { document.body.innerHTML = ""; localStorage.clear(); });
 // writer's own.
 type AiLinks = [words: string, title: string, kind?: "link" | "task" | "event", same?: string | null, fields?: Record<string, string>, owner?: number][];
 
-async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null, task: string | Partial<Task & CalendarEvent> | Partial<Task & CalendarEvent>[] | null = null, tiers: Record<string, string> = {}, due: string | null = "2026-12-18", mistakes: { quote: string; message: string; fix: string }[] = []) {
+async function edit(title: string, body: string, mode: "Edit" | "Source", ai: AiLinks | null = null, task: string | Partial<Task & CalendarEvent> | Partial<Task & CalendarEvent>[] | null = null, tiers: Record<string, string> = {}, due: string | null = "2026-12-18", mistakes: { quote: string; message: string; fix: string }[] = [], captures: JournalCapture[] = []) {
   const records = (task ? [task].flat() : []).map((t, i) => ({ id: `t${i + 1}`, ...(typeof t === "string" ? { title: t } : t) }));
   const server = fakeServer({ pages: [
     { id: "p1", title, body, updated_at: "2026-11-01T10:00:00Z" },
@@ -42,6 +42,7 @@ async function edit(title: string, body: string, mode: "Edit" | "Source", ai: Ai
     { id: "p3", title: "Hobbies", body: "", updated_at: "2026-11-01T10:00:00Z" }
   ], tasks: records.filter((t) => !("starts_at" in t)).map((t, i) => ({ due_on: due, status: "inbox", position: i + 1, tags: [], ...t })), events: records.filter((t) => "starts_at" in t), preferences: { suggest_tiers: tiers } });
   if (ai) server.me.user.ai_enabled = true;
+  server.state.captures = captures;
   let answered = 0;
   const fetch = async (url: RequestInfo | URL, init: RequestInit = {}) => {
     if (!ai || !String(url).endsWith("/ai/suggestions")) return server.fetch(url, init);
@@ -183,7 +184,10 @@ describe("a to-do in a journal entry", () => {
   const visit = { title: "Dentist appointment", starts_at: "2026-12-18T15:00:00Z", ends_at: "2026-12-18T16:00:00Z" };
   const two = "[ ] buy milk friday 3pm\n[ ] water the plants friday 4pm";
   // The second entry, which has no task, is offered in every row.
-  it.each<[string, "Edit" | "Source", string, AiLinks | null, Partial<Task & CalendarEvent> | Partial<Task & CalendarEvent>[] | null, string[]]>([
+  type Row = [string, "Edit" | "Source", string, AiLinks | null, Partial<Task & CalendarEvent> | Partial<Task & CalendarEvent>[] | null, string[], JournalCapture[]?];
+  const capture = (ai_read: boolean) => (tasks: number): JournalCapture[] => [{ anchor: "10:26", ai_read, tasks }];
+  const [read, unread] = [capture(true), capture(false)];
+  it.each<Row>([
     ["is offered in an entry kept as a note", "Edit", milk, [], null, [`Add task: ${milk}`]],
     ["is offered in an entry kept as a note", "Source", milk, [], null, [`Add task: ${milk}`]],
     ["is not offered once Capture made a task with another title", "Edit", milk, [], made, []],
@@ -200,31 +204,37 @@ describe("a to-do in a journal entry", () => {
     ["is offered under a heading below the entry", "Edit", "shopping\n\n # Plan\ndentist friday 3pm", [], made, [dentist]],
     ["is offered under a heading below the entry", "Source", "shopping\n\n # Plan\ndentist friday 3pm", [], made, [dentist]],
     ["is offered after a blank line below a line that starts with #", "Edit", "shopping\n # list\n\ndentist friday 3pm", [], made, [dentist]],
-    // With the AI off, Capture reads only the checkbox lines.
-    ["is offered beside a checkbox line's task with the AI off", "Edit", "[ ] buy milk\ndentist friday 3pm", null, box, [dentist]],
-    ["is offered beside a checkbox line's task with the AI off", "Source", "[ ] buy milk\ndentist friday 3pm", null, box, [dentist]],
-    ["is not offered beside a checkbox line's task with the AI on, which may have filed it", "Edit", "[ ] buy milk\ndentist friday 3pm", [], box, []],
-    ["is not offered on a checkbox line with a task and the AI off", "Edit", "[ ] buy milk friday 3pm\ntired", null, box, []],
-    ["is not offered once an entry has more tasks than checkbox lines, with the AI off", "Edit", "[ ] buy milk\ndentist friday 3pm", null, [box, { ...made, title: "Dentist" }], []],
-    ["is not offered once an entry has more tasks than checkbox lines, with the AI off", "Source", "[ ] buy milk\ndentist friday 3pm", null, [box, { ...made, title: "Dentist" }], []],
+    // Without the AI, Capture reads only the checkbox lines.
+    ["is offered beside a checkbox line's task when the AI didn't read the entry", "Edit", "[ ] buy milk\ndentist friday 3pm", null, box, [dentist], unread(1)],
+    ["is offered beside a checkbox line's task when the AI didn't read the entry", "Source", "[ ] buy milk\ndentist friday 3pm", null, box, [dentist], unread(1)],
+    ["is offered when the AI, on by now, didn't read the entry", "Edit", "[ ] buy milk\ndentist friday 3pm", [], box, [dentist], unread(1)],
+    ["is not offered beside a checkbox line's task when nobody knows whether the AI read the entry", "Edit", "[ ] buy milk\ndentist friday 3pm", null, box, []],
+    ["is not offered when the AI, off by now, read the entry", "Edit", "[ ] buy milk\ndentist friday 3pm", null, box, [], read(1)],
+    ["is not offered when the AI read the entry and its task is deleted", "Source", "dentist friday 3pm", null, null, [], read(0)],
+    ["is not offered on a checkbox line with a task", "Edit", "[ ] buy milk friday 3pm\ntired", null, box, [], unread(1)],
+    ["is not offered once an entry has more tasks than checkbox lines", "Edit", "[ ] buy milk\ndentist friday 3pm", null, [box, { ...made, title: "Dentist" }], [], unread(1)],
+    ["is not offered once an entry has more tasks than checkbox lines", "Source", "[ ] buy milk\ndentist friday 3pm", null, [box, { ...made, title: "Dentist" }], [], unread(1)],
     // One task for each line, one of them deleted.
     ...(["Edit", "Source"] as const).flatMap((mode) => [
-      ["is offered only on the checkbox line whose task is deleted, with the AI off", mode, "[ ] buy milk friday 5pm\ndentist friday 3pm", null, { ...made, title: "Dentist" }, ["Add event: buy milk, Fri 18 Dec, 17:00"]],
-      ["is offered only on the line whose task is deleted, with the AI off", mode, two, null, box, ["Add event: water the plants, Fri 18 Dec, 16:00"]],
-      ["is not offered once its task is renamed and moved, with the AI off", mode, "[ ] buy milk\ndentist friday 3pm", null, [box, { ...made, title: "Teeth", due_on: "2026-12-21" }], []],
-      ["is not offered on a ticked line whose task is done, with the AI off", mode, "[x] buy milk friday 3pm\ntired", null, { ...box, status: "done" }, []],
+      ["is not offered on a checkbox line whose task is deleted", mode, two, null, box, [], unread(2)],
+      ["is offered beside a checkbox line whose only task is deleted", mode, "[ ] buy milk friday 5pm\ndentist friday 3pm", null, null, [dentist], unread(1)],
+      ["is offered in a list typed below the entry, not in the entry's own", mode, "[ ] buy milk friday 5pm\n\n- [ ] water the plants friday 4pm", null, null, ["Add task: water the plants, due Fri 18 Dec, 16:00"], unread(1)],
+      ["is not offered below a blank line of the entry when its task is deleted", mode, "[ ] buy milk\n\n- [ ] water the plants friday 4pm", null, box, [], unread(2)],
+      ["is not offered in an entry that was moved here", mode, "buy milk friday 3pm", null, { ...box, page_id: "p2" }, []],
+      ["is not offered once its task is renamed and moved", mode, "[ ] buy milk\ndentist friday 3pm", null, [box, { ...made, title: "Teeth", due_on: "2026-12-21" }], [], unread(1)],
+      ["is not offered on a ticked line whose task is done", mode, "[x] buy milk friday 3pm\ntired", null, { ...box, status: "done" }, [], unread(1)],
       ["is offered in the other entry of the same minute", mode, "buy milk\n\n**10:26** dentist friday 3pm", [], box, [dentist]],
       ["is not offered beside its event under another title", mode, "dentist friday 3pm", [], visit, []],
       ["is not offered beside its event under another title, with the AI off", mode, "dentist friday 3pm", null, visit, []],
       ["is offered beside another event at the same time", mode, "dentist friday 3pm", [], { ...visit, title: "Team lunch" }, [dentist]],
       ["is not offered on a line that lists people", mode, "call w nora, piet h, ines b", [["call w nora, piet h, ines b", "Call Nora, Piet and Ines", "task"]], null, []],
       ["is offered on a line with one person and a thing to do", mode, "call nora about the keys", [], null, ["Add task: call nora about the keys"]]
-    ] as [string, "Edit" | "Source", string, AiLinks | null, Partial<Task & CalendarEvent> | Partial<Task & CalendarEvent>[] | null, string[]][])
-  ])("%s, in %s: %s", async (_, mode, words, ai, task, offered) => {
+    ] as Row[])
+  ])("%s, in %s: %s", async (_, mode, words, ai, task, offered, captures = []) => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 9) });
     const dispatched = vi.spyOn(RichView.prototype, "dispatch");
     onTestFinished(() => { vi.useRealTimers(); dispatched.mockRestore(); });
-    const t = await edit("2026-12-14", "", mode, ai, task, { task: "suggest" }, null);
+    const t = await edit("2026-12-14", "", mode, ai, task, { task: "suggest" }, null, [], captures);
     // Only lines written since the note opened are read as to-dos.
     const body = `## Journal\n\n**10:26** ${words}\n\n**10:31** call the landlord\n\nlast line`;
     if (mode === "Source") {

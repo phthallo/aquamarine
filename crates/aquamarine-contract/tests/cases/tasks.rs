@@ -491,6 +491,21 @@ fn journal_source(env: &Env) -> Outcome {
     .same("/source_anchor", json!("09:05:12"))?;
     ws.patch(&path, json!({ "page_id": null, "source_anchor": "09:05" }))?
         .same("/source_anchor", Value::Null)?;
+    // Whether the AI read an entry is unknown until the app says that it
+    // didn't, and stays known when the entry's tasks are deleted.
+    let captures = format!("/pages/{day}/captures");
+    ws.get(&captures)?.same("", json!([]))?;
+    let plain = json!({ "text": "Buy milk", "page_id": day, "source_anchor": "10:30", "entry_read": false });
+    for _ in 0..2 {
+        let milk = ws.post("/captures", plain.clone())?;
+        let milk = milk.at("/tasks/0/id").as_str().unwrap_or_default();
+        ws.delete(&format!("/tasks/{milk}"))?.ok()?;
+    }
+    ws.get(&captures)?.same(
+        "",
+        json!([{ "anchor": "10:30", "ai_read": false, "tasks": 2 }]),
+    )?;
+    stranger.get(&captures)?.status(404)?;
     for bad in ["24:00", "09:05:1"] {
         ws.post(
             "/tasks",

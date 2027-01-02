@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use super::client_ids;
 use super::identity::PROJECT_SHOWN;
+use super::journal;
 use super::tasks::{self, Fields, Stored, Ws};
 use crate::auth::{Controller, Ctx, Rule};
 use crate::changes::Changes;
@@ -266,6 +267,7 @@ async fn create(
         entry,
         id,
         Maker::Member(ctx.user.id),
+        &params,
     )
     .await?;
     let mut conn = state.pool.acquire().await?;
@@ -295,6 +297,7 @@ pub(crate) async fn run(
         None,
         None,
         Maker::Provider(provider),
+        &Params(serde_json::Map::new()),
     )
     .await?;
     Ok(made.0)
@@ -310,7 +313,9 @@ enum Maker<'a> {
 
 /// `run` under the capture id a device picked, answering whether the
 /// capture was already made. The capture and its tasks commit together, so
-/// a repeat finds either both or neither.
+/// a repeat finds either both or neither. `params`: the request, for whether
+/// the AI reads the entry.
+#[allow(clippy::too_many_arguments)]
 async fn capture(
     pool: &PgPool,
     ws: &Ws,
@@ -319,6 +324,7 @@ async fn capture(
     entry: Option<(Uuid, Option<String>)>,
     id: Option<Uuid>,
     maker: Maker<'_>,
+    params: &Params,
 ) -> Result<(Vec<Stored>, bool), ApiError> {
     if text.chars().count() > MAX_TEXT {
         return Err(params::invalid(&[format!(
@@ -404,6 +410,10 @@ async fn capture(
     .bind(time::now())
     .execute(&mut *tx)
     .await?;
+    if let Some((page, anchor)) = &entry {
+        let entry = (Some(*page), anchor.as_deref());
+        journal::captured_unread(&mut tx, params, entry, made.len()).await?;
+    }
     let events = changes.save(&mut tx).await?;
     tx.commit().await?;
     events.send(pool);
