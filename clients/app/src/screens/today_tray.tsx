@@ -28,7 +28,7 @@ import { Composer } from "../ui/composer";
 import { IconButton } from "../ui/icon-button";
 import { createHoverPopover, Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { ReadingChips } from "../ui/reading-chips";
-import { NARROW, useMedia } from "../ui/responsive";
+import { COARSE, NARROW, useMedia } from "../ui/responsive";
 import { journalAuthor, journalEntries, journalEntry, entryAnchor, withJournalEntry, linesOutsideJournal } from "../journal";
 import { LINK_LINE, linkWords, shownWords } from "../journal_links";
 import { ownMenu } from "../menu_target";
@@ -43,6 +43,7 @@ import { hostFor } from "../extensions/hosts";
 import type { ExtensionReading } from "../extensions/host";
 import { anchoredAsk, askMode, setAskMode, sheetAnswer } from "../ask_mode";
 import { askedFrom } from "../focus_return";
+import { keepFocus } from "../keep_focus";
 import { screenContext } from "../screen_context";
 import { sealedNotes, TextSent } from "./text_sent";
 import { foundNotes } from "../found_notes";
@@ -464,7 +465,8 @@ export function DayTray(props: {
   };
   // Focus moves within the Answer press, or a phone keeps its keyboard closed.
   // Under a card, the box turns by itself.
-  createEffect(on(answering, (a) => { if (a && !a.calm && !props.bare) input?.focus(); }, { defer: true }));
+  // A reply kept from before a reload comes back while the person may type elsewhere.
+  createEffect(on(answering, (a) => { if (a && !a.calm && !props.bare && !document.activeElement?.matches("input, textarea, [contenteditable=true]")) input?.focus(); }, { defer: true }));
   const landed = () => { const l = box().landed[0](); return l?.tray === me ? l.made : null; };
   // Named, only that record's line closes: an undo can end after a newer one came.
   const closeLanded = (made = landed()) => box().landed[1]((l) => (l?.tray === me && l.made === made ? null : l));
@@ -485,6 +487,22 @@ export function DayTray(props: {
     const top = rect ? log.scrollTop + rect.top - log.getBoundingClientRect().top : Infinity;
     log.scrollTop = Math.min(log.scrollHeight, at < 0 ? top : top + Math.max(0, rect!.height - log.clientHeight));
     put = log.scrollTop;
+  };
+  // What waits for an answer in the log: each question, "Which Sam?", set of
+  // changes and workflow, with its first button. `behind`: how many are above the focus.
+  const waiting = () => [...log.querySelectorAll(".ai-question, .tray-done > [data-asks], .ai-group, .waiting .tray-asked")].flatMap((el) => {
+    const button = el.querySelector<HTMLElement>(".uc-choices button:enabled, .accept:enabled, .ai-question-end:enabled, .tray-asked > button:enabled");
+    return button ? [{ el, button }] : [];
+  });
+  let behind = 0;
+  let answered: HTMLElement | null = null;
+  const nextWaiting = () => {
+    const all = waiting(), next = (all[behind] ?? all.at(-1))?.button;
+    if (next || !answered?.isConnected || !matchMedia(COARSE).matches) return next;
+    // In place of the write box, which would open the keyboard. The log's own
+    // ring would be cut off (wholeLines).
+    answered.tabIndex = -1;
+    return answered;
   };
   let put = 0;
   // A memo, so other changes to the store leave the scroll where it is.
@@ -763,7 +781,11 @@ export function DayTray(props: {
       </h2>
       {/* The entries in one line, while a card of Needs you has their room. */}
       <Show when={isToday() && entries().length}>{(n) => <button type="button" class="tray-fold" aria-expanded="false">{n()} {n() === 1 ? "entry" : "entries"}</button>}</Show>
-      <div class="tray-log" ref={(el) => { log = el; keepEnd(el); watchHeight(el); wholeLines(el); }} aria-live="polite">
+      <div class="tray-log" role="log" aria-label={heading()} tabIndex={-1} aria-live="polite"
+        ref={(el) => { log = el; keepEnd(el); watchHeight(el); wholeLines(el); keepFocus(el, () => input?.focus(), nextWaiting);
+          // A press that leaves the focus on the page, as on a phone, starts from the button too.
+          el.addEventListener("click", (e) => { if (document.activeElement === document.body) (e.target as Element).closest("button")?.focus({ preventScroll: true, focusVisible: e.detail === 0 } as FocusOptions); }, true); }}
+        onFocusIn={(e) => { if (e.target === log) return; answered = e.target.closest(".tray-entry"); behind = waiting().filter(({ el }) => !el.contains(e.target) && el.compareDocumentPosition(e.target) & Node.DOCUMENT_POSITION_FOLLOWING).length; }}>
         {/* Index keeps an opened entry open while the note changes around it. */}
         <Index each={entries()}>{(e, i) => (
           <Show when={e().message && replyOf(e().message)}

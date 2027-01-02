@@ -256,7 +256,16 @@ function TaskTitle(props: { store: Store; action: AiAction; saving: Saving }) {
           e.currentTarget.parentElement!.dataset.value = flat;
         }}
         onChange={(e) => rename(e.currentTarget.value)}
-        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter") return;
+          e.preventDefault();
+          // Alone in its card it has the card's buttons. With others Enter does
+          // nothing, as those would be accepted along with it.
+          const accept = e.currentTarget.closest(".ai-item")?.querySelector<HTMLElement>(".ai-decide .accept:enabled");
+          if (!accept || e.isComposing) return;
+          e.currentTarget.blur();
+          accept.click();
+        }}
       />
     </span>
   );
