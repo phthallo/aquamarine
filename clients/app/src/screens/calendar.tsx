@@ -551,9 +551,12 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   const maxLanes = () => (width() ? lanesThatFit((width() - gutter()) / Math.max(1, dates().length)) : Infinity);
   const coarse = useMedia(COARSE);
   const least = () => (coarse() ? TOUCH_BLOCK : MIN_BLOCK_HEIGHT * textScale());
+  // The rows that each page of hours ends at: without pages, only the last.
+  const pageEnds = () => Array.from({ length: hourPages() }, (_, page) => Math.min((page + 1) * hoursPerPage(), hours().length));
   type Fitted = ReturnType<typeof fitLanes<Item>>;
   const fitted = createMemo<Map<string, Fitted>>((last) => new Map(items().map((c) => {
-    const { placed, more } = fitLanes(c.timed, maxLanes(), hourHeight(), least(), coarse() ? slotAt(c.day.date, hours().length, hours()[0] ?? 0, 1, zone()) : undefined);
+    const ends = pageEnds().map((row) => slotAt(c.day.date, row, hours()[0] ?? 0, 1, zone()));
+    const { placed, more } = fitLanes(c.timed, maxLanes(), hourHeight(), least(), coarse() ? ends.at(-1) : undefined, ends);
     const before = last.get(c.day.date);
     const hidden = before?.more.flatMap((m) => m.hidden);
     return [c.day.date, { placed: reuse(before?.placed, placed), more: more.map((m) => ({ ...m, hidden: reuse(hidden, m.hidden) })) }];
