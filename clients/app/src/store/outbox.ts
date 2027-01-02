@@ -318,7 +318,7 @@ export abstract class StoreOutbox extends StoreSync {
         // attempt whose answer was lost.
         if (e.status === 410 && isCreate(entry)) {
           const deleted = this.outbox.some((o) => o.kind === "task.delete" && o.id === entry.id);
-          if (!deleted) this.sayLost(this.outbox.filter((o) => editsRecord(o) && "id" in o && madeIds(entry).includes(o.id)));
+          if (!deleted && entry.kind === "task.create" && entry.attrs.parent_id) this.sayLost(this.outbox.filter((o) => editsRecord(o) && sameRecord(o, entry)));
           this.dropCreate(entry, deleted ? undefined : []);
           this.dropNoteOf(entry);
           await this.revert(entry, generation);
