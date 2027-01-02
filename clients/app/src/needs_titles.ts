@@ -90,7 +90,7 @@ export function changeLine(store: Store, action: AiAction): string {
   if (times === null) return text;
   const fields = times?.repeat ? keys.filter((k) => k !== "recurrence") : keys;
   const day = movedTo(store, action, fields, times?.start);
-  if (day) return `Move ${text.slice(0, -named.length - 2).replace(/^Change (task |event )?/, "")} to ${[titleDate(day), times?.repeat].filter(Boolean).join(", ")}`;
+  if (day) return `Move ${text.slice(0, -named.length - 2).replace(/^(Change|Schedule) (task |event )?/, "")} to ${[titleDate(day), times?.repeat].filter(Boolean).join(", ")}`;
   // An event's start reads before its end, and its repeat after both.
   const place = (k: string) => (k === "starts_at" ? "ends_at" : k === "ends_at" ? "ends_at_" : k === REPEAT ? "ends_at__" : k);
   const shown = [...fields, ...(times?.repeat ? [REPEAT] : [])].sort((a, b) => (place(a) < place(b) ? -1 : 1));

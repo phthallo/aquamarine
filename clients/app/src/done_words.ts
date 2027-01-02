@@ -10,7 +10,7 @@ export interface DoneWords { lead: string; name: string; rest: string }
 const PAST: Record<string, string> = {
   Add: "Added", Archive: "Archived", Change: "Changed", Complete: "Completed", Create: "New", Delete: "Deleted", Draft: "Drafted", Edit: "Edited",
   Finish: "Finished", Hand: "Handed", Link: "Linked", Make: "Made", Mark: "Marked", Merge: "Merged", Move: "Moved", Pause: "Paused", Publish: "Published",
-  Remove: "Removed", Rename: "Renamed", Reopen: "Reopened", Restore: "Restored", Resume: "Resumed", Skip: "Skipped", Start: "Started", Stop: "Stopped",
+  Remove: "Removed", Rename: "Renamed", Reopen: "Reopened", Restore: "Restored", Resume: "Resumed", Schedule: "Scheduled", Skip: "Skipped", Start: "Started", Stop: "Stopped",
   Take: "Took", Unschedule: "Unscheduled"
 };
 
