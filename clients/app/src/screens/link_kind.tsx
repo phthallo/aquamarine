@@ -2,17 +2,19 @@
 // with an icon.
 import { Show, type Component } from "solid-js";
 import { render, Dynamic } from "solid-js/web";
-import { Globe, Paperclip, type LucideProps } from "lucide-solid";
+import { Globe, Paperclip, Workflow, type LucideProps } from "lucide-solid";
 import type { Backlink } from "../links";
 import { linkWords } from "../link_search";
 
-const ICONS: Record<string, Component<LucideProps>> = { address: Globe, file: Paperclip };
+const ICONS: Record<string, Component<LucideProps>> = { address: Globe, file: Paperclip, workflow: Workflow };
 const iconOf = (link: Backlink) => ICONS[link.through ?? link.kind];
 
-export function LinkKind(props: { link: Backlink }) {
+// `lower`: as the list of a note's links has its kinds.
+export function LinkKind(props: { link: Backlink; lower?: boolean }) {
+  const words = () => (props.lower ? linkWords(props.link).toLowerCase() : linkWords(props.link));
   return (
-    <Show when={linkWords(props.link)}>
-      <span class="kind"><Dynamic component={iconOf(props.link)} size={12} aria-hidden="true" />{linkWords(props.link)}</span>
+    <Show when={words()}>
+      <span class="kind"><Dynamic component={iconOf(props.link)} size={12} aria-hidden="true" />{words()}</span>
     </Show>
   );
 }

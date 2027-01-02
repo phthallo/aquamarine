@@ -2,7 +2,7 @@
 
 ## Summary
 
-`about` answers what is connected to one record: the notes, tasks, events, projects, routines and extension records that link it, those it links, and those that hold the same web address or file. One query serves the `about` tool of the assistant, workflows and MCP clients, the "Links here" and "Linked from" lists in the app (`GET /about`), the "Related" list, and the connections in a run's first message. It goes one step from the record and uses only what the records hold, with no model involved, and never opens an address.
+`about` answers what is connected to one record: the notes, tasks, events, projects, routines, workflows and extension records that link it, those it links, and those that hold the same web address or file. One query serves the `about` tool of the assistant, workflows and MCP clients, the "Links here" and "Linked from" lists in the app (`GET /about`), the "Related" list, and the connections in a run's first message. It goes one step from the record and uses only what the records hold, with no model involved, and never opens an address.
 
 ## The simple case
 
@@ -23,9 +23,9 @@ The member asks the assistant "What is planned with Lee Park?". The model calls 
 
 ### Starting
 
-`record` is a reference as notes store it (`people/<id>`, `aquamarine/note-<id>`), a short form (`note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`), a web address, or a name.
+`record` is a reference as notes store it (`people/<id>`, `aquamarine/note-<id>`), a short form (`note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`, `folder:<id>`, `workflow:<id>`), a web address, or a name.
 
-A name is compared with titles, with notes' aliases, with projects' other names and with the title field of extension records. An exact match comes before a name that only contains the words, and a project's own name before the same words as another project's other name. When several records fit, or the name is only part of a word in the title ("Ann" in "Planning"), the answer has `candidates`, at most 10, and no connections; `more` counts the others.
+A name is compared with titles, with notes' aliases, with projects' other names and with the title field of extension records. An exact match comes before a name that only contains the words, and a project's own name before the same words as another project's other name. When several records fit, or the name is only part of a word in the title ("Ann" in "Planning"), the answer has `candidates`, at most 10, and no connections; `more` counts the others. A folder and a workflow are only found by their id.
 
 ### Finishing
 
@@ -35,6 +35,7 @@ Connections come from:
 - a project's note and tasks, a task's note, and the notes of a routine's steps;
 - a task's [Blocked by](../tasks/task-editor.md#blocked-by), its parent and its [subtasks](../tasks/subtasks.md), from either task;
 - the fields of extension records whose collection says in its schema that they link a record;
+- the records and folders that a workflow's steps name ([below](#workflows));
 - the web addresses in notes, canvases, tasks, events and extension records ([below](#the-same-web-address));
 - the files in notes, canvases, tasks and extension records ([below](#the-same-file)).
 
@@ -59,6 +60,12 @@ Two addresses are the same without regard to `http` or `https`, capital letters 
 Records that show, link or keep the same file are connected like those with the same address, with the `how` "has the same file" and `through: "file"`. A note, a canvas or a task has a file by its name, as in `![[photo.png]]`, in any letter case and whatever folder is written before it. An extension record has it by its id or name in a field called `attachment` or `file`, or in an image field. A name that no file of the workspace has connects nothing. The limits of 50 and 100 hold here too.
 
 Files need `read:notes`: without it two tasks with the same file aren't connected for the caller. Where notes are end-to-end encrypted the server doesn't know the files' names, and the app finds these connections on the device.
+
+### Workflows
+
+A workflow is connected to each note, folder, task, event, project, routine and extension record whose id is in its instructions or in the arguments or instructions of one of its steps: the record has the workflow with the `how` "a step names it", and the workflow has the record with "one of its steps names this". A record that is gone, or a note that is archived, is left out. What starts a workflow and its conditions are not read for this, and neither is a title that a step has in words.
+
+A workflow is shown only to the member it belongs to, and only in a full session: to the member's own AI, but not to another member, an MCP client or any other token with scopes. One that an outside client proposed is connected to nothing until the member saves it.
 
 ### A run's first message
 
@@ -101,7 +108,7 @@ With `me` as the record, the answer has what the caller wrote about themselves, 
 | Caller lacks a kind's scope | Records of that kind are neither listed, counted nor offered as candidates. |
 | Record out of scope, deleted or unknown | "Not found", the same answer for each. |
 | Extension the caller turned off | Its records are left out, for that member only. |
-| Archived note, project or routine | Left out of the connections. |
+| Archived note, folder, project or routine | Left out of the connections. |
 | End-to-end encrypted notes, events or collections | Left out, and their kinds are named in `encrypted`. The app adds those that this device can open, also where they hold the same web address or file. It doesn't ask the server for an address in an encrypted record, so a readable extension record with the same one isn't listed there. |
 | Record that a public form filled in, or that is end-to-end encrypted | Its fields give no facts, and an encrypted one has none at all. |
 | A clip, or a record that a public form filled in | The row has `untrusted: true`, and the run counts as having read outside text. |

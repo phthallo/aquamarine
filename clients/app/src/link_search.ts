@@ -21,7 +21,7 @@ export function coreRef(kind: CoreKind, id: string) {
 }
 
 // What each kind is called beside its title; an extension's record needs no name.
-export const LINK_KINDS: Record<Backlink["kind"], string> = { note: "Note", task: "Task", event: "Event", project: "Project", routine: "Routine", record: "" };
+export const LINK_KINDS: Record<Backlink["kind"], string> = { note: "Note", task: "Task", event: "Event", project: "Project", routine: "Routine", workflow: "Workflow", record: "" };
 
 const THROUGH: Record<string, string> = { address: "Same address", file: "Same file" };
 
@@ -154,6 +154,7 @@ function fromServer(store: Store, found: Connections): Linked {
     const slash = row.kind.indexOf("/");
     if (slash < 0) {
       const kind = row.kind as CoreKind;
+      if (row.kind === "workflow") return [{ ref: `${CORE}/workflow-${row.id}`, label: row.title ?? "", kind: row.kind }];
       const page = kind === "note" ? store.pages.get(row.id) : undefined;
       return [{ ref: coreRef(kind, row.id), label: page ? noteTitle(page) : row.title ?? "", kind, through: row.through }];
     }

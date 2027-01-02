@@ -21,12 +21,15 @@ function openCore(store: Store, nav: Pick<Nav, "go">, kind: CoreKind, id: string
   });
 }
 
+const WORKFLOW = "aquamarine/workflow-";
+
 // Opens an extension's record in the view its reference claim names: the
 // claim whose prefix starts `label`, else the extension's first.
 export function openRecord(store: Store, nav: Pick<Nav, "go">, extensionId: string, recordId: string, label = "") {
   recordId = kept(recordId);
   const core = parseCoreRef(`${extensionId}/${recordId}`);
   if (core) return openCore(store, nav, core.kind, core.id);
+  if (`${extensionId}/${recordId}`.startsWith(WORKFLOW)) return nav.go(`workflows?workflow=${recordId.slice("workflow-".length)}`);
   const host = hostFor(store);
   const claim = host?.referenceFor(extensionId, label);
   if (claim) return nav.go(viewRoute(extensionId, claim.view, recordId));
