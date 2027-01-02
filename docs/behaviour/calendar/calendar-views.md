@@ -77,7 +77,7 @@ In week view the "View" menu also has the check item "Week starts on the day sho
 
 | Event | Before extended | While extended |
 |---|---|---|
-| Escape | Closes an open event sheet ([calendar events](calendar-events.md)) or an Autoplan preview; otherwise no effect. | Same. |
+| Escape | Closes an open event sheet ([calendar events](calendar-events.md)) or an Autoplan preview, after any open AI card; otherwise no effect. | Same. |
 | Click outside | No effect. | No effect. |
 | Navigate away | The screen closes. Mode is remembered; "Fit day in pane" and the timezone are stored. The range and scroll position are not. | Same; the answer is dropped. |
 | Switch workspace | The screen is rebuilt for the other workspace. | Same. |

@@ -324,7 +324,7 @@ export function begin(payload: Payload, label = "", source: Element | null = nul
   win.addEventListener("pointerup", finish);
   win.addEventListener("pointercancel", abort);
   win.addEventListener("pointerdown", abort);
-  win.addEventListener("keydown", escape);
+  win.addEventListener("keydown", escape, true);
   win.addEventListener("contextmenu", stopMenu, true);
   if (touch) kit?.holdScroll(true);
   loadKit();
@@ -333,6 +333,8 @@ export function begin(payload: Payload, label = "", source: Element | null = nul
 // The pointer is still down, so the click after its release is swallowed too.
 function escape(e: KeyboardEvent) {
   if (e.key !== "Escape" || !drag) return;
+  e.preventDefault();
+  e.stopPropagation();
   const { doc, source } = drag;
   const win = doc.defaultView!;
   const up = (ev: PointerEvent) => {
@@ -414,7 +416,7 @@ export function end() {
   win.removeEventListener("pointercancel", abort);
   win.removeEventListener("pointerdown", abort);
   win.removeEventListener("pointerdown", end);
-  win.removeEventListener("keydown", escape);
+  win.removeEventListener("keydown", escape, true);
   win.removeEventListener("contextmenu", stopMenu, true);
   target?.handlers.leave();
   ghost.remove();

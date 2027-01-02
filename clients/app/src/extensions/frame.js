@@ -1965,6 +1965,12 @@ export function runFrame(root, port, keys, own) {
   root.addEventListener("dragstart", (e) => e.preventDefault());
   root.addEventListener("auxclick", (e) => e.preventDefault());
 
+  // As in the app's own window (keys.ts), a held Escape does one step.
+  keys.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !e.repeat || e.isComposing) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
   keys.addEventListener("keydown", (e) => {
     if (e.defaultPrevented) return;
     // Ctrl+Enter saves the form being typed in, or the page's only form.

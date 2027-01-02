@@ -14,7 +14,7 @@ import { hasContent, mergeContext, routeHasText, sameRoute } from "../ai_session
 import { useStore } from "../solid";
 import { signalPer } from "../signal_per";
 import { keepFocus } from "../keep_focus";
-import { askedFrom } from "../focus_return";
+import { askedFrom, focusScreen } from "../focus_return";
 import { describe } from "./ai_bar";
 import { AnswerHead, Sealed, ThreadBody } from "./ai_answer";
 import { sealedNotes, TextSent } from "./text_sent";
@@ -535,21 +535,25 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   // card, as it does from inside one, unless a handler of the page took the key.
   let wasLoose = false;
   const escapeCard = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && !e.defaultPrevented && wasLoose) closeOpen();
+    // Solid runs the page's own handlers on the document as well, so one that
+    // stopped the key stopped only what comes after the document.
+    if (e.key === "Escape" && !e.defaultPrevented && !e.cancelBubble && wasLoose && closeOpen()) e.preventDefault();
   };
-  // Added again on each press, so that it runs after the window listeners
-  // that a screen added since.
+  // On the document, so that the card goes before what lies in the page under
+  // it, such as Autoplan's blocks, which listen on the window. Added again on
+  // each press, so that it runs after the document's listeners that a screen
+  // added since.
   const armEscape = (e: KeyboardEvent) => {
     if (e.key !== "Escape") return;
     const at = document.activeElement;
     wasLoose = (!at || at === document.body || at.matches(".today-tray:not(.docked) .composer textarea")) && !document.querySelector("dialog[open], [role=dialog]:not([data-nonmodal])");
-    removeEventListener("keydown", escapeCard);
-    addEventListener("keydown", escapeCard);
+    document.removeEventListener("keydown", escapeCard);
+    document.addEventListener("keydown", escapeCard);
   };
   addEventListener("keydown", armEscape, true);
   onCleanup(() => {
     removeEventListener("keydown", armEscape, true);
-    removeEventListener("keydown", escapeCard);
+    document.removeEventListener("keydown", escapeCard);
   });
 
   function draw(d: string, dashed: string, dots: string) {
@@ -700,7 +704,10 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     // Where a page has a write box, that is its ask field. In a full screen
     // pane without one, the next Escape is the pane's, not the pill's.
     const [box] = uncovered(document.querySelectorAll(".today-tray[data-today]:not([hidden]) .composer textarea")) as HTMLElement[];
-    (box ?? fullPane()?.querySelector<HTMLElement>(".full-toggle") ?? pill)?.focus();
+    const over = fullPane(), toggle = over?.querySelector<HTMLElement>(".full-toggle");
+    (box ?? toggle ?? pill)?.focus();
+    // E-ink can hide the tab strip, and that button with it.
+    if (over && !box && document.activeElement !== toggle) focusScreen(over);
   }
   // Starts the card's conversation anew, about the same thing. A card about
   // nothing goes unless words are typed in it, and the pill starts the next one.
@@ -751,6 +758,10 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
         fold={() => fold(t)}
         drag={(x, y) => { moved.delete(spotKey(t.id)); moved.set(spotKey(t.id), { x, y }); }}
         unpin={() => moved.delete(spotKey(t.id))}
+        hold={() => {
+          const was = [...moved];
+          return () => { moved.clear(); for (const [key, at] of was) moved.set(key, at); };
+        }}
         branch={(e) => startBranch(e, t.id)}
         branchHere={() => branchHere(t.id)}
         close={() => close(t)}
@@ -772,7 +783,7 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   );
 }
 
-function Card(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; ref: (el: HTMLElement) => void; forget: () => void; view: () => View; away: () => boolean; unfold: () => void; fold: () => void; drag: (x: number, y: number) => void; unpin: () => void; branch: (e: PointerEvent) => void; branchHere: () => void; close: () => void; leave: () => void; expand: () => void; restart: () => void }) {
+function Card(props: { store: Store; nav: Navigate; route: () => string; thread: Thread; ref: (el: HTMLElement) => void; forget: () => void; view: () => View; away: () => boolean; unfold: () => void; fold: () => void; drag: (x: number, y: number) => void; unpin: () => void; hold: () => () => void; branch: (e: PointerEvent) => void; branchHere: () => void; close: () => void; leave: () => void; expand: () => void; restart: () => void }) {
   const store = useStore(props.store);
   const t = props.thread;
   let input!: HTMLTextAreaElement;
@@ -793,18 +804,33 @@ function Card(props: { store: Store; nav: Navigate; route: () => string; thread:
   const stacked = () => (store(), t.runs.slice(0, -1).reverse().slice(0, STACK_SHOWN));
   const send = (text: string, said: boolean) => props.store.ai.ask(text, screenContext(props.route()), t.id, undefined, said);
   const title = () => (store(), t.label || t.runs[0]?.prompt || "Ask AI");
+  // Escape while the card is dragged puts it back where it was.
+  let endGrab: (() => void) | undefined;
+  onCleanup(() => endGrab?.());
   function grab(e: PointerEvent) {
     if (e.button !== 0 || folded() || (e.target as Element).closest("button")) return;
     const card = e.currentTarget as HTMLElement;
     const box = card.parentElement!.getBoundingClientRect();
     const dx = e.clientX - box.left, dy = e.clientY - box.top;
+    endGrab?.();
     card.setPointerCapture?.(e.pointerId);
+    const putBack = props.hold();
     const move = (ev: PointerEvent) => { if (ev.pointerId === e.pointerId) props.drag(ev.clientX - dx, ev.clientY - dy); };
-    const up = (ev: Event) => {
-      if ((ev as PointerEvent).pointerId !== e.pointerId) return;
+    const up = (ev: Event) => { if ((ev as PointerEvent).pointerId === e.pointerId) endGrab?.(); };
+    const escape = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      endGrab?.();
+      putBack();
+    };
+    endGrab = () => {
+      endGrab = undefined;
       card.removeEventListener("pointermove", move);
       for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) card.removeEventListener(type, up);
+      document.removeEventListener("keydown", escape, true);
     };
+    document.addEventListener("keydown", escape, true);
     card.addEventListener("pointermove", move);
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) card.addEventListener(type, up);
   }
