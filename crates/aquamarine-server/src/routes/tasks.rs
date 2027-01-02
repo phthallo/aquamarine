@@ -3484,7 +3484,12 @@ pub(crate) fn open_day(
         zone: ws.zone,
         home: ws.home,
     };
+    let mut full = false;
     for event in &loaded.events {
+        // One all-day event takes the whole day, so no other one is read for it.
+        if full && event.all_day {
+            continue;
+        }
         let timezone = event.timezone.as_deref();
         let (range, home) = if event.all_day {
             (shown.reach(), ws.home)
@@ -3510,6 +3515,7 @@ pub(crate) fn open_day(
             );
         } else if on.iter().any(|&times| shown.holds(times, true, timezone)) {
             busy.push((day_start, day_end));
+            full = true;
         }
     }
     schedule::Day {

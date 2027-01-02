@@ -50,9 +50,17 @@ function serverTime(value: unknown, zone: string): Date | null {
 // The time that a task's or record's change sets.
 export const workspaceTime = (store: Store | undefined, value: unknown): Date | null => serverTime(value, store?.timezone ?? "UTC");
 
+// A time that a change of an event sends. A move of an all-day event takes a
+// midnight, in whatever zone, as its day as written (the server's `write_days`).
+function sentTime(action: AiAction, value: unknown, allDay: boolean, zone: string): Date | null {
+  const at = serverTime(value, zone);
+  const midnight = at && allDay && action.tool === "events_update" && (value as string).slice(11, 16) === "00:00";
+  return midnight ? serverTime((value as string).slice(0, 10), zone) : at;
+}
+
 // A time that `action` names, whichever record it changes.
 export const changeTime = (store: Store, action: AiAction, value: unknown): Date | null =>
-  action.tool.startsWith("events_") ? serverTime(value, eventZone(store, action)) : workspaceTime(store, value);
+  action.tool.startsWith("events_") ? sentTime(action, value, isAllDay(action, eventOf(store, action)), eventZone(store, action)) : workspaceTime(store, value);
 
 // The end of an event moved to `start` that keeps its length. An all-day event
 // keeps its number of days, which a clock change can make longer or shorter.
@@ -66,16 +74,19 @@ function movedEnd(start: Date, before: { start: string; end: string }, allDay: b
 // send a word, a number or a list.
 const isTrue = (sent: unknown) => sent != null && (typeof sent === "object" || !["", "0", "f", "F", "false", "FALSE", "off", "OFF"].includes(String(sent)));
 
+const isAllDay = ({ arguments: args }: AiAction, before?: CalendarEvent) => isTrue(args?.all_day === undefined ? before?.all_day : args.all_day);
+
 // The start and end an event has once the change is accepted. A move keeps
 // what it doesn't name, and one of the start alone the event's length.
 export function eventTimes(store: Store, action: AiAction): { start: Date | null; end: Date | null; allDay: boolean; zone: string } {
   const args = action.arguments ?? {};
   const before = eventOf(store, action);
   const zone = eventZone(store, action, before);
-  const start = serverTime(args.starts_at ?? before?.series_starts_at ?? before?.starts_at, zone);
-  const allDay = isTrue(args.all_day === undefined ? before?.all_day : args.all_day);
+  const allDay = isAllDay(action, before);
+  const time = (sent: unknown, now?: string) => (sent == null ? serverTime(now, zone) : sentTime(action, sent, allDay, zone));
+  const start = time(args.starts_at, before?.series_starts_at ?? before?.starts_at);
   const was = before && { start: before.series_starts_at ?? before.starts_at, end: before.series_ends_at ?? before.ends_at };
-  let end = was && start && args.starts_at && !args.ends_at ? movedEnd(start, was, allDay, zone) : serverTime(args.ends_at ?? was?.end, zone);
+  let end = was && start && args.starts_at && !args.ends_at ? movedEnd(start, was, allDay, zone) : time(args.ends_at, was?.end);
   // An all-day event may name its one day as both start and end.
   if (allDay && start && (!end || +end === +start)) end = instant(dayOf(start, zone), 24, 0, zone);
   return { start, end, allDay, zone };

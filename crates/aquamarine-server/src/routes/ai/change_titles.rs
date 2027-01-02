@@ -510,15 +510,20 @@ impl Moved {
             None => before.and_then(|b| b.timezone.as_deref()),
         };
         let zone = recurrence::zone(own, look.zone);
+        let all_day = match args.get("all_day") {
+            Some(sent) => params::boolean(sent) == Some(true),
+            None => before.is_some_and(|b| b.all_day),
+        };
+        let mut args = args.clone();
+        if all_day {
+            // As accepting it does (`agent::keep_days`).
+            super::agent::write_days(&mut args);
+        }
         let sent = |key: &str| args.get(key).filter(|at| params::present(at));
         let read = |at: &Value| time::parse_time(&params::to_s(at), zone);
         let start = match sent("starts_at") {
             Some(at) => read(at),
             None => before.map(|b| b.starts_at),
-        };
-        let all_day = match args.get("all_day") {
-            Some(sent) => params::boolean(sent) == Some(true),
-            None => before.is_some_and(|b| b.all_day),
         };
         let end = match sent("ends_at") {
             Some(at) => read(at),
