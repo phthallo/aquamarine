@@ -307,7 +307,13 @@ fn is_plain_fence(block: &str) -> bool {
             !start.starts_with("```") && !start.starts_with("~~~") && !line.contains('\r')
         })
         // A comment or a link definition from outside could end in the block.
-        && !["%%", "]:"].iter().any(|part| block.contains(part))
+        && !block.contains("%%")
+        && block.match_indices("]:").all(|(end, _)| {
+            let open = block[..end].rfind(['[', ']', '\n', '\r']);
+            open.is_some_and(|at| {
+                block[at..].starts_with('[') && !is_escaped(block.as_bytes(), at)
+            })
+        })
 }
 
 fn is_plain_info(info: &str) -> bool {
@@ -746,6 +752,16 @@ impl<'a> Rule<'a> {
             if b.get(i) != Some(&b'[') || first == i || self.is_plain(&block[i..]) {
                 continue;
             }
+            // Code such as `vec![vec![0; 3]; 3]`: no address follows.
+            let group = closes.get(&i).filter(|&&close| {
+                let after = &block[close + 1..];
+                !after.starts_with(['(', '[', ':']) && !opens_comment(after)
+            });
+            if group
+                .is_some_and(|&close| close - i < LONGEST && is_closed_group(&block[i + 1..close]))
+            {
+                continue;
+            }
             let after = |place: Option<usize>| place.is_some_and(|at| at >= i);
             let kept = !after(last_footnote)
                 && (old
@@ -755,7 +771,14 @@ impl<'a> Rule<'a> {
                             && (!after(last_bad) || simple_image(image).is_some())
                     }));
             if !kept {
-                out.push(Edit::new(first..i, ""));
+                let unless = match group {
+                    Some(_) if !after(last_footnote) => Code::New,
+                    _ => Code::Never,
+                };
+                out.push(Edit {
+                    unless,
+                    ..Edit::new(first..i, "")
+                });
             }
         }
         out
@@ -809,8 +832,14 @@ impl<'a> Rule<'a> {
                 out.push(Edit::new(i + 1..i + 1, " "));
             } else if let Some(address) = after.strip_prefix(':')
                 && !self.may_define(address.trim_start_matches([' ', '\t']))
+                && !names_no_host(address)
             {
-                out.push(Edit::new(i + 1..i + 1, "\\"));
+                // Code such as `for x in [1, 2]:`.
+                let ends_line = is_blank_line(address);
+                out.push(Edit {
+                    unless: if ends_line { Code::New } else { Code::Never },
+                    ..Edit::new(i + 1..i + 1, "\\")
+                });
             }
         }
         out
@@ -871,6 +900,11 @@ fn tags(block: &str, html: bool) -> Vec<Edit> {
         if !named || quiet || aligns {
             return None;
         }
+        if block[..at].ends_with("](")
+            && target(rest).is_some_and(|target| is_no_tag(target.address))
+        {
+            return None;
+        }
         let backslash = usize::from(is_escaped(block.as_bytes(), at));
         Some(Edit {
             unless: Code::New,
@@ -881,6 +915,17 @@ fn tags(block: &str, html: bool) -> Vec<Edit> {
         .match_indices('<')
         .filter_map(|(at, _)| edit(at))
         .collect()
+}
+
+/// Whether the address of `](<address>)` is harmless where a browser reads
+/// it as a tag, as in HTML around it: it is no element with text of its own
+/// and has no attribute with a value.
+fn is_no_tag(address: &str) -> bool {
+    let named = |part: &str| {
+        part.split_once('=')
+            .is_some_and(|(name, _)| !name.contains('?'))
+    };
+    !is_raw(address) && sets_nothing(address) && !address.split([' ', '/']).any(named)
 }
 
 /// Each `<` of `block` from which to the next `>` [`sets_nothing`] holds. In
@@ -918,9 +963,54 @@ fn sets_nothing(tag: &str) -> bool {
             })
 }
 
+/// Whether the address that a link definition would read at the start of
+/// `text` surely leads to no other host, and no title follows it, which for
+/// one parser goes on over whatever comes next.
+fn names_no_host(text: &str) -> bool {
+    let text = text.trim_start_matches([' ', '\t']);
+    let Some((len, _)) = text
+        .char_indices()
+        .chain([(text.len(), ' ')])
+        .take(LONGEST)
+        .find(|(_, c)| matches!(c, ' ' | '\t' | '\r' | '\n'))
+    else {
+        return false;
+    };
+    let (address, after) = text.split_at(len);
+    let scheme = address.split_once(':').is_some_and(|(scheme, _)| {
+        scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    });
+    let title = if is_blank_line(after) {
+        next_line(after)
+    } else {
+        after.trim_start_matches([' ', '\t'])
+    };
+    !address.is_empty()
+        && !scheme
+        && !address.starts_with('<')
+        && !address.contains(|c: char| c.is_control() || c == '\\' || c == '&')
+        && !["//", "%%", "<!--"]
+            .iter()
+            .any(|part| address.contains(part))
+        && !title.starts_with(['"', '\'', '(', '\r'])
+}
+
+/// Whether nothing but blanks stands before the end of the line.
+fn is_blank_line(rest: &str) -> bool {
+    ends_line(rest.trim_start_matches([' ', '\t']))
+}
+
 /// `text` up to the end of its line.
 fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or_default()
+}
+
+/// What follows the first line of `text`, without the marks before it.
+fn next_line(text: &str) -> &str {
+    text.split_once('\n')
+        .map_or("", |(_, next)| next.trim_start_matches([' ', '\t', '>']))
 }
 
 /// An address that every parser cuts out of `(address)`, `(<address>)` or
@@ -989,6 +1079,23 @@ fn simple_label(rest: &str) -> Option<usize> {
     let end = rest.find(|c: char| c.is_control() || "[]`<>\\".contains(c))?;
     let label = &rest[..end];
     (rest[end..].starts_with(']') && !label.contains("%%") && !label.contains("==")).then_some(end)
+}
+
+/// Whether the text between a `[` and the `]` that belongs to it holds no
+/// place where an image could end, and no mark that hides only a part of it.
+/// Wherever a parser ends such a label, no address follows.
+fn is_closed_group(group: &str) -> bool {
+    let mut chars = group.chars().peekable();
+    while let Some(c) = chars.next() {
+        let escapes = c == '\\' && !chars.peek().is_some_and(char::is_ascii_alphanumeric);
+        if escapes || c.is_control() || "`<>".contains(c) {
+            return false;
+        }
+    }
+    !group.starts_with('^')
+        && !["](", "][", "%%", "=="]
+            .iter()
+            .any(|part| group.contains(part))
 }
 
 /// The longest image with a label that is not simple that is looked for in
