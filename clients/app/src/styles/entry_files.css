@@ -15,9 +15,10 @@
 .entry-file-note.error { color: var(--danger); }
 .entry-file > .meter { flex: 0 1 96px; }
 .entry-file > .icon-btn { flex: none; color: var(--ink-3); }
-.entry-file-actions { display: flex; gap: 12px; }
-/* Not going up: the icon, the name and the size on one line. */
-.entry-file:is([data-state="stored"], [data-state="missing"]) { gap: 0 6px; line-height: calc(21px * var(--text-scale)); }
-.entry-file:is([data-state="stored"], [data-state="missing"]) > .entry-file-text { display: flex; align-items: baseline; gap: 8px; line-height: inherit; }
-.entry-file:is([data-state="stored"], [data-state="missing"]) .entry-file-note { flex: none; }
+.entry-file-actions { display: flex; flex-wrap: wrap; gap: 0 12px; }
+/* Not going up: the icon, the name and the size on one line, or the size under
+   the name where large text leaves the name too little. */
+.entry-file:is([data-state="stored"], [data-state="missing"]) { flex-wrap: wrap; gap: 0 6px; line-height: calc(21px * var(--text-scale)); }
+.entry-file:is([data-state="stored"], [data-state="missing"]) > .entry-file-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; line-height: inherit; }
+.entry-file:is([data-state="stored"], [data-state="missing"]) .entry-file-name { flex: 1 1 64px; max-width: max-content; }
 @media (pointer: coarse) { .entry-file { min-height: 44px; } }
