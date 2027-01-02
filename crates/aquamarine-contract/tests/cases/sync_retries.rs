@@ -106,6 +106,10 @@ pub const CASES: &[Case] = &[
         repeating_task_answer_lost,
     ),
     case(
+        "service-sync/todoist-repeating-task-wont-do-then-done",
+        repeating_task_closed_twice,
+    ),
+    case(
         "service-sync/todoist-lost-edit-restored-there",
         lost_edit_restored_there,
     ),
@@ -2437,6 +2441,28 @@ fn repeating_task_answer_lost(env: &Env) -> Outcome {
         }
     }
     completed(&services, 2)
+}
+
+/// A repeating task is set to won't do and then to done here. Todoist finished it
+/// for the first, and that answer was lost.
+fn repeating_task_closed_twice(env: &Env) -> Outcome {
+    let services = Services::start()?;
+    let ws = env.workspace()?;
+    let connection = connect(env, &ws, "todoist", json!({}))?;
+    let task = repeating_task(env, &ws, &services, connection)?;
+    services.set(|held| held.todoist_loses = 1);
+    ws.post(&format!("/tasks/{task}/wont_do"), json!({}))?
+        .ok()?;
+    failed(env, &task)?;
+    answered(env, &task, || {
+        ws.post(&format!("/tasks/{task}/complete"), json!({}))?.ok()
+    })?;
+    retry(env, &task)?;
+    for _ in 0..2 {
+        pull(env, connection)?;
+        stands(env, &task, false, "2026-12-29")?;
+    }
+    completed(&services, 1)
 }
 
 fn lost_edit_restored_there(env: &Env) -> Outcome {
