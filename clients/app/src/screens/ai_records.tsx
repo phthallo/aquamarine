@@ -90,6 +90,8 @@ export function repeatedNames(names: string[]) {
   return twice;
 }
 
+const squash = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+
 const RECORD_ICONS = { task: SquareCheckBig, event: CalendarDays, note: FileText, person: User, conversation: MessageSquare };
 const SHOWN = 5;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -194,7 +196,7 @@ export function Records(props: { store: Store; nav: Navigate; block: Extract<AiB
                   <span class="about">
                     <Show when={when()}>{(text) => <span class="when"><Show when={state().late}><span class="late">Overdue</span>{" "}</Show>{text()}</span>}</Show>
                     <Show when={item.reason}>{(reason) => <span class="why">{proseDates(reason())}</span>}</Show>
-                    <Show when={item.quote}><q class="why" dir="auto">{item.quote}</q></Show>
+                    <Show when={item.quote && squash(item.quote) !== squash(titleOf(item))}><q class="why" dir="auto">{item.quote}</q></Show>
                   </span>
                 </button>
               </li>
