@@ -1,6 +1,8 @@
 import { ApiError } from "./api";
 import type { AnswerStore, Kept } from "./ai_answers";
-import { contextText, MASK, noteStructure, typedText, type Block } from "./suggestions";
+import { contextText, MASK, maskText, noteStructure, typedText, type Block } from "./suggestions";
+import { datePhrases } from "./date_phrases";
+import { wasmLoaded } from "./wasm";
 import { withoutBox } from "./suggest_card";
 import type { AiCandidate, AiCheck, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, AiSuggestionTrace } from "./types";
 import { workspaceZone } from "./format";
@@ -9,8 +11,9 @@ import { dayOf, instant } from "./zone";
 // The AI layer of suggestions while writing: at settle points the
 // paragraphs that changed since the note was opened go to
 // POST /ai/suggestions. The answers are kept on this device by the
-// paragraph's text. A paragraph typed again uses its kept answer, except in
-// a note without a date, where only one from today counts.
+// paragraph's text. A paragraph typed again uses its kept answer, except one
+// that names a day or a time in a note without a date, where only one from
+// today counts.
 
 // The server's limits; past them it answers 422, which here means only
 // that no provider is set.
@@ -95,6 +98,16 @@ function sendable(blocks: Block[], anchor: string | null): Sent[] {
     const hash = context || anchor ? paragraphHash(`${anchor ?? ""}\n${context}\n${text}`) : paragraphHash(text);
     return { block, context, hash, leadIn: places[i].leadIn };
   });
+}
+
+// Days that datePhrases leaves out. One too many only asks the model again.
+const DAY_WORD = /\b(?:(?:mon|tue|wed|thu|fri|sat|sun)(?:[a-z]*day)?s?|tonight|tonite|yest(?:erday)?|yday|weekend|(?:this|next|last|past|coming)\s+(?:week|month|year|spring|summer|autumn|fall|winter|morning|afternoon|evening|night|january|february|march|april|may|june|july|august|september|october|november|december)|(?:in|by)\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)|\d{1,2}(?:st|nd|rd|th)|(?:days|weeks|months)\s+(?:ago|from\s+now))\b/i;
+
+// Whether a paragraph, or a line it sits under, names a day or a time, which
+// another day may read as another one.
+function namesDay({ block, context }: Sent) {
+  const words = `${context}\n${typedText(block)}`;
+  return DAY_WORD.test(words) || !wasmLoaded() || datePhrases(maskText(words)).length > 0;
 }
 
 // Whether a paragraph goes to the model once changed.
@@ -312,7 +325,9 @@ export class AiSuggester {
       // Without a date of the note's own, "friday" typed today is not the
       // Friday of an earlier day's answer.
       const since = anchor ? undefined : instant(dayOf(new Date(this.now()), workspaceZone()), 0, 0, workspaceZone()).getTime();
-      const restored = await this.kept(first.map((s) => s.hash), since).finally(() => { for (const s of first) this.inflight.delete(s.hash); });
+      const dated = since == null ? [] : first.filter(namesDay);
+      const hashes = (list: Sent[]) => list.map((s) => s.hash);
+      const restored = await Promise.all([this.kept(hashes(dated), since), this.kept(hashes(first.filter((s) => !dated.includes(s))))]).then(([a, b]) => a + b).finally(() => { for (const s of first) this.inflight.delete(s.hash); });
       if (restored) this.deps.changed();
     }
     // Asked again: it may have been turned off during the wait above.
