@@ -47,6 +47,7 @@ pub const CASES: &[Case] = &[
     case("about/one-address-in-several-records", same_address),
     case("about/addresses-that-are-not-one-page", other_addresses),
     case("about/a-home-page-that-many-notes-have", home_page),
+    case("about/one-file-in-several-records", same_file),
 ];
 
 /// The extension as the app registers it, its `references` included.
@@ -1541,4 +1542,76 @@ fn home_page(env: &Env) -> Outcome {
     answer.same("/connections/0/title", json!("Link"))?;
     answer.same("/connections/1/id", json!(moon))?;
     about(&ws, &ws.token, "https://tides.example")?.same("/more", json!({ "note": 41 }))
+}
+
+/// A file that notes, a canvas and a task show and that is saved.
+fn same_file(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    install(&ws, "saved")?;
+    let file = Uuid::new_v4();
+    env.exec(
+        sqlx::query(
+            "INSERT INTO attachments (id, account_id, name, content_type, size, sha256, created_at) \
+             VALUES ($1, $2, 'Chart 1.png', 'image/png', 1, 'x', now())",
+        )
+        .bind(file)
+        .bind(ws.account_id),
+    )?;
+    let plan = note(&ws, "Plan", "![[charts/chart 1.PNG|300]] and ![[gone.png]]")?;
+    note(&ws, "Gone", "![[gone.png]]")?;
+    let old = note(&ws, "Old", "![[Chart 1.png]]")?;
+    ws.post(&format!("/pages/{old}/archive"), json!({}))?.ok()?;
+    let board = json!({ "nodes": [{ "id": "a", "type": "file", "file": "Chart 1.png",
+        "x": 0, "y": 0, "width": 100, "height": 100 }], "edges": [] });
+    let board = ws.create(
+        "/pages",
+        json!({ "title": "Board", "kind": "canvas", "body": board.to_string() }),
+    )?;
+    let task = ws.create(
+        "/tasks",
+        json!({ "title": "Redraw it", "notes": "[[Chart 1.png]]" }),
+    )?;
+    let saved = ws.create(
+        "/extensions/saved/records/items",
+        json!({ "data": { "title": "Chart", "status": "unread", "saved_at": "2026-12-18T10:00:00Z",
+            "attachment": file } }),
+    )?;
+    let of = |kind: &str, title: &str| format!("{kind}|{title}|has the same file");
+    let all = [
+        (format!("note:{plan}"), of("note", "Plan")),
+        (format!("note:{board}"), of("note", "Board")),
+        (format!("task:{task}"), of("task", "Redraw it")),
+        (format!("saved/{saved}"), of("saved/items", "Chart")),
+    ];
+    for (subject, _) in &all {
+        let others = all.iter().filter(|(other, _)| other != subject);
+        let others: Vec<&str> = others.map(|(_, row)| row.as_str()).collect();
+        let answer = about(&ws, &ws.token, subject)?;
+        expect(subject, &answer, &others)?;
+        answer.same("/connections/0/through", json!("file"))?;
+    }
+    // Files need the scope of notes, also between two tasks.
+    ws.create(
+        "/tasks",
+        json!({ "title": "Print it", "notes": "![[Chart 1.png]]" }),
+    )?;
+    let token = ws.scoped(&["read:tasks"])?;
+    let told = about(&ws, &token, &all[2].0)?;
+    expect("a task, to a tasks client", &told, &[])?;
+    without("a tasks client", &told, &["note", "saved", "file"])?;
+
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    for sql in [
+        "UPDATE pages SET ciphertext = 'c2VhbGVk', key_version = 1, title = '', body = '' WHERE account_id = $1",
+        "UPDATE attachments SET sealed = true, name = NULL, ciphertext = 'c2VhbGVk', key_version = 1 WHERE account_id = $1",
+    ] {
+        env.exec(sqlx::query(sql).bind(ws.account_id))?;
+    }
+    // The server no longer knows its name.
+    expect(
+        "a task, with notes encrypted",
+        &about(&ws, &ws.token, &all[2].0)?,
+        &[],
+    )?;
+    expect("an encrypted note", &about(&ws, &ws.token, &all[0].0)?, &[])
 }
