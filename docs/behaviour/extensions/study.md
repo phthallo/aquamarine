@@ -39,7 +39,7 @@ The person opens Study, presses "New course" and saves "Cell biology" with code 
 
 ### Tasks and events
 
-On every visit to the tab, and after each save, Study brings each assessment's task or event in line with the record:
+On every visit to the tab, and after each save, Study brings each assessment's task or event in line with the record. It reads the calendar once for all of them, and one assessment's own events only for a change or past 200 events:
 
 - **A due date and a time:** one calendar event in the workspace's time zone. It runs for `minutes`, or 60 when unset, and carries the location. A changed date, time, length, title or location moves the event. While Study can't read the calendar it adds and changes no event, and does so at the next visit that can.
 - **A due date and no time:** one task, titled "<title> · <course code or name>" and due that day. It is ticked once the assessment has a score, and reopened if the score is removed. A due date changed in Study moves the task. The title is set once, so the person can retitle the task.
