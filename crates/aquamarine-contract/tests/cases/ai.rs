@@ -3869,8 +3869,13 @@ pub(super) fn add_subtask(ws: &Workspace) -> String {
     )
 }
 
+/// The refusal of an undo that would delete the subtask `title`.
+pub(super) fn holds_subtask(title: &str) -> String {
+    format!("The subtask “{title}” was added or edited after the change, so undo would lose it.")
+}
+
 /// Undoing a task the assistant made is refused while a task that the change
-/// didn't make is under it, and deletes neither.
+/// didn't make is under it, and deletes neither. The refusal names that task.
 fn undo_keeps_subtasks(env: &Env) -> Outcome {
     let ws = enabled(env)?;
     let lee = super::notifications::second_member(env, &ws)?;
@@ -3897,7 +3902,7 @@ fn undo_keeps_subtasks(env: &Env) -> Outcome {
             _ => ws.create("/tasks", sub)?,
         };
         undo(change)?
-            .refused(409, EDITED_SINCE)
+            .refused(409, &holds_subtask("Mine"))
             .and_then(|()| under(&mine, &task))
             .map_err(|e| format!("{how}: {e}"))?;
         lee.post(&format!("/ai/actions/{change}/undo"), json!({}))?
@@ -3910,7 +3915,7 @@ fn undo_keeps_subtasks(env: &Env) -> Outcome {
 
     let (change, task) = made("Added meanwhile", None)?;
     meanwhile(env, "tasks", &task, &add_subtask(&ws), || undo(change))?
-        .refused(409, EDITED_SINCE)?;
+        .refused(409, &holds_subtask("Mine"))?;
     ws.get(&format!("/tasks/{task}"))?
         .same("/subtasks/0/title", json!("Mine"))?;
 
@@ -3918,7 +3923,7 @@ fn undo_keeps_subtasks(env: &Env) -> Outcome {
     for since in ["nothing", "a subtask", "an edit"] {
         let (first, task) = made(&format!("Party, {since}"), None)?;
         let (second, sub) = made(&format!("Cake, {since}"), Some(&task))?;
-        undo(first)?.refused(409, EDITED_SINCE)?;
+        undo(first)?.refused(409, &holds_subtask(&format!("Cake, {since}")))?;
         match since {
             "a subtask" => {
                 ws.create("/tasks", json!({ "title": "Mine", "parent_id": task }))?;
@@ -3940,7 +3945,12 @@ fn undo_keeps_subtasks(env: &Env) -> Outcome {
             gone(&sub)?;
             gone(&task)?;
         } else {
-            undone.same("/results/1/error", json!(EDITED_SINCE))?;
+            let why = match since {
+                "a subtask" => holds_subtask("Mine"),
+                _ => EDITED_SINCE.into(),
+            };
+            undone.same("/results/0/error", json!(why))?;
+            undone.same("/results/1/error", json!(why))?;
             undone.same("/results/1/action/status", json!("applied"))?;
             under(&sub, &task)?;
         }
@@ -4018,8 +4028,13 @@ fn undo_completion_keeps_subtasks(env: &Env) -> Outcome {
                 .and_then(|()| first.same("/status", json!("inbox")))
         } else {
             let subtasks = if how.starts_with("added") { 2 } else { 1 };
+            let named = if how.starts_with("copy ticked") {
+                "Edges"
+            } else {
+                "Mine"
+            };
             undone
-                .refused(409, EDITED_SINCE)
+                .refused(409, &holds_subtask(named))
                 .and_then(|()| kept.same("/subtasks_total", json!(subtasks)))
         }
         .map_err(|e| format!("{tool}, {how}: {e}"))?;

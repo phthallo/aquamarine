@@ -500,9 +500,11 @@ interface Change extends Placed { text: string; undo: () => unknown; redo?: (() 
 // reaches only that dialog's changes. `dropped` runs when the change leaves
 // the list because it is full or cleared. `stale` answers whether the change
 // was undone elsewhere or never made: Ctrl+Z drops it and takes the one before.
+// `again`: answers whether it is
+// still offered where it was made once its undo was refused, so the list keeps it.
 // `newest`: a change of the window, not of a record. Ctrl+Z takes it on every
 // screen, but only while no other change was made after it.
-interface Placed { within?: (() => Element) | undefined; dropped?: (() => void) | undefined; stale?: (() => boolean) | undefined; newest?: boolean | undefined }
+interface Placed { within?: (() => Element) | undefined; dropped?: (() => void) | undefined; stale?: (() => boolean) | undefined; newest?: boolean | undefined; again?: (() => boolean) | undefined }
 const UNDO_KEPT = 100;
 export const GONE = "That can no longer be undone.";
 const undos: Change[] = [];
@@ -574,7 +576,8 @@ export function noticePartly(actions: AiAction[]) {
 // `attempt` for an undo or redo, which answers what to say, or null when it
 // did nothing. A change that failed goes back on `list` to be tried again.
 // One that was `Refused` doesn't: it would be refused each time, and Ctrl+Z
-// would never reach the changes before it.
+// would never reach the changes before it. One still offered elsewhere goes
+// before those, so that it is tried again after them.
 async function turn(done: "Undone" | "Redone", run: () => unknown, list: Change[], at: number, change: Change) {
   let refused = false;
   let nothing = false;
@@ -590,7 +593,7 @@ async function turn(done: "Undone" | "Redone", run: () => unknown, list: Change[
       throw e;
     }
   });
-  if (!ran && !refused) list.splice(Math.min(at, list.length), 0, change);
+  if (!ran && (!refused || change.again?.())) list.splice(refused ? 0 : Math.min(at, list.length), 0, change);
   if (!ran || nothing) return null;
   return kept ? exceptText(done, kept, unit) : `${done}: ${change.text}`;
 }
