@@ -224,6 +224,7 @@ export abstract class StoreSync extends StoreSession {
         Promise.all([api.today(), api.tasks(), api.projects(), api.routines(), api.focusSessions(), api.notifications()]),
         Promise.race([shown, allPages])
       ]);
+      if (this.capturing) await this.capturing;
       if (this.stale(generation)) return;
       this.takeMe(me);
       this.today = today;
@@ -413,6 +414,7 @@ export abstract class StoreSync extends StoreSession {
       while (more) {
         const feed = await this.api.changes(this.cursor, active);
         active = false;
+        if (this.capturing) await this.capturing;
         if (this.stale(generation)) return;
         // The server pruned the changes after this cursor, deletions among
         // them: only a full refresh brings this device back in step.
@@ -564,7 +566,7 @@ export abstract class StoreSync extends StoreSession {
     }
     // A record with a write still waiting keeps the local version; the
     // flush brings the server's answer.
-    if (this.heldBack(id) || this.outbox.some((e) => "id" in e && e.id === id)) return false;
+    if (this.heldBack(id) || this.unansweredId(id) || this.outbox.some((e) => "id" in e && e.id === id)) return false;
     if (record == null || change.action === "deleted") {
       map.delete(id);
       if (type === "Task") this.dropGoneTask(id);

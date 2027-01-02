@@ -559,6 +559,9 @@ export abstract class StoreState extends EventTarget {
   protected abstract dropGoneTask(id: string): void;
   protected abstract strays(): Entry[];
   protected abstract heldBack(id: string): boolean;
+  // Until the ids of the tasks of the captures sent are known.
+  protected capturing: Promise<void> | null = null;
+  protected abstract unansweredId(id: string): string | undefined;
   protected abstract commitHolds(closing?: boolean, dead?: boolean): Promise<unknown[]>;
   protected abstract withHeld(): { tasks: Task[]; subtasks: [string, Task[]][]; projects: Project[]; routines: Routine[] };
   abstract cachedEvents(): CalendarEvent[];

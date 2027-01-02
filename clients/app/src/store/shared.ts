@@ -381,6 +381,16 @@ export const localId = () => `local-${crypto.randomUUID()}`;
 export const LOCAL_IDS = /local-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
 // Every local id a create stands for: a capture of several lines has one per line.
 export const madeIds = (e: Extract<Entry, { uid: string }>) => [e.id, ...(e.kind === "capture" ? e.more ?? [] : [])];
+// The ids of the tasks a capture makes, as routes/captures.rs `task_id` has them.
+export const capturedIds = (uid: string, count: number) => Promise.all(Array.from({ length: count }, async (_, i) => {
+  const bytes = new Uint8Array(24);
+  uid.replaceAll("-", "").match(/../g)!.forEach((hex, at) => { bytes[at] = parseInt(hex, 16); });
+  new DataView(bytes.buffer).setUint32(20, i);
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).slice(0, 16);
+  hash[6] = (hash[6] & 15) | 64;
+  hash[8] = (hash[8] & 63) | 128;
+  return [...hash].map((b) => b.toString(16).padStart(2, "0")).join("").replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
+}));
 // The records an entry names, which the server must have before it is sent.
 export function names(e: Entry): unknown[] {
   const attrs = ("attrs" in e ? e.attrs : {}) as Record<string, unknown>;
