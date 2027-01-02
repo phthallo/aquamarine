@@ -588,6 +588,9 @@ pub struct Query {
     time_words: Vec<usize>,
     /// The words of each part of a question, by place, when it has several.
     parts: Vec<Vec<usize>>,
+    /// The words, by place, that a record must have as they are written: the
+    /// numbers in codes. Only a [`Query::close`] has any.
+    codes: Vec<usize>,
     /// Whether text that holds the query without a word of it matches.
     loose: bool,
 }
@@ -895,6 +898,7 @@ impl Query {
             time: unmarked(&time),
             time_words,
             parts: Vec::new(),
+            codes: Vec::new(),
             loose: true,
         }
     }
@@ -906,6 +910,36 @@ impl Query {
             loose: false,
             ..Self::new(text, order)
         }
+    }
+
+    /// What someone typed in a search box that no record holds as it is, to look
+    /// for what comes close. A record without a code of it, such as "COMP2511",
+    /// "INV-2041" or "2.50", doesn't. None for what is not worth a look: less
+    /// than two letters, common words alone, a link, or a word of more than
+    /// `FORMS_WORD_CHARS`.
+    pub fn close(text: &str, order: Option<DateOrder>) -> Option<Self> {
+        let long =
+            |word: &str| word.contains("://") || word.chars().nth(FORMS_WORD_CHARS).is_some();
+        let letters = text.chars().filter(|c| c.is_alphanumeric() || unspaced(*c));
+        if letters.take(2).count() < 2 || text.split_whitespace().any(long) {
+            return None;
+        }
+        let mut query = Self::new(text, order);
+        for part in folded(text).split(|c: char| c.is_whitespace() || unspaced(c)) {
+            let mut of: Vec<String> = Vec::new();
+            words(part, |_, word| of.push(word.to_string()));
+            let digit = |word: &str| word.contains(|c: char| c.is_ascii_digit());
+            let several = of.len() > 1;
+            let code = |word: &&String| {
+                digit(word) && (several || word.contains(|c: char| !c.is_ascii_digit()))
+            };
+            for word in of.iter().filter(code) {
+                let place = query.words.iter().position(|w| w.text == *word);
+                let code = place.filter(|n| !query.names_day(*n) && !query.names_time(*n));
+                query.codes.extend(code);
+            }
+        }
+        (!query.is_empty()).then_some(query)
     }
 
     /// Has a scan also find the best records for each of `parts`, texts from
@@ -1207,6 +1241,9 @@ impl<'q, T> Scan<'q, T> {
         let mut best = in_title.clone();
         raise(&mut best, &hits);
         if (group == WORDS || !(query.loose || named)) && best.iter().all(|q| *q == 0) {
+            return;
+        }
+        if query.codes.iter().any(|code| best[*code] < NUMBERS_JOINED) {
             return;
         }
         self.whole |= whole;
@@ -1581,6 +1618,39 @@ pub fn passage(query: &Query, weights: &Weights, text: &str, limit: usize) -> Op
         text: shown.to_string(),
         heading,
     })
+}
+
+/// The words of `text`, as they are written there, that make a record with this
+/// `title` match `query`, each once. None when the title matches as much of it.
+pub fn matched(query: &Query, weights: &Weights, title: &str, text: &str) -> Vec<String> {
+    let mut matcher = Matcher::new(query);
+    let mut counted = |folded: &str| -> Vec<Hit> {
+        let hits = matcher.hits(folded).into_iter();
+        hits.filter(|(_, word, quality)| weights.of(usize::from(*word), *quality) > 0.0)
+            .collect()
+    };
+    let in_title = counted(&folded(title));
+    let lower = folded(text);
+    let hits = counted(&lower);
+    let named = |hit: &Hit| in_title.iter().any(|(_, word, _)| *word == hit.1);
+    if hits.iter().all(named) {
+        return Vec::new();
+    }
+    let mut starts = Vec::new();
+    words(&lower, |at, _| starts.push(at));
+    let written = written(text, &starts);
+    let mut out: Vec<String> = Vec::new();
+    for (at, word, _) in hits {
+        let asked = &query.words[usize::from(word)];
+        let word = match starts.binary_search(&(at as usize)) {
+            Ok(n) if !asked.unspaced => written[n],
+            _ => asked.text.as_str(),
+        };
+        if !out.iter().any(|seen| seen == word) {
+            out.push(word.to_string());
+        }
+    }
+    out
 }
 
 /// `text` cut to the one passage of at most `limit` characters that matches
