@@ -282,6 +282,29 @@ describe("Needs you", () => {
     expect(needsCount(store)).toBe(2);
   });
 
+  it.each([
+    ["decides the open card from a button of its own pane's bar", true, ["Task"]],
+    ["decides nothing behind another pane shown full screen", false, []]
+  ])("%s", async (_, onBar, added) => {
+    const { server, el, rows } = await open([], { needs: [], tasks: [], changes: [task("a1", "Task", "r1"), task("a2", "Next")] });
+    await vi.waitFor(() => expect(rows()).toHaveLength(2));
+    await settle();
+    const pane = (className: string) => {
+      const leaf = document.body.appendChild(document.createElement("div"));
+      leaf.className = className;
+      onTestFinished(() => leaf.remove());
+      return leaf;
+    };
+    const own = pane("leaf"), bar = own.appendChild(document.createElement("div"));
+    bar.className = "tabs";
+    own.append(el);
+    if (onBar) bar.appendChild(document.createElement("button")).focus();
+    else pane("leaf full");
+    fireEvent.keyDown(document.activeElement!, { key: "a" });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(server.state.tasks.map((t: { title: string }) => t.title)).toEqual(added);
+  });
+
   // Two merged changes to one task read "…: due on" twice, with no values.
   it("shows the new values on a set's change lines, in the member's date format", async () => {
     const due = (id: string, day: string, more: object = {}) => ({ id, run_id: "rv", workflow_name: "Contradiction check", tool: "tasks_update", summary: `Change task “Venue walkthrough”: ${["due on", ...Object.keys(more).map((k) => k.replace(/_/g, " "))].sort().join(", ")}`, arguments: { id: "t1", due_on: day, ...more } });

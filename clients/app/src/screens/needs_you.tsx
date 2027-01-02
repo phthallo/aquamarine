@@ -710,7 +710,10 @@ function Waiting(props: NeedsProps) {
       turn({ el: thing, card: !!card, open: current(), n: fewest(), most: card ? Infinity : most(before.heights.values()) }, by, before);
     });
   };
-  const onPage = (at: EventTarget | null) => at === document.body || (at instanceof Node && (list.closest(".page") ?? list).contains(at));
+  // With nothing in focus, also not while another pane covers this one.
+  const onPage = (at: EventTarget | null) => at === document.body ? !document.querySelector(".leaf.full") || !!list.closest(".leaf.full") : at instanceof Node && (list.closest(".page") ?? list).contains(at);
+  // On a button of the bar of this page's own pane, such as Full screen.
+  const onBar = (at: EventTarget | null) => at instanceof Element && at.closest(".tabs, .leaf-head")?.parentElement === list.closest(".leaf");
   const press = (selector: string) => {
     if (compact() ? !current() : !cardShown()) return;
     (current() ?? cards()[0])?.querySelector<HTMLButtonElement>(selector)?.click();
@@ -721,7 +724,7 @@ function Waiting(props: NeedsProps) {
     return !!row && list.contains(row) && row.dataset.needRow !== open();
   };
   // Keys work from anywhere on Today's page, such as the tab just clicked,
-  // but not from another pane or a dialog.
+  // and from its pane's bar, but not from another pane or a dialog.
   const onKey = (e: KeyboardEvent) => {
     if (props.hidden || isTyping(e.target)) return;
     // Words still typed after an answer went out, or a key still held.
@@ -738,7 +741,8 @@ function Waiting(props: NeedsProps) {
     if (e.repeat && e.key === "Enter" && e.target instanceof Node && list.contains(e.target)) return e.preventDefault();
     const asked = listShortcut(e);
     if (!asked && (e.ctrlKey || e.metaKey || e.altKey)) return;
-    if (!onPage(e.target)) return;
+    // Escape on the bar is the pane's.
+    if (!onPage(e.target) && (e.key === "Escape" || !onBar(e.target))) return;
     // The timeline beside the cards has the page's other keys.
     if (compact() && (asked || !current())) return;
     // A key held down would decide the next cards too.
