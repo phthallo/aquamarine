@@ -12,6 +12,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use aquamarine_core::dates::DateOrder;
 use aquamarine_core::people::EVERYDAY;
 use aquamarine_core::typo::{self, WEEKDAYS, distance as typo_distance};
 use axum::extract::State;
@@ -27,6 +28,7 @@ use uuid::Uuid;
 
 use super::checks::{self, Check};
 use super::decision::{Decision, Saved};
+use super::person_details;
 use super::providers::{self, Stored as Provider, anthropic_messages, openai_chat};
 use super::references::{
     self, Candidate, Grouped, NEW, ProposedReferences, RECORD, Reference, ReferenceResolver,
@@ -89,7 +91,7 @@ const FIELDS: [&str; 7] = [
     "url",
 ];
 const DATE_FIELDS: [&str; 4] = ["due_on", "scheduled_at", "starts_at", "ends_at"];
-const MONTHS: [&str; 12] = [
+pub(super) const MONTHS: [&str; 12] = [
     "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
 ];
 
@@ -556,16 +558,12 @@ async fn create(
         return estimate_values(&ctx, &state, provider, spec, &paragraphs, today).await;
     }
     // Only a date format the user chose says how they write 11/12.
-    let order = match ctx
+    let order = ctx
         .account
         .preferences
         .get("date_format")
         .and_then(Value::as_str)
-    {
-        Some("mdy" | "month_day") => Some("month/day (11/20 is 20 November)"),
-        Some("dmy" | "day_month") => Some("day/month (20/11 is 20 November)"),
-        _ => None,
-    };
+        .and_then(DateOrder::of_format);
     let days = Days {
         today,
         anchor: anchor.unwrap_or(today),
@@ -574,7 +572,7 @@ async fn create(
     let want_checks = sent.checks;
     let request = format!(
         "{}\n{}\n{}\n{}",
-        order.unwrap_or_default(),
+        order.map(order_words).unwrap_or_default(),
         decision
             .as_ref()
             .map(Decision::cache_tag)
@@ -950,6 +948,13 @@ question (\"should i call the bank?\") or a maybe (\"maybe someday learn piano\"
 it rains friday\") is no task or event; at most the people in it.
 - A task uses title, due_on and scheduled_at. An event uses title, starts_at and \
 ends_at. A note uses title. A person uses title and name. A link uses title and url.
+- A person also has birthday, email and job when the paragraph says them about that \
+very person, and never for two people unless it says so of both. Only a new record \
+has them. birthday is --MM-DD, or YYYY-MM-DD when their birth year is written with the \
+day; give it only for a day and a month in the text, and never work out a year from an \
+age. email is copied character for character. job is their role in the paragraph's own \
+words and language, such as \"potter\" or \"teaches physics\", and never where they \
+work.
 - title is a short name for the record in your own words, at most 60 characters, \
 not the whole sentence. A person's title is their name.
 - Fields a kind does not use are empty strings.
@@ -1026,7 +1031,11 @@ fn extract_schema() -> Value {
     properties.insert("same_as".into(), json!({ "type": "string" }));
     properties.insert("same_as_p".into(), json!({ "type": "number" }));
     properties.insert("owner".into(), json!({ "type": "number" }));
-    let required: Vec<&String> = properties.keys().collect();
+    // Left out of most answers, so a long list of names stays short.
+    let required: Vec<String> = properties.keys().cloned().collect();
+    for field in person_details::ASKED {
+        properties.insert(field.into(), json!({ "type": "string" }));
+    }
     json!({
         "type": "object",
         "properties": {
@@ -1066,7 +1075,14 @@ struct Days {
     today: NaiveDate,
     anchor: NaiveDate,
     // How the user writes numeric dates, when they chose a date format.
-    order: Option<&'static str>,
+    order: Option<DateOrder>,
+}
+
+fn order_words(order: DateOrder) -> &'static str {
+    match order {
+        DateOrder::MonthDay => "month/day (11/20 is 20 November)",
+        DateOrder::DayMonth => "day/month (20/11 is 20 November)",
+    }
 }
 
 /// The decision model's answer, or else the default's. Its failure is
@@ -1274,7 +1290,10 @@ fn propose(
         ));
     }
     if let Some(order) = days.order {
-        prompt.push_str(&format!("The user writes numeric dates as {order}.\n"));
+        prompt.push_str(&format!(
+            "The user writes numeric dates as {}.\n",
+            order_words(order)
+        ));
     }
     if let Some(about) = about {
         prompt.push_str(about);
@@ -1321,7 +1340,12 @@ fn propose(
         else {
             continue;
         };
-        if let Some(found) = validate(raw, &paragraphs[i], days.anchor, zone) {
+        if let Some(mut found) = validate(raw, &paragraphs[i], days.anchor, zone) {
+            if found.kind == "person" {
+                let text = &paragraphs[i].text;
+                let details = person_details::details(raw, text, days.order, days.today);
+                found.fields.extend(details);
+            }
             let quote = raw.get("quote").map(params::to_s).unwrap_or_default();
             let same_as = (
                 raw.get("same_as")
@@ -1331,6 +1355,14 @@ fn propose(
             );
             kept.push((i, found, quote, same_as));
         }
+    }
+    for (i, paragraph) in paragraphs.iter().enumerate() {
+        let mut people: Vec<&mut Map<String, Value>> = kept
+            .iter_mut()
+            .filter(|(at, found, ..)| *at == i && found.kind == "person")
+            .map(|(_, found, ..)| &mut found.fields)
+            .collect();
+        person_details::own_only(&mut people, &paragraph.text, days.order);
     }
     // Only suggestions with a candidate of a kind they fit are decided.
     let (asked, answers): (Vec<Reference>, Vec<(String, f64)>) = kept
@@ -1405,7 +1437,7 @@ fn flag(scores: &[Vec<Score>]) -> Vec<(usize, Vec<&'static str>)> {
 }
 
 /// Titles that a name starts with, which alone name no one.
-const TITLES: &[&str] = &["dr", "mr", "mrs", "ms", "mx", "prof", "the"];
+pub(super) const TITLES: &[&str] = &["dr", "mr", "mrs", "ms", "mx", "prof", "the"];
 
 /// Whether `text` has a person's whole name in any case, or their first name
 /// with a capital. An everyday word that starts a sentence is no name.
@@ -1850,7 +1882,7 @@ fn number_word(word: &str) -> bool {
         || word.ends_with("teenth")
 }
 
-fn words_of(text: &str) -> impl Iterator<Item = &str> {
+pub(super) fn words_of(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
 }
@@ -1989,7 +2021,7 @@ pub(super) fn locate(text: &str, quote: &str) -> Option<(usize, usize)> {
 }
 
 /// The words of `text` with their byte offsets.
-fn word_spans(text: &str) -> Vec<(usize, &str)> {
+pub(super) fn word_spans(text: &str) -> Vec<(usize, &str)> {
     let mut out = Vec::new();
     let mut start = None;
     for (i, c) in text.char_indices() {

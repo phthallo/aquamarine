@@ -4,7 +4,8 @@ import type { Fragment, Mark } from "prosemirror-model";
 import { referenceHref, referenceLabel, referenceMarkdown, referenceOver } from "../references";
 import { BLANK, contextDay, dayGone, dayInContext, daysNamed, lineAt, MASK, maskText, noteStructure, onlyPeople, plainLine, refKey, saysEnough, taskAt, TASK_AT, timeLabel, typedText, SuggestionTracker, Vocabulary, type Block, type ContextDay, type Extra, type Frame, type Known, type Place, type Result, type Shown, type SuggestionRef } from "../suggestions";
 import { addDays } from "../calendar";
-import { fmtDate, fmtDay, fmtDayMonth, fmtFullDate, fmtWeekday, isoDate, localDay, noteTitle, workspaceToday, workspaceZone } from "../format";
+import { fmtDate, fmtDay, fmtDayLabel, fmtDayMonth, fmtFullDate, fmtWeekday, isoDate, localDay, noteTitle, workspaceToday, workspaceZone } from "../format";
+import { keysFor } from "../collection_keys";
 import { dateOrder, datePhrases, type DateOrder, type DatePhrase } from "../date_phrases";
 import { typoName } from "../fuzzy";
 import { useStore } from "../solid";
@@ -28,7 +29,7 @@ import { decide, linkWins, POLICY_KINDS, QUIET_BELOW, type Autonomy, type Counts
 import { AI_STATUS_TEXT, AiSuggester, type AiShown, type CheckShown, type KnownSpan } from "../ai_suggest";
 import type { AnswerStore } from "../ai_answers";
 import { answerStore, forgetAnswers } from "../answer_store";
-import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, NoteComment, SuggestionDecision, SuggestionSubject, SuggestionVerdict } from "../types";
+import type { AiCandidate, AiEntryCandidate, AiSuggestion, AiSuggestionAnswer, AiSuggestionRequest, NoteComment, PersonDetails, SuggestionDecision, SuggestionSubject, SuggestionVerdict } from "../types";
 import { addRefs, currentFields, eventStart, fromStamp, removeRefs, loadAccepted, localStamp, makeRecord, peopleClaim, removeMade, saveAccepted, sameSentence, takeBack, updateMade, updateProposal, type Accepted, type Fields, type Made } from "./suggest_records";
 import { knownTags } from "./shared_fields";
 import type { Nav } from "./shell";
@@ -152,7 +153,8 @@ export interface SuggestSource {
   createNote: (title: string) => { id: string; title: string };
   // Adds a person to People and returns the reference to link; null
   // without the People extension, or when a name alone cannot make one.
-  person: { collection: string; add: (name: string) => Promise<SuggestionRef | null> } | null;
+  // `details`: what a suggestion says of them that People can keep.
+  person: { collection: string; details: (fields: AiSuggestion["fields"]) => PersonDetails; add: (name: string, details: PersonDetails) => Promise<SuggestionRef | null> } | null;
   accepted: { load: () => Accepted[]; save: (list: Accepted[]) => void };
   // Asks the model about the words and keeps its answer on the note; null
   // when they may not be sent or the note is not saved yet.
@@ -579,8 +581,14 @@ export function suggestSource(store: Store, nav: Pick<Nav, "go" | "task"> & { ai
       const collection = collectionLabel(claim.collection);
       return {
         collection,
-        add: async (name: string) => {
-          const row = await host.createReference(claim, name);
+        details: (fields: AiSuggestion["fields"]): PersonDetails => {
+          // The words of an encrypted note stay out of a plain record.
+          if (sealed() && !keysFor(store).encrypted(claim.extensionId, claim.collection)) return {};
+          const { birthday, contacts, job } = fields as PersonDetails;
+          return host.referenceFields(claim, { birthday, contacts, job });
+        },
+        add: async (name: string, details: PersonDetails) => {
+          const row = await host.createReference(claim, name, { ...details });
           const saved = await savedName(store, claim);
           return row ? entryRef({ extensionId: claim.extensionId, recordId: row.id, name, prefix: claim.prefix, saved: saved ?? undefined, collection, person: true }) : null;
         }
@@ -909,6 +917,14 @@ function proposalLabel(p: Placed, fields: Fields, src: SuggestSource) {
   }
   if (kind !== "note" && kind !== "link") return `Add ${kind}: ${fields.name && kind === "person" ? fields.name : name}`;
   return src.note(name) ? `Link to ${name}` : `Create note: ${name}`;
+}
+
+// "3 May · omar@example.org · physics teacher". A birthday without a year
+// keeps the month's name in the numeric formats, as People shows it.
+function detailsText({ birthday, contacts, job }: PersonDetails, order: DateOrder) {
+  const [y, m, d] = (birthday ?? "").replace("--", "0-").split("-").map(Number);
+  const day = new Date(y || 2000, m - 1, d);
+  return [birthday && (y ? fmtDayLabel(day, "") : fmtDayMonth(day, order === "mdy" ? "month_day" : "day_month")), ...(contacts ?? []).map((c) => c.value), job].filter(Boolean).join(" · ");
 }
 
 // The one of `all` that names the person of `item` in full: "Ines B" for
@@ -2349,7 +2365,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       link = note ? linkOver(item, linkFor({ kind: "note", ...note }, item.text)) : null;
       if (!link) return;
     } else if (sug.kind === "person") {
-      const ref = await s.person?.add(sug.fields.name).catch(() => null);
+      const ref = await s.person?.add(sug.fields.name, s.person.details(sug.fields)).catch(() => null);
       if (ref?.kind !== "record") { offerAgain(item.key, plan.hold); return; }
       made = { type: "person", id: ref.recordId, extensionId: ref.extensionId };
       link = linkOver(item, linkFor(ref, item.text));
@@ -2966,6 +2982,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     }
     const name = f.title || f.name || item.text;
     const actions: Action[] = [];
+    let said = "";
     const accepted = (kind: PolicyKind) => { applied.add(item.key); src.count(kind, "accepted", { key: aiQuote(item), text: item.text }); edit.refresh(); };
     const linkItem = (write: () => Undoable | null, kind: PolicyKind) => {
       const block = blockIndex(item.from);
@@ -3012,11 +3029,16 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       for (const entry of entries) actions.push(linkAction(entry, run(() => linkWords(linkFor(entryRef(entry), item.text), "link"))));
       const person = src.person;
       if (sug.kind === "person") {
+        // Beside someone of that name, the details may be theirs.
+        const details = person && !entries.length ? person.details(f) : {};
+        said = detailsText(details, src.dateOrder());
         if (person) actions.push({ label: `Add to ${person.collection}`, run: run(() => void whileMaking("person", [item.text], async () => {
-          const ref = await person.add(f.name);
-          if (!ref) return;
+          const ref = await person.add(f.name, details);
+          if (ref?.kind !== "record") return;
           accepted("person");
-          linkOver(item, linkFor(ref, item.text));
+          const block = blockIndex(item.from);
+          const link = linkOver(item, linkFor(ref, item.text));
+          remember(block, "Added", f.name, { link }, { type: "person", id: ref.recordId, extensionId: ref.extensionId });
         }).catch(() => {})) });
       } else {
         const title = f.title;
@@ -3030,7 +3052,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // Above a lone link stand the words in the note; the card names the rest.
     const head = actions.length === 1 && actions[0].to ? item.text : name;
     actions.push({ label: "Dismiss", slot: "dismiss", run: run(() => dismiss([aiDismissal(item, src)], item.from)) });
-    return [{ head, icon: iconFor(sug.kind), actions }];
+    return [{ head, icon: iconFor(sug.kind), notes: said ? [said] : undefined, actions }];
   }
 
   const menu = createMemo(() => {

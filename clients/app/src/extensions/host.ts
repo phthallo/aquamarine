@@ -2302,10 +2302,18 @@ export class ExtensionHost extends EventTarget {
     return this.running.has(entry.extensionId) && (!Array.isArray(required) || required.every((f) => f === entry.title));
   }
 
-  // A record named `title` in the claim's collection, made as the
-  // extension, so an encrypted collection is sealed on the device.
-  async createReference(entry: ReferenceEntry, title: string): Promise<ReferenceMatch | null> {
-    const id = await this.createRecord(entry.extensionId, entry.collection, { [entry.title]: title });
+  // Those of `data` that the claim's collection has a field of their type
+  // for: another version of the extension may have none.
+  referenceFields(entry: ReferenceEntry, data: Record<string, unknown>): Record<string, unknown> {
+    const { properties = {} } = (this.running.get(entry.extensionId)?.manifest.collections[entry.collection]?.schema ?? {}) as { properties?: Record<string, { type?: unknown }> };
+    return Object.fromEntries(Object.entries(data).filter(([name, value]) => properties[name]?.type === (Array.isArray(value) ? "array" : typeof value)));
+  }
+
+  // A record named `title` in the claim's collection, with `data` in its
+  // other fields, made as the extension, so an encrypted collection is sealed
+  // on the device.
+  async createReference(entry: ReferenceEntry, title: string, data: Record<string, unknown> = {}): Promise<ReferenceMatch | null> {
+    const id = await this.createRecord(entry.extensionId, entry.collection, { ...data, [entry.title]: title });
     return id == null ? null : { id, title, subtitle: null };
   }
 

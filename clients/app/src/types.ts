@@ -1300,12 +1300,17 @@ export interface AiCandidate { id: string; kind: "task" | "event"; title: string
 // collection's display name.
 export interface AiEntryCandidate { id: string; kind: "person" | "record"; title: string; collection: string }
 
+// `birthday` is --MM-DD without a year.
+export interface PersonDetails { birthday?: string; job?: string; contacts?: { type: string; value: string }[] }
+
 export interface AiSuggestion {
   paragraph_id: string;
   span: [number, number];
   kind: AiSuggestionKind;
   // task: title, due_on, scheduled_at; event: title, starts_at, ends_at;
-  // note: title; person: name; link: title, url. Dates are YYYY-MM-DD or YYYY-MM-DDTHH:MM.
+  // note: title; person: name, and what the text says of them in the People
+  // extension's fields (PersonDetails); link: title, url. Dates are YYYY-MM-DD
+  // or YYYY-MM-DDTHH:MM.
   fields: Record<string, string>;
   // Fields the text does not state, left out of fields for the user to fill.
   blanks: string[];
