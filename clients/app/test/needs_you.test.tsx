@@ -670,6 +670,10 @@ describe("Suggestions to answer", () => {
     ["a link", device("link", "Trip", { names: ["Trip", "Trip budget"], record: "n7" }), "Link “Trip” in Week", "", { names: ["Trip", "Trip budget"], record: "n8" }],
     ["a tag", device("link", "budget", { names: ["budget"], record: "#budget" }), "Tag “budget” in Week", ""],
     ["a link to a note named by a number", device("link", "42", { names: ["42"], record: "n8" }), "Link “42” in Week", ""],
+    ["a link to a note named Weekend", device("link", "weekend", { names: ["weekend", "Weekend"], record: "n8" }), "Link “weekend” in Week", ""],
+    ["a new note named like a day with a typo", ai("note", "Sundae", { names: ["Sundae"], record: null }), "Add note “Sundae” from Week", ""],
+    ["a title before a colon", ai("event", "Dentist:", { title: "Dentist" }), "Add event “Dentist” from Week", ""],
+    ["a title with a quote", ai("task", "read “Dune”", { title: "Read “Dune”" }), "Add task “Read ‘Dune’” from Week", ""],
     ["a task that is a link to an open one", ai("task", "Pay rent", { title: "Pay rent" }, "link"), "Link “Pay rent” in Week", ""],
     ["only a date", device("task", "Sun 17 Jan 2027", { title: "" }), null, ""],
     ["only the number of a day", device("task", "17", { title: "17" }), null, ""],
@@ -730,7 +734,8 @@ describe("Suggestions to answer", () => {
     ["one without a day between two days", [first, dayless, second], [first, second]],
     ["one without a day before two days", [dayless, first, second], [first, second]],
     ["one without a time before one with it", [first, timed], [timed]],
-    ["a word and a name that only a capital tells apart", [meet("Meet will"), meet("Meet Will"), meet("meet Will")], [meet("Meet will"), meet("Meet Will")]]
+    ["a word and a name that only a capital tells apart", [meet("Meet will"), meet("Meet Will"), meet("meet Will")], [meet("Meet will"), meet("Meet Will")]],
+    ["the same words in other capitals", [dayless, { ...dayless, text: "call Sam", key: "ai|task|call sam", about: { title: "call Sam" } }], [dayless]]
   ])("keeps each different suggestion over the same words when the note closes: %s", async (_, items, kept) => {
     const { store } = await open([], { needs: [], changes: [], pages: [{ id: "n1", title: "Week", body: "" }] });
     onTestFinished(() => { keepAskLater(store, "n1", [], false); localStorage.clear(); });
