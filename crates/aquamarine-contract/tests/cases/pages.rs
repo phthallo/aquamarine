@@ -260,7 +260,8 @@ fn canvas_search_and_export(env: &Env) -> Outcome {
             return Err(format!("{query:?} snippet {snippet:?}"));
         }
     }
-    for query in ["fromNode", "x_aquamarine_ink"] {
+    // A card links to "aquamarine:…", which comes close to the second.
+    for query in ["fromNode", "x_aquamarine_ink&close=0"] {
         let found = ws.get(&format!("/search?q={query}"))?;
         if found.pluck("/pages", "id").contains(&json!(canvas)) {
             return Err(format!("{query:?} found the canvas by its JSON"));

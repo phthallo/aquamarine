@@ -23,7 +23,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 pub(crate) mod dev_agents;
-pub(super) mod found;
+pub(crate) mod found;
 pub(crate) mod handoff;
 pub(crate) mod in_place;
 pub(crate) mod people_pages;
