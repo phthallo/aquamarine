@@ -19,6 +19,11 @@
 }
 /* The note's lines step aside until the card closes. Its title stays, but in a low pane. */
 .today-tray:has(> .ai-answer) > :is(.tray-log, .tray-more), .today-timeline[data-low] > .today-tray:has(> .ai-answer) > .tray-head { display: none; }
+/* Nor on a phone held sideways, where the sheet had no line left for the reply. */
+@media (max-height: 400px) {
+  :root[data-phone="on"] .today-tray.docked:has(> .ai-answer) > .tray-head { display: none; }
+  :root[data-phone="on"]:not([data-keyboard]) .app > .today-tray.docked:has(> .ai-answer) { max-height: min(45vh + 80px, 100vh - var(--phone-bar) - var(--safe-top)); }
+}
 .today-tray:has(> .ai-answer) > .composer { margin-top: auto; }
 /* The conversation shows over the box, which says so, so the button needs no ring. */
 .today-tray:has(> .ai-answer) .composer-tools > .icon-btn[aria-pressed="true"] { background: none; box-shadow: none; }
