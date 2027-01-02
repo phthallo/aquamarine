@@ -36,9 +36,9 @@
 [data-paged] > .page > .today-timeline > .tl-main { margin-bottom: var(--page-room, 0px); }
 [data-paged] .doc .doc-status { position: static; }
 [data-paged] .rich-host.docked { padding-bottom: 0; }
-/* A sheet or dialog over the page: the page can't be turned under it. */
+/* A sheet, dialog, the drawer or a phone's search over the page: the page can't be turned under it. */
 .app:has(> .today-tray.docked) .scroll-page-bar { display: none; }
-body:has(.app > .today-tray.docked, [role="alertdialog"], [role="dialog"]:not([data-popover-content])) .app .page-bar { visibility: hidden; }
+body:has(.app > .today-tray.docked, .app.drawer-open, .head-search.phone .head-results, [role="alertdialog"], [role="dialog"]:not([data-popover-content])) .app .page-bar { visibility: hidden; }
 /* Paged: the bar sits at the bottom of the pane and nothing scrolls. */
 .note-gallery.paged { min-height: 0; }
 .note-gallery.paged .page-bar { margin-top: auto; }
