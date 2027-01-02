@@ -64,6 +64,7 @@ mod origins;
 pub(crate) mod own_collections;
 mod own_style;
 pub mod people;
+mod person_details;
 mod pictures;
 pub mod providers;
 mod record_changes;
