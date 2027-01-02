@@ -16,6 +16,7 @@ updates:
   directories:
   - "/"
   - "/.github/actions/rust"
+  - "/.github/actions/wasm-bindgen"
   schedule:
     interval: weekly
   open-pull-requests-limit: 10
