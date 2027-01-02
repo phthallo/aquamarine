@@ -7,20 +7,43 @@ use regex::Regex;
 
 use super::phrases::{DatePhrase, DayKind, OTHER_CLOCK};
 
+/// The lead words that some rules take into the phrase.
+static INNER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:(?:on|by|due|before|b4|until|till)[\t ]+)+").expect("a valid pattern")
+});
+
+static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"(?i)^(?:at[\t ]|@|\d{{1,2}}(?::\d{{2}})?[\t ]?(?:am|pm|a|p)\b|\d{{1,2}}:\d{{2}}|noon|midday|midnight|(?:{OTHER_CLOCK})\b)"
+    ))
+    .expect("a valid pattern")
+});
+
+/// Whether `phrase` is the day that something is due: "notes by friday". In
+/// "lunch by 1pm friday" the time is, and "drop by friday" and "get by friday"
+/// name no deadline.
+pub(super) fn is_due(text: &str, phrase: &DatePhrase) -> bool {
+    static DUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:^|[\s(,;:–—])(by|due|before|b4)[\t ]+(?:the[\t ]+|this[\t ]+)?$")
+            .expect("a valid pattern")
+    });
+    let own = &text[phrase.from..phrase.to];
+    let start = phrase.from + INNER.find(own).map_or(0, |m| m.end());
+    let Some(word) = DUE.captures(&text[..start]).and_then(|c| c.get(1)) else {
+        return false;
+    };
+    let clause = clause(&text[..word.start()]);
+    let previous = words(&clause).last().copied().unwrap_or_default();
+    phrase.date.is_some()
+        && !CLOCK.is_match(&text[start..])
+        && !(word.as_str().eq_ignore_ascii_case("by")
+            && (previous == "get" || BY_VERBS.contains(&previous)))
+}
+
 /// What to cut out of `text` for `phrase`: the phrase, the words that only
 /// lead to it, and the brackets, comma or dash that would be left behind.
 /// Nothing, when a word before it needs it: "don't pay until friday".
 pub(super) fn span(text: &str, phrase: &DatePhrase) -> Range<usize> {
-    // Some rules take the lead word into the phrase.
-    static INNER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:(?:on|by|due|before|b4|until|till)[\t ]+)+").expect("a valid pattern")
-    });
-    static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(&format!(
-            r"(?i)^(?:at[\t ]|@|\d{{1,2}}(?::\d{{2}})?[\t ]?(?:am|pm|a|p)\b|\d{{1,2}}:\d{{2}}|noon|midday|midnight|(?:{OTHER_CLOCK})\b)"
-        ))
-        .expect("a valid pattern")
-    });
     let (from, mut to) = (phrase.from, phrase.to);
     let own = &text[from..to];
     let mut start = from + INNER.find(own).map_or(0, |m| m.end());

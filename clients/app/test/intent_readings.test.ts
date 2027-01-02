@@ -123,6 +123,7 @@ describe("several deadlines in one line", () => {
     ["the choir rehearsal moved to thu 12 nov 5pm", "ask", "event"],
     ["dentist fri 3pm. need milk", "journal", "event"],
     ["lunch with @ben moved to friday 1pm", "ask", "event"],
+    ["print stage meeting: need to order the lanyards by wednesday. Tomas said he will book the van. maybe we could repaint the sign one day, not sure", "journal", "task"],
     ["- [ ] choir rehearsal moved to thu 5pm", "task", "task"]
   ])("picks %j as %s with the AI on, and as %s without", async (line, on, off) => {
     await wasmReady;

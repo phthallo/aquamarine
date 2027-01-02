@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use super::past;
 use super::phrases::{adjacent, day_name, is_question, moves, weekday_from};
 use super::{
-    Candidate, DateOrder, DayKind, Parsed, candidates, change, event_line, parse_candidate,
+    Candidate, DateOrder, DayKind, Parsed, candidates, change, event_line, lead, parse_candidate,
     parse_line, phrases, strip,
 };
 use crate::recurrence::{self, Freq};
@@ -200,6 +200,10 @@ const PROSE: u8 = 60;
 /// The least that a reading picked over the journal scores.
 const SURE: u8 = 70;
 
+/// The score of an event whose day is when something is due ("meeting notes by
+/// friday"): the task takes its place.
+const DUE: u8 = 64;
+
 /// The score of a reading that only the AI can act on, over every other. The
 /// others keep theirs, for a member without the AI.
 const FOR_AI: u8 = 90;
@@ -280,6 +284,9 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
     .max()
     .unwrap_or(0);
     let mut event = event;
+    if event.as_ref().is_some_and(|e| e.score == DUE) {
+        task_score = task_score.max(75);
+    }
     if strongest >= 80 {
         task_score -= 35;
         if let Some(e) = event.as_mut() {
@@ -406,11 +413,12 @@ fn for_ai(text: &str, words: &[Word], told: bool, out: &[Reading], s: &Settings)
         return None;
     }
     let is_event = |head: &str| {
-        !past::to_do(head)
-            && event(head, &self::words(head), s).is_some_and(|r| match r.intent {
-                Intent::Event(e) => !e.title.is_empty() && (r.score >= 65 || e.time.is_some()),
-                _ => false,
-            })
+        event(head, &self::words(head), s).is_some_and(|r| match r.intent {
+            Intent::Event(e) if !e.title.is_empty() => {
+                r.score == DUE || !past::to_do(head) && (r.score >= 65 || e.time.is_some())
+            }
+            _ => false,
+        })
     };
     let is_dated = |said: &str| dated_event(said, s).is_some();
     change::event_and_more(text, is_event, is_dated).then_some(Intent::Journal)
@@ -1245,8 +1253,14 @@ fn event(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
     let when = event.date.is_some() || event.time.is_some() || event.repeat.is_some();
     // "Dinner last night was so good" is more likely a diary line, so the
     // event is offered and not picked.
-    let gone = past::own_day(text, s.today, &adjacent(text, s.today, s.order)).is_some();
+    let found = adjacent(text, s.today, s.order);
+    let gone = past::own_day(text, s.today, &found).is_some();
     let told = event.time.is_none() && gone;
+    let due = !range
+        && found
+            .iter()
+            .find(|p| p.date.is_some() && p.date.map(ymd) == event.date)
+            .is_some_and(|p| lead::is_due(text, p));
     // Its 72 is over a task's 70 and under the 75 of a line that names an
     // event, so a client can still prefer a task given to a member.
     // "Shift the review 3-4pm" is about an event that is there already, and
@@ -1258,6 +1272,7 @@ fn event(text: &str, words: &[Word], s: &Settings) -> Option<Reading> {
         && !(priority || gone || moves(text) || is_question(text));
     let value = match (noun, when) {
         (true, true) if told => 65,
+        (true, true) if due => i32::from(DUE),
         (true, true) => 75,
         (true, false) => 45,
         (false, true) if planned => 62,
@@ -3947,6 +3962,13 @@ mod tests {
             ("sun 5pm dentist", "event"),
             ("check the hotel is booked tomorrow 5pm", "task"),
             ("pay for the van sam booked friday 5pm", "task"),
+            // Due that day, whatever it is for.
+            ("meeting notes by friday", "task"),
+            ("slides for the meeting by wendesday", "task"),
+            ("order party food by tomorrow", "task"),
+            ("get by friday without coffee", "event"),
+            ("drop by friday for coffee", "event"),
+            ("lunch by 1pm friday", "event"),
         ];
         for (text, kind) in arranged {
             assert!(is_picked(text), "{text}");
