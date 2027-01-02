@@ -3,7 +3,9 @@
 //! [`pair`] alone decides which two are one move. The new event then stands
 //! for both: the other is left out of every list and count ([`SHOWN`]), and a
 //! decision on one is made on both (`actions::decide_in`). Only changes that
-//! wait for the member are paired: one that is saved at once is its own.
+//! wait for the member are paired before they are saved. Two that a run saved at
+//! once are joined after it ([`join_saved`]), for the lists alone: neither waits
+//! for the other, and Undo brings the date back where the new event was edited.
 //!
 //! `ai_actions` rows are locked in id order, and before the calendar event.
 use std::collections::HashMap;
@@ -12,7 +14,7 @@ use aquamarine_core::recurrence::excluded;
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use super::actions::WITH_HALVES;
@@ -24,10 +26,18 @@ use crate::{params, time};
 /// those suggested for a goal whose switch is off (`goal_keeper.rs`).
 pub(crate) const SHOWN: &str = "a.moved_with IS NULL AND (a.goal ? 'off') IS NOT TRUE";
 
-/// What the change `a` moves, with the repeating event's title as it is now.
-pub(crate) const MOVES: &str = "(a.moves || jsonb_build_object('title', \
+/// What the change `a` moves, with the repeating event's title as it was when
+/// the date was moved, which the undo of the skip has, else as it is now.
+pub(crate) const MOVES: &str = "(a.moves || jsonb_build_object('title', COALESCE( \
+     (SELECT NULLIF(s.undo#>>'{attrs,title}', '') FROM ai_actions s \
+      WHERE s.moved_with = a.id LIMIT 1), \
      (SELECT NULLIF(e.title, '') FROM calendar_events e \
-      WHERE e.id = (a.moves->>'series')::uuid AND e.account_id = a.account_id)))";
+      WHERE e.id = (a.moves->>'series')::uuid AND e.account_id = a.account_id))))";
+
+/// Whether the move `moves` is of two changes that were saved at once.
+pub(super) fn saved(moves: Option<&Value>) -> bool {
+    moves.is_some_and(|moves| moves["saved"] == true)
+}
 
 /// Why a move can't be accepted: the date was skipped, moved or taken out of
 /// the repeat since, or the event was deleted.
@@ -101,14 +111,15 @@ pub(super) struct Earlier {
 }
 
 /// How the call `tool` with `args`, not yet proposed, bears on the moves that
-/// wait: one about the same date replaces that move, and every other one stays.
+/// wait, with those that it names itself (`named`), from any conversation: one
+/// about the same date replaces that move, and every other one stays.
 /// Their dates are left out of a list of skipped dates, as each move skips its
 /// own. `Err` when the list names only dates of several moves.
 pub(super) async fn earlier(
     conn: &mut PgConnection,
     ws: &Ws,
     run: Uuid,
-    tool: &str,
+    (tool, named): (&str, &[Uuid]),
     args: &mut Map<String, Value>,
 ) -> Result<Result<Earlier, String>, sqlx::Error> {
     let mut found = Earlier::default();
@@ -123,10 +134,12 @@ pub(super) async fn earlier(
          JOIN ai_runs r ON r.id = c.ai_run_id JOIN ai_runs me ON me.id = $1 \
          WHERE c.status = 'proposed' AND c.user_id = me.user_id AND c.moves->>'series' = $2 \
          AND NOT r.context ? 'replay' AND (r.id = me.id \
-           OR r.conversation_id = me.conversation_id OR r.workflow_id = me.workflow_id)",
+           OR r.conversation_id = me.conversation_id OR r.workflow_id = me.workflow_id \
+           OR c.id = ANY($3))",
     )
     .bind(run)
     .bind(series.to_string())
+    .bind(named)
     .fetch_all(&mut *conn)
     .await?;
     if !skips {
@@ -196,7 +209,8 @@ pub(super) async fn keep_skip(
 }
 
 /// The dates of `series` that accepted moves skip, with `since` only those
-/// accepted after that run began, which its changes can't know of.
+/// accepted after that run began, which its changes can't know of, and none that
+/// the run saved itself.
 async fn accepted(
     conn: &mut PgConnection,
     account: Uuid,
@@ -206,11 +220,36 @@ async fn accepted(
     sqlx::query_scalar(
         "SELECT (moves->>'on')::date FROM ai_actions WHERE account_id = $1 \
          AND status = 'applied' AND moves->>'series' = $2 AND ($3::uuid IS NULL \
-           OR applied_at > (SELECT created_at FROM ai_runs WHERE id = $3))",
+           OR applied_at > (SELECT created_at FROM ai_runs WHERE id = $3) \
+             AND (ai_run_id <> $3 OR NOT moves ? 'saved'))",
     )
     .bind(account)
     .bind(series.to_string())
     .bind(since)
+    .fetch_all(conn)
+    .await
+}
+
+/// The dates of `series` that `run` brings back: it deletes the event in place
+/// of each.
+async fn restored(
+    conn: &mut PgConnection,
+    account: Uuid,
+    series: Uuid,
+    run: Uuid,
+) -> Result<Vec<NaiveDate>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT COALESCE(e.original_date, (a.undo#>>'{attrs,original_date}')::date) \
+         FROM ai_actions a LEFT JOIN calendar_events e \
+           ON e.account_id = a.account_id AND e.id::text = lower(btrim(a.arguments->>'id')) \
+         WHERE a.ai_run_id = $3 AND a.account_id = $1 AND a.tool = 'events_delete' \
+         AND a.status IN ('proposed', 'applied') \
+         AND COALESCE(e.series_id::text, a.undo#>>'{attrs,series_id}') = $2::text \
+         AND COALESCE(e.original_date::text, a.undo#>>'{attrs,original_date}') IS NOT NULL",
+    )
+    .bind(account)
+    .bind(series)
+    .bind(run)
     .fetch_all(conn)
     .await
 }
@@ -268,7 +307,8 @@ pub(super) async fn lock(
 /// change to its events: an update that sets nothing but the skipped dates and
 /// adds one, with the one new event that replaces that date of that event. The
 /// run's earlier updates count as made. Two that are a move stay one while they
-/// name the same date, whatever the event has become since.
+/// name the same date, whatever the event has become since. An update that also
+/// brings a date back shows by itself.
 pub(super) async fn pair(conn: &mut PgConnection, ws: &Ws, run: Uuid) -> Result<(), sqlx::Error> {
     let waiting: Vec<(Uuid, String, Value, Option<NaiveDate>)> = sqlx::query_as(
         "SELECT a.id, a.tool, a.arguments, (SELECT (c.moves->>'on')::date FROM ai_actions c \
@@ -310,6 +350,13 @@ pub(super) async fn pair(conn: &mut PgConnection, ws: &Ws, run: Uuid) -> Result<
         };
         let now = excluded(&series.excluded_dates);
         let moved_before = accepted(conn, ws.account_id, id, None).await?;
+        let back = restored(conn, ws.account_id, id, run).await?;
+        if now
+            .iter()
+            .any(|day| back.contains(day) && !sent.contains(day))
+        {
+            continue;
+        }
         let kept = |day: &NaiveDate| sent.contains(day) || moved_before.contains(day);
         let mut added = added.into_iter().filter(|day| !now.contains(day));
         let day = match (before, added.next(), added.next()) {
@@ -370,6 +417,100 @@ pub(super) async fn part(conn: &mut PgConnection, ids: &[Uuid]) -> Result<(), sq
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// Joins the skipped date and the new event in its place that `run` saved at
+/// once, each already saved by itself, so that the lists show one line. As in
+/// [`pair`], the skip sets nothing else, and only one new event is for its date.
+/// The changes stay saved when this fails.
+pub(super) async fn join_saved(pool: &PgPool, ws: &Ws, run: Uuid) {
+    if let Err(error) = join(pool, ws, run).await {
+        tracing::warn!(%run, %error, "a moved date could not be joined for the lists");
+    }
+}
+
+async fn join(pool: &PgPool, ws: &Ws, run: Uuid) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    let rows: Vec<(Uuid, String, Value, Option<Value>, bool)> = sqlx::query_as(
+        "SELECT id, tool, arguments, undo, status = 'applied' AND moves IS NULL \
+           AND moved_with IS NULL AND undo IS NOT NULL FROM ai_actions \
+         WHERE ai_run_id = $1 AND account_id = $2 AND status IN ('applied', 'proposed') \
+         AND remote_mcp_server_id IS NULL AND tool IN ('events_update', 'events_create') \
+         ORDER BY id FOR UPDATE",
+    )
+    .bind(run)
+    .bind(ws.account_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (skip, _, args, undo, free) in rows.iter().filter(|row| row.1 == "events_update") {
+        let (Some(args), Some(undo), true) = (args.as_object(), undo, *free) else {
+            continue;
+        };
+        let (Some(series), Some(after)) = (record(args, "id"), undo["dates"].as_str()) else {
+            continue;
+        };
+        let was = excluded(undo["attrs"]["excluded_dates"].as_str().unwrap_or_default());
+        let after = excluded(after);
+        let mut added = after.iter().filter(|day| !was.contains(day));
+        let (Some(day), None) = (added.next(), added.next()) else {
+            continue;
+        };
+        if undo["after"].as_object().is_none_or(|set| set.len() != 1)
+            || was.iter().any(|day| !after.contains(day))
+        {
+            continue;
+        }
+        let mut made = rows.iter().filter(|(_, tool, args, ..)| {
+            args.as_object().is_some_and(|args| {
+                tool == "events_create"
+                    && record(args, "series_id") == Some(series)
+                    && date(args.get("original_date")) == Some(*day)
+            })
+        });
+        let (Some((create, _, new, _, true)), None) = (made.next(), made.next()) else {
+            continue;
+        };
+        let Some(mut event) = Series::find(&mut tx, ws.account_id, series, "").await? else {
+            continue;
+        };
+        event.excluded_dates.clear();
+        let moves = event
+            .on(*day, ws.home)
+            .zip(new.as_object())
+            .and_then(|(was, new)| moved(&event, was, new, ws.home));
+        let Some(mut moves) = moves else { continue };
+        moves["id"] = json!(skip.to_string());
+        moves["series"] = json!(series.to_string());
+        moves["on"] = json!(day.to_string());
+        moves["saved"] = json!(true);
+        sqlx::query(
+            "UPDATE ai_actions SET moves = CASE WHEN id = $1 THEN $3::jsonb END, \
+               moved_with = CASE WHEN id = $2 THEN $1 END WHERE id IN ($1, $2)",
+        )
+        .bind(create)
+        .bind(skip)
+        .bind(moves)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
+}
+
+/// Whether the event `id` still repeats on each of `days`, skipped or not.
+pub(super) async fn repeats_on(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    id: &str,
+    days: &[NaiveDate],
+) -> Result<bool, sqlx::Error> {
+    let Ok(id) = Uuid::parse_str(id) else {
+        return Ok(false);
+    };
+    let Some(mut series) = Series::find(conn, ws.account_id, id, "").await? else {
+        return Ok(false);
+    };
+    series.excluded_dates.clear();
+    Ok(days.iter().all(|day| series.on(*day, ws.home).is_some()))
 }
 
 /// The dates that the event skips once the move `create` is accepted: those it

@@ -4,6 +4,8 @@
 //! one of all that its records hold, so that an edit that was undone is none.
 use std::collections::BTreeSet;
 
+use aquamarine_core::recurrence::excluded;
+use chrono::NaiveDate;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::PgConnection;
@@ -14,7 +16,7 @@ use super::{
     stamp_records, stamped_kind, task_attrs, uuids,
 };
 use crate::ApiError;
-use crate::routes::ai::extension_tools;
+use crate::routes::ai::{extension_tools, moved_dates};
 use crate::routes::projects;
 use crate::routes::tasks::{self, Ws};
 
@@ -40,6 +42,9 @@ const TOGETHER: &[&[&str]] = &[
 
 /// What an event's Undo never writes.
 const NOT_WRITTEN: &[&str] = &["source", "task_id", "outside_from"];
+
+/// The field of an event that holds the dates it skips.
+const DATES: &str = "excluded_dates";
 
 /// Before the name of a field of an extension's record, which may be any word.
 const DATA: &str = "data.";
@@ -159,8 +164,43 @@ pub(super) async fn mark(
         .filter(|(name, value)| before.get(*name).unwrap_or(&Value::Null) != *value)
         .map(|(name, value)| (name.clone(), json!(digest(value))))
         .collect();
+    // Kept as they are, so that Undo can take back the dates of this change alone.
+    if undo["kind"] == "event" && set.contains_key(DATES) {
+        undo["dates"] = after.get(DATES).cloned().unwrap_or_default();
+    }
     undo["after"] = Value::Object(set);
     Ok(())
+}
+
+/// The dates that the event of `undo` skips once the change is undone, where the
+/// change set no other of its times and the event was edited since: those it
+/// `skips` now but for the ones that the change added, and with the ones that it
+/// took out. `None` where the change set more. Refused where a date can't come
+/// back, as the event doesn't repeat on it any more.
+async fn dates_back(
+    conn: &mut PgConnection,
+    ws: &Ws,
+    undo: &Value,
+    (set, together): (&Map<String, Value>, &[&str]),
+    skips: &Value,
+) -> Result<Option<Value>, Failure> {
+    let only = |name: &&str| (**name == *DATES) == set.contains_key(*name);
+    let Some(after) = undo["dates"].as_str().filter(|_| together.iter().all(only)) else {
+        return Ok(None);
+    };
+    let of = |text: &Value| excluded(text.as_str().unwrap_or_default());
+    let (was, after) = (of(&undo["attrs"][DATES]), excluded(after));
+    let mut dates = of(skips);
+    let back: Vec<NaiveDate> = after.iter().filter(|d| !was.contains(d)).copied().collect();
+    if !moved_dates::repeats_on(conn, ws, &field(undo, "id"), &back).await? {
+        return Err(refused(moved_dates::DATE_GONE));
+    }
+    dates.retain(|day| !back.contains(day));
+    dates.extend(was.iter().filter(|day| !after.contains(day)));
+    dates.sort_unstable();
+    dates.dedup();
+    let dates: Vec<String> = dates.iter().map(NaiveDate::to_string).collect();
+    Ok(Some(json!(dates.join(","))))
 }
 
 /// `undo` without the fields that were edited since, and those it leaves
@@ -227,6 +267,7 @@ pub(super) async fn narrow(
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut back: Vec<&str> = Vec::new();
     let mut left = Vec::new();
+    let mut dates = None;
     for name in set.keys().map(String::as_str) {
         if !seen.insert(name) {
             continue;
@@ -248,6 +289,16 @@ pub(super) async fn narrow(
                     .iter()
                     .filter(|name| was.contains_key(**name) || is.contains_key(**name)),
             );
+        } else if undo["kind"] == "event"
+            && group.contains(&DATES)
+            && let skips = value(&is, DATES)
+            && let Some(after) = dates_back(conn, ws, undo, (set, group), &skips).await?
+        {
+            // Only what the change did to the dates, so an edit of the rest stays.
+            if after != skips {
+                back.push(DATES);
+            }
+            dates = Some(after);
         } else if group
             .iter()
             .any(|name| value(&was, name) != value(&is, name))
@@ -290,6 +341,9 @@ pub(super) async fn narrow(
             };
             for name in back {
                 attrs.insert(name.into(), undo["attrs"][name].clone());
+            }
+            if let Some(dates) = dates.filter(|_| attrs.contains_key(DATES)) {
+                attrs.insert(DATES.into(), dates);
             }
             out["attrs"] = Value::Object(attrs);
         }
