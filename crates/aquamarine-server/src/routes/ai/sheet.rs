@@ -1263,7 +1263,11 @@ pub(super) fn with_answers(shown: &mut [Value], said: &HashMap<String, String>) 
 }
 
 /// Saves the blocks of `run` and tells the member's devices.
-async fn store(conn: &mut PgConnection, run: Uuid, blocks: &[Value]) -> Result<(), sqlx::Error> {
+pub(super) async fn store(
+    conn: &mut PgConnection,
+    run: Uuid,
+    blocks: &[Value],
+) -> Result<(), sqlx::Error> {
     sqlx::query(
         "WITH kept AS (UPDATE ai_runs SET blocks = $2 WHERE id = $1 RETURNING account_id, user_id) \
          SELECT pg_notify($3, json_build_object('kind', 'needs', 'account', account_id, \

@@ -61,8 +61,8 @@ use super::{
     actions, ask, changes_since, corrections, drawing, executor, existing_records, extension_tools,
     filing_places, first_names, fixed_step, left_off, mail, meeting_notes, member_memory,
     member_rules, near_tasks, own_collections, own_style, pictures, relied, same_section, servers,
-    service_jobs, settled, sheet, sign_in_offer, step, unable, whats_new, workflow_draft,
-    workspace,
+    service_jobs, settled, sheet, sign_in_offer, step, unable, whats_new, which_person,
+    workflow_draft, workspace,
 };
 use crate::ai_hours::Hours;
 use crate::auth::Account;
@@ -1440,12 +1440,14 @@ async fn turns(
         seen: Seen::of(run),
         shown,
     };
+    calls.find_names(transcript).await?;
     let mut outcome = rounds(&mut calls, &provider, &system, transcript, tool, sent_back).await;
     if calls.seen.blind
         && let Ok((reply, None)) = &mut outcome
     {
         pictures::say_unseen(provider.model(), reply, calls.shown);
     }
+    calls.names_ended().await?;
     calls.settled(outcome).await
 }
 
@@ -1594,6 +1596,13 @@ async fn rounds(
         for answer in &mut results {
             read_into_notes(pool, run.id, provider, answer).await?;
             calls.seen.blind |= pictures::read_into_notes(pool, run.id, provider, answer).await?;
+        }
+        let (known, asks): (Vec<&Call>, Vec<&Call>) = asks.into_iter().partition(|ask| {
+            let text = ask.input.get("question").map(params::to_s);
+            which_person::asks(calls.shown, &text.unwrap_or_default())
+        });
+        for ask in known {
+            results.push(result(&ask.id, which_person::ASKED, false));
         }
         for ask in asks.iter().skip(1) {
             results.push(result(&ask.id, "Ask one question at a time.", true));
@@ -2361,6 +2370,77 @@ impl Calls<'_> {
             || workflows::did_act(&mut *self.pool.acquire().await?, self.run.id).await?)
     }
 
+    /// For a capture run that reads an entry: finds the names in it that fit
+    /// several people, and tells the model of them.
+    async fn find_names(&mut self, transcript: &mut Vec<Value>) -> Result<(), Stop> {
+        let run = self.run;
+        let people = self.tools.find("people_find").is_some();
+        if !mode(&run.context).capture || run.context.contains_key(ANSWERS) || !people {
+            return Ok(());
+        }
+        let mut conn = self.pool.acquire().await?;
+        let who = (run.account_id, run.user_id);
+        let names = which_person::start(&mut conn, who, &run.prompt, self.shown).await?;
+        self.seen.names = Some(names);
+        let told = which_person::listing(self.shown);
+        if told.is_empty() {
+            return Ok(());
+        }
+        match transcript.last_mut().map(|last| &mut last["content"]) {
+            Some(Value::String(text)) => text.push_str(&told),
+            _ => transcript.push(user_message(told.trim_start().to_string())),
+        }
+        Ok(())
+    }
+
+    async fn names_ended(&mut self) -> Result<(), Stop> {
+        if let Some(names) = &self.seen.names {
+            let mut conn = self.pool.acquire().await?;
+            which_person::ended(&mut conn, self.run.id, names, self.shown).await?;
+        }
+        Ok(())
+    }
+
+    /// Keeps the call, when it changes a person whom the entry doesn't name
+    /// for sure, until the member says who it is.
+    async fn hold_for_name(&mut self, call: &Call) -> Result<Option<Value>, Stop> {
+        let (Some(names), Some(tool)) = (&self.seen.names, self.tools.find(&call.name)) else {
+            return Ok(None);
+        };
+        let verdict = self.tools.verdict(tool, false);
+        if verdict.rule == Rule::Block {
+            return Ok(None);
+        }
+        let waits = if self.seen.fetched || self.tools.read_page() {
+            Some(FETCH_WAIT_REASON.to_string())
+        } else if self.seen.pictured > 0 || self.tools.has_opened_pictures() {
+            Some(PICTURES_WAIT_REASON.to_string())
+        } else if verdict.rule == Rule::Ask {
+            self.tools.reason(verdict)
+        } else {
+            None
+        };
+        let run = self.run;
+        let by = (run.id, run.user_id, run.account_id);
+        let mut conn = self.pool.acquire().await?;
+        let entry = (names, run.prompt.as_str());
+        let (ws, shown) = (self.ws, &mut *self.shown);
+        let held = boxed(|| {
+            which_person::hold(
+                &mut conn,
+                ws,
+                by,
+                entry,
+                tool,
+                &call.input,
+                waits.as_deref(),
+                shown,
+            )
+        })
+        .await?;
+        Ok(held.map(|(told, error)| result(&call.id, told, error)))
+    }
+
     /// Answers the calls of one turn, in the order they were made. An
     /// attended run's `ask_user` is left to the caller.
     async fn answer(&mut self, made: Vec<&Call>) -> Result<Vec<Value>, Stop> {
@@ -2492,8 +2572,16 @@ impl Calls<'_> {
                 results.push(result(&call.id, told, false));
             } else if call.name == JOURNAL_NOTE && capture {
                 let mut conn = pool.acquire().await?;
-                let (block, told) =
-                    blocks::journal(&mut conn, ws, &call.input, &run.prompt).await?;
+                let mut input = call.input.clone();
+                let unclear = match &self.seen.names {
+                    Some(names) => {
+                        let who = (run.account_id, run.user_id);
+                        which_person::links(&mut conn, who, names, &mut input, self.shown).await?
+                    }
+                    None => String::new(),
+                };
+                let (block, mut told) = blocks::journal(&mut conn, ws, &input, &run.prompt).await?;
+                told.push_str(&unclear);
                 if let Some(block) = block {
                     blocks::keep(self.shown, block);
                 }
@@ -2600,6 +2688,8 @@ impl Calls<'_> {
                     blocks::keep(self.shown, block);
                 }
                 results.push(result(&call.id, told, false));
+            } else if let Some(held) = self.hold_for_name(call).await? {
+                results.push(held);
             } else {
                 // A copy may have ended, or the provider changed, since the
                 // turn began.
@@ -8032,6 +8122,8 @@ struct Seen {
     step: bool,
     /// Whom the things read name, in a run that nobody watches.
     heard: first_names::Heard,
+    /// The entry of a capture run, with the people it can name.
+    names: Option<which_person::Names>,
     /// How many `draw` calls of each kind were refused.
     draws_refused: HashMap<String, usize>,
     /// The refused calls of `show_sheet`.

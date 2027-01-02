@@ -1367,6 +1367,31 @@ export class CaptureChat {
     });
   }
 
+  // Changes the entry stamped `anchor` in note `page`, and what the Undo of its
+  // links puts back. Of several entries with the stamp, the only one that
+  // `change` alters, and none when it alters more.
+  reword(page: string, anchor: string, change: (entry: string) => string) {
+    return this.inTurn(async () => {
+      const body = await this.body(page, true) ?? "";
+      const altered = journalEntries(body).filter((e) => e.anchor === anchor).flatMap((e) => {
+        const entry = entryAt(body, anchor, e.text.length, [e.text]);
+        const next = entry && change(entry);
+        return entry && next && next !== entry ? [{ entry, next }] : [];
+      });
+      if (altered.length !== 1) return;
+      const { entry, next } = altered[0]!;
+      const changed = withEntryReplaced(body, entry, next);
+      if (!changed) return;
+      for (const m of this.live.values()) {
+        if (m.written !== entry || this.store.serverId(m.pageId!) !== page) continue;
+        m.written = next;
+        if (m.linked) m.linked = { ...m.linked, typed: change(m.linked.typed) };
+        this.update(m);
+      }
+      await this.store.updatePage(page, { body: changed });
+    });
+  }
+
   // The uploads sent with a message. After a restart they are the ones in no
   // note yet that its text links.
   private filesOf(message: CaptureMessage): readonly Upload[] {

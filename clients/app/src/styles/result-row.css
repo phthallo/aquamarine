@@ -38,6 +38,13 @@ button.uc-result-name { cursor: pointer; }
 .uc-choices button { display: block; width: 100%; min-height: 36px; padding: 8px var(--uc-result-pad); border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font: inherit; font-size: var(--text-base); text-align: start; overflow-wrap: anywhere; cursor: pointer; }
 .uc-choices button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .uc-choices button:disabled { color: var(--ink-3); cursor: default; }
+.uc-choices button:has(> small) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.uc-choices small { color: var(--ink-2); font-size: var(--text-sm); }
+/* Under the question's row, in the card that the row is in. */
+.uc-results[data-open][data-bare] > .uc-result-list > .uc-result:has(> .uc-choices) { padding-inline-end: var(--uc-result-pad); }
+.uc-result:has(> .uc-choices) > .uc-result-body { padding-inline-end: var(--uc-result-key); }
+.uc-result > .uc-choices { flex: 1 0 calc(100% + 2 * var(--uc-result-pad)); margin: 4px calc(-1 * var(--uc-result-pad)) -10px; border: 0; background: none; }
+.uc-result > .uc-choices button { padding-inline-start: calc(var(--uc-result-pad) + 24px); }
 .uc-result-foot > .uc-foot { flex: 1; }
 .uc-result-foot:has(> .uc-foot) { margin-top: 8px; }
 .uc-result-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; min-height: var(--uc-result-key); margin-top: 2px; }
@@ -83,3 +90,4 @@ button.uc-result-name { cursor: pointer; }
 }
 /* Sixteen greys barely show the tint, so the rows get an edge. */
 :root[data-eink="on"] .uc-result-list { border: 1px solid var(--line-strong); background: none; }
+:root[data-eink="on"] .uc-result > .uc-choices { border: 0; }
