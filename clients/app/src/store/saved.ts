@@ -389,6 +389,7 @@ export abstract class StoreSaved extends StoreViews {
       notifications: [...this.notifications.values()],
       calendars: [...this.calendars],
       adopted: [...this.adopted],
+      partLists: [...this.partLists],
       sealedEvents: [...this._sealedEvents].filter((id) => kept.has(id))
     };
     const outbox = [...this.outbox];
@@ -1100,6 +1101,7 @@ export abstract class StoreSaved extends StoreViews {
       this.today = data.today && { ...data.today, events: events(data.today.events || []) };
       this.replaceRecords(this.tasks, data.tasks || []);
       this.subtasks = new Map(Array.isArray(data.subtasks) ? data.subtasks : []);
+      this.partLists = new Set(data.partLists);
       this.replaceRecords(this.projects, data.projects || []);
       this.replaceRecords(this.pages, (data.pages || []).filter(kept).map((p: Page) => this.unopened(p, PAGE_FIELDS)));
       this.replaceRecords(this.routines, data.routines || []);
@@ -1215,6 +1217,7 @@ export abstract class StoreSaved extends StoreViews {
     this._outboxLoad = null;
     this.adopted.clear();
     this.subtasks.clear();
+    this.partLists.clear();
     this.calendars.clear();
     this.answeredEvents.clear();
     this._unopened = new Map();

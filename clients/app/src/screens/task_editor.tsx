@@ -134,7 +134,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   // A task made on this device takes its server id while the sheet is open.
   createComputed(() => { if (id) id = store().serverId(id); });
   const existing = id ? props.store.tasks.get(id) : undefined;
-  const isSubtask = !!existing?.parent_id;
+  // It can go under another task while the sheet is open, and leaves the map then.
+  const isSubtask = () => {
+    const task = existing && store().tasks.get(store().serverId(id!));
+    return !!existing && (!task || !!task.parent_id);
+  };
   const task: Partial<Task> = existing || { title: "", tags: [], priority: 0, ...props.patch };
   const touched = new Set<string>(Object.keys(props.patch));
 
@@ -545,7 +549,11 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
 
   // The store's list once it has one, so a subtask the server refuses
   // leaves it and one it accepts takes its server id.
-  const shownSubtasks = () => (id && store().subtasks.get(id)) || subtasks();
+  const shownSubtasks = () => {
+    const list = id && store().subtasks.get(id);
+    if (!list || !store().partLists.has(id!)) return list || subtasks();
+    return [...new Map([...subtasks(), ...list].map((s) => [store().serverId(s.id), s])).values()];
+  };
 
   if (id) {
     props.store.loadSubtasks(id).then(
@@ -592,7 +600,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
       notice({ kind: "failed", text: "This task's subtasks couldn't be loaded. Try again once the server can be reached." });
       return;
     }
-    await convertRecord(props.store, { kind: "task", task, subtasks: list ?? [] }, to, mode);
+    await convertRecord(props.store, { kind: "task", task, subtasks: list ?? props.store.subtasks.get(id!) ?? [] }, to, mode);
   }
   // The sheet closes first, so the AI takes focus once the dialog gave it back.
   function askAbout() {
@@ -614,7 +622,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
   // are picked there. Once shown, a field stays for the life of the sheet,
   // so clearing it does not pull it out from under the cursor.
   const has: Record<Extra, () => boolean> = {
-    subtasks: () => shownSubtasks().length + pending().length > 0 || (!isSubtask && !!subtaskNote()),
+    subtasks: () => shownSubtasks().length + pending().length > 0 || (!isSubtask() && !!subtaskNote()) || !!subtaskText().trim(),
     tags: () => splitTags(tags()).length > 0,
     recurrence: () => !!recurrence(),
     reminder: () => !!reminder(),
@@ -630,7 +638,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
     if (set.length) setOpened((list) => [...list, ...set]);
   });
   // A task that repeats has one time.
-  const extras = () => EXTRAS.filter((x) => (x.key !== "subtasks" || !isSubtask) && (x.key !== "recurrence" || !times.several()));
+  const extras = () => EXTRAS.filter((x) => (x.key !== "subtasks" || !isSubtask()) && (x.key !== "recurrence" || !times.several()));
   const shows = (key: Extra) => opened().includes(key) || has[key]();
   // A rule that isn't one of the words shows as Custom, with its form.
   const repeatChoice = () => (REPEATS.some(([value]) => value === recurrence()) ? recurrence() : "custom");
@@ -714,10 +722,10 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               )}
             </Show>
           </Field>
-          <Show when={shows("subtasks")}>
+          <Show when={isSubtask() ? has.subtasks() : shows("subtasks")}>
             <div class="field subtasks-field">
               <label for="task-subtask">Subtasks</label>
-              <Show when={!isSubtask && subtaskNote()}><p class="muted subtask-note">{subtaskNote()}</p></Show>
+              <Show when={!isSubtask() && subtaskNote()}><p class="muted subtask-note">{subtaskNote()}</p></Show>
               <ul class="subtasks">
                 <For each={shownSubtasks()}>{(s) => (
                   <li class={isClosed(s) ? "done" : ""}>
@@ -744,7 +752,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
                   </li>
                 )}</For>
               </ul>
-              <Show when={!isSubtask}>
+              <Show when={!isSubtask() || subtaskText().trim()}>
                 <div class="subtask-add">
                   <Plus aria-hidden="true" />
                   <input
@@ -782,7 +790,7 @@ function TaskEditor(props: { store: Store; id: string | null; patch: Partial<Tas
               </select>
             </Field>
             </Show>
-            <Show when={!recurrence() && !isSubtask}><AddTime times={times} /></Show>
+            <Show when={!recurrence() && !isSubtask()}><AddTime times={times} /></Show>
             <Show when={!times.several() && biasLine()}>{(line) => (
               <p class="te-bias muted">{line().text}{" "}
                 <Button variant="link" size="sm" onClick={() => typed("duration_minutes", setDuration)(String(line().took))}>Use {fmtMinutes(line().took)}</Button>

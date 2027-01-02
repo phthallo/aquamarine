@@ -151,7 +151,7 @@ export abstract class StoreTasks extends StoreCalendar {
       const own = made(task);
       const list = this.subtasks.get(id);
       return this.unsentUnder([id]).some((s) => !own.includes(s))
-        || (list ? list.some((t) => !own.includes(t.id)) : (this.knownTask(id)?.subtasks_total ?? 0) > own.length);
+        || (list && !this.partLists.has(id) ? list.some((t) => !own.includes(t.id)) : (this.knownTask(id)?.subtasks_total ?? 0) > own.length);
     };
     const refused = new Map<T, Refused>();
     for (const task of tasks) {
