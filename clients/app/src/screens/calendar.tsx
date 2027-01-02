@@ -389,7 +389,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     if (!next.delete(id)) next.add(id);
     setDropped(next);
   };
-  createEffect(on(range, () => setPlan(null), { defer: true }));
+  // Other days, and not each change in the store, such as an AI card that closes.
+  const days = createMemo(() => `${range().from}:${range().to}`);
+  createEffect(on(days, () => setPlan(null), { defer: true }));
   const exportShown = () => {
     const { from, to } = range();
     const events = data()?.days.flatMap((d) => d.events) ?? [];
@@ -414,7 +416,9 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
     if (ok) { setPlan(null); reload(); }
   };
   const onPlanKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && plan() && !inHiddenTab(head) && !e.defaultPrevented && !document.querySelector("[role=dialog]")) setPlan(null);
+    if (e.key !== "Escape" || !plan() || inHiddenTab(head) || e.defaultPrevented || document.querySelector("[role=dialog]")) return;
+    e.preventDefault();
+    setPlan(null);
   };
   window.addEventListener("keydown", onPlanKey);
   onCleanup(() => window.removeEventListener("keydown", onPlanKey));
@@ -818,7 +822,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
-      window.removeEventListener("keydown", escape);
+      window.removeEventListener("keydown", escape, true);
       holdScroll(false);
       const sel = selection();
       setSelection(null);
@@ -826,11 +830,16 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
       if (Math.abs(sel.to - sel.from) * hourHeight() < 4) newHour(ymd, sel.from);
       else editEvent(selectedRange(sel));
     };
-    const escape = (ev: KeyboardEvent) => { if (ev.key === "Escape") finish(ev); };
+    const escape = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      finish(ev);
+    };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", finish);
-    window.addEventListener("keydown", escape);
+    window.addEventListener("keydown", escape, true);
   };
   // A task dropped on a column is scheduled at the quarter hour under the
   // pointer, keeping its length. Blocks dragged within the calendar move the
@@ -935,7 +944,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", finish);
-      window.removeEventListener("keydown", escape);
+      window.removeEventListener("keydown", escape, true);
       window.addEventListener("click", swallow, { capture: true, once: true });
       nextTask(() => window.removeEventListener("click", swallow, true));
       const d = dropAt();
@@ -943,11 +952,16 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
       if (!d || ev.type !== "pointerup") return;
       retime(event, event.id, { ends_at: new Date(start.getTime() + d.minutes * 60000).toISOString() }, "Not changed");
     };
-    const escape = (ev: KeyboardEvent) => { if (ev.key === "Escape") finish(ev); };
+    const escape = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      finish(ev);
+    };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", finish);
     window.addEventListener("pointercancel", finish);
-    window.addEventListener("keydown", escape);
+    window.addEventListener("keydown", escape, true);
   };
 
   // Starts on the block under way, else opens Focus to pick a task.
