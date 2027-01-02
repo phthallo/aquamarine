@@ -136,7 +136,7 @@ The controls for an existing task act at once and close the dialog. "Done" or "R
 | Server unreachable | The task is read from this device's copy. | Save works and is queued. Parsing silently stops, leaving fields to fill by hand. The subtask list of an existing task stays empty. |
 | Signed out | The app returns to sign-in. | The typed values are lost; a save still queued is kept on this device and sent after the same person signs in again. |
 | Key unavailable | Cannot happen. Tasks are not encrypted. | Cannot happen. |
-| Changed elsewhere | The dialog shows the values it opened with. | A later save sends only the fields changed in the dialog, so a field changed elsewhere stays unless the same field was edited here (last write wins per field). Notes edited in both places are merged. Where both changed the same words, the task keeps both versions, this dialog's first. |
+| Changed elsewhere | The dialog shows the values it opened with. When the task goes under another one, the dialog stays and no longer offers "Subtasks"; what is typed there stays until it is added or cleared. | A later save sends only the fields changed in the dialog, so a field changed elsewhere stays unless the same field was edited here (last write wins per field). Notes edited in both places are merged. Where both changed the same words, the task keeps both versions, this dialog's first. |
 | Deleted elsewhere | If the task is gone before the dialog opens: "This task was deleted." | If it is deleted while open, the dialog stays. A save is then refused by the server; the user sees an error note and the task is not recreated. Not confirmed. |
 | Input changes | No effect. | No effect. |
 

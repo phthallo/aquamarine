@@ -135,6 +135,9 @@ export abstract class StoreState extends EventTarget {
   // Subtasks by parent id, as last loaded or made on this device. They stay
   // out of `tasks`; the parent's editor reads them here while offline.
   subtasks = new Map<string, Task[]>();
+  // The tasks whose list above holds only what wasn't saved from this device,
+  // as the server's was never loaded here.
+  partLists = new Set<string>();
   projects = new Map<string, Project>();
   pages = new Map<string, Page>();
   routines = new Map<string, Routine>();
