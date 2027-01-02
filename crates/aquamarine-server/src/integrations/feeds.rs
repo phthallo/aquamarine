@@ -867,7 +867,7 @@ pub(crate) async fn replace_rows(
          u.description, u.meeting_url)) \
          ON CONFLICT (id) DO UPDATE SET title = EXCLUDED.title, starts_at = EXCLUDED.starts_at, \
          ends_at = EXCLUDED.ends_at, all_day = EXCLUDED.all_day, location = EXCLUDED.location, \
-         description = EXCLUDED.description, meeting_url = EXCLUDED.meeting_url, \
+         description = EXCLUDED.description, meeting_url = EXCLUDED.meeting_url, timezone = NULL, \
          updated_at = EXCLUDED.updated_at \
          WHERE calendar_events.feed_id = EXCLUDED.feed_id AND \
          (calendar_events.title, calendar_events.starts_at, calendar_events.ends_at, \
