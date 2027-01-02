@@ -6223,7 +6223,7 @@ async fn handle(
     let replaces = tool.server.is_none() && !run.context.contains_key("replay");
     let moves_dates = own_tool && tool.name.starts_with("events_");
     let earlier = if moves_dates && replaces {
-        match moved_dates::earlier(conn, ws, run.id, &tool.name, &mut args).await? {
+        match moved_dates::earlier(conn, ws, run.id, (&tool.name, &crossing), &mut args).await? {
             Ok(earlier) => earlier,
             Err(refused) => return Ok(result(&call.id, refused, true)),
         }
@@ -6871,6 +6871,9 @@ async fn handle(
                     tx.commit().await?;
                 }
                 events.send(pool);
+                if applied && moves_dates {
+                    moved_dates::join_saved(pool, ws, run.id).await;
+                }
                 let row = actions::reload(conn, action).await?;
                 if row.status == ActionStatus::Applied {
                     // Another section can have changed since `check_version`.

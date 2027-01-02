@@ -8,7 +8,7 @@ import { closedWord, eventTimesOf, taskWhen } from "../result_words";
 import type { Store } from "../store";
 import { PRIORITIES } from "../task_choices";
 import { askedLine } from "./ai_args";
-import type { AiAction, CalendarEvent, Task } from "../types";
+import type { AiAction, CalendarEvent, Moves, Task } from "../types";
 import type { ResultIcon } from "../ui/result-row";
 
 // The changes that one record got, oldest first.
@@ -117,6 +117,7 @@ export function wordsOf(store: Store, made: Made, record: Task | CalendarEvent |
     const event = record as CalendarEvent, old = before(applied, ["starts_at", "ends_at", "all_day"]);
     when = eventTimesOf(store, event);
     state = joined([when, ...others(store, event, applied)]);
+    if (last.moves) was.push(...movedWords(store, last.moves).was);
     if (old.starts_at) {
       // A repeating event's times are read for its whole series.
       const then = eventTimesOf(store, { ...event, ...old, recurrence: null } as CalendarEvent);
@@ -155,6 +156,15 @@ function nameOf(store: Store, action: AiAction) {
   return { text, name: title ? noteTitle({ title }) : (!dayOnly && said) || itemLabel(remote ? { ...action, summary: text } : action) || "Untitled", said };
 }
 
+// A moved date of a repeating event: the day it gets, and the one it had.
+function movedWords(store: Store, moves: Moves) {
+  const { from, to, at, was, all_day, until } = moves;
+  const day = (ymd: string) => fmtDay(ymd, store.today?.date || undefined);
+  const span = (times: string[]) => times.map((time) => workspaceTimeOfDay(time)).join(" – ") || "all day";
+  const times = at ? span(at) : all_day ? "all day" : "";
+  return { state: joined([day(to), times, until ? `until ${day(until)}` : ""]), was: from === to && !was ? [] : [joined([day(from), was ? span(was) : ""])] };
+}
+
 // What a waiting change would leave: its name and, under it, the value, with
 // the one it takes the place of. `mixed`: it stands among changes of another
 // kind, so a new record says that it is one. `leaveOut`: fields that the row
@@ -164,12 +174,7 @@ export interface Wording { mixed?: boolean | undefined; leaveOut?: string[] | un
 export function waitingWords(store: Store, action: AiAction, { mixed, leaveOut = [], above = [], before }: Wording = {}): Words {
   const icon = iconOf({ key: "", kind: targetOf(action)?.kind ?? null, id: "", actions: [action] });
   const { text, name, said } = nameOf(store, action);
-  if (action.moves) {
-    const { from, to, at, was, all_day, until } = action.moves, day = (ymd: string) => fmtDay(ymd, store.today?.date || undefined);
-    const span = (times: string[]) => times.map((time) => workspaceTimeOfDay(time)).join(" – ") || "all day";
-    const times = at ? span(at) : all_day ? "all day" : "";
-    return { icon, name, state: joined([day(to), times, until ? `until ${day(until)}` : ""]), was: from === to && !was ? [] : [joined([day(from), was ? span(was) : ""])] };
-  }
+  if (action.moves) return { icon, name, ...movedWords(store, action.moves) };
   const [{ verb, noun }] = kindsOf([action]) as [ReturnType<typeof kindsOf>[number]];
   const own = without(text, text.includes(`“${name}”`) ? name : said ?? name);
   if (action.remote) return { icon, name, note: own ? `${own} in ${action.server || "another service"}` : `In ${action.server || "another service"}` };
