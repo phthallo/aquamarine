@@ -2,7 +2,7 @@
 //! line, and what the AI run that read it asked for. The server follows the
 //! runs of the entries it wrote, so that the workflow such an entry asks for
 //! starts with no device open.
-use aquamarine_core::note_write::journal::{line, without_entry};
+use aquamarine_core::note_write::journal::{has_entry, line, without_entry};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, put};
@@ -382,7 +382,7 @@ async fn leave_note(
     let line = line(anchor, &asked.prompt, author.as_deref());
     let mut changes = Changes::new(entry.account_id);
     changes.by_agent();
-    let mut left = false;
+    let (mut left, mut shared) = (false, false);
     pages::change_body(&mut tx, entry.account_id, &mut changes, page, |body| {
         let without = without_entry(body, &line);
         left = without.is_some();
@@ -392,11 +392,12 @@ async fn leave_note(
     if !left {
         return Ok(None);
     }
-    // Tasks made from the entry would otherwise link to one that is gone.
+    // Tasks made from the entry would otherwise link to one that is gone. With
+    // another entry of that stamp, nothing says whose they are.
     let tasks: Vec<Uuid> = sqlx::query_scalar(
         "UPDATE tasks SET page_id = NULL, source_anchor = NULL, updated_at = $4 \
          WHERE id IN (SELECT id FROM tasks WHERE account_id = $1 AND page_id = $2 \
-         AND source_anchor = $3 ORDER BY id FOR UPDATE) RETURNING id",
+         AND source_anchor = $3 AND NOT $5 ORDER BY id FOR UPDATE) RETURNING id",
     )
     .bind(entry.account_id)
     .bind(page)
@@ -415,6 +416,7 @@ async fn leave_note(
 
 async fn mark_left(conn: &mut PgConnection, entry: &Entry) -> Result<(), sqlx::Error> {
     sqlx::query(
+        shared = without.as_deref().is_some_and(|b| has_entry(b, anchor));
         "UPDATE journal_entries SET left_note = true \
          WHERE account_id = $1 AND user_id = $2 AND id = $3",
     )
@@ -425,3 +427,4 @@ async fn mark_left(conn: &mut PgConnection, entry: &Entry) -> Result<(), sqlx::E
     .await?;
     Ok(())
 }
+    .bind(shared)

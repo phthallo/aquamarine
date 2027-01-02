@@ -272,7 +272,9 @@ export function withFileLine(entry: string, link: string, at: number) {
 // note with it. `day`: the title of the note, its date when it is a daily one.
 export function withFileBack(body: string, entry: string, link: string, at: number, alone: boolean, day: string) {
   const anchor = entryAnchor(entry)!;
-  const now = alone ? null : entryAt(body, anchor, -1);
+  const words = entry.slice(stampLength(entry));
+  // `entry` can be from before the file was taken out.
+  const now = alone ? null : entryAt(body, anchor, -1, [words, words.split("\n").filter((_, i) => i !== at).join("\n")]);
   if (now) {
     const next = withFileLine(now, link, at);
     return { body: withEntryReplaced(body, now, next) ?? body, entry: next };

@@ -131,8 +131,12 @@ export function DayTray(props: {
   const live = () => (isToday() ? chat().messages : []);
   // Only messages written to this note: an earlier day's entry can share a
   // time. A note made on this device has its server id once sent.
-  const byAnchor = createMemo(() => new Map(live().filter((m) => m.written && m.pageId && props.store.serverId(m.pageId) === page()?.id)
-    .map((m) => [entryAnchor(m.written!), m] as const)));
+  const inNote = createMemo(() => live().filter((m) => m.written && m.pageId && props.store.serverId(m.pageId) === page()?.id));
+  // Two devices can write the same stamp: then the one with the entry's words.
+  const messageAt = (anchor: string, text: string, shared: boolean) => {
+    const own = inNote().filter((m) => entryAnchor(m.written!) === anchor);
+    return own.find((m) => journalEntries(`## Journal\n${m.written}`)[0]?.text === text) ?? (shared ? undefined : own.at(-1)) ?? (isToday() ? chat().restored.find((m) => m.anchor === anchor && props.store.serverId(m.pageId!) === props.store.serverId(page()?.id ?? "") && (!shared || (!!m.run?.prompt && text.endsWith(m.run.prompt)))) : undefined);
+  };
   // Messages that never reached the note or left it, such as a failed write
   // or a message that was only tasks.
   const unwritten = () => live().filter((m) => !m.written && !m.chip);
@@ -169,13 +173,12 @@ export function DayTray(props: {
     }
   });
   const asTask = (anchor: string): LineTask => ({ make: (line) => makeTask(anchor, line), undo: undos().get(anchor), claimed: claimed().has(anchor), openLabel, openNote: () => void openNote() });
-  const restoredAt = (anchor: string) => chat().restored.find((m) => m.anchor === anchor && props.store.serverId(m.pageId!) === props.store.serverId(page()?.id ?? ""));
   // In the order they were written, one kept from an earlier day first. The
   // note's own order can differ, since an entry can be put in late. Stamps are
   // local HH:MM or HH:MM:SS, as journalEntry writes them.
   const entries = createMemo(() => {
     const rows: { anchor: string; written?: string | undefined; line?: number; day: string; text: string; message: CaptureMessage | undefined }[] =
-      journalEntries(page()?.body || "").map((e) => ({ ...e, day: props.date, message: byAnchor().get(e.anchor) ?? (isToday() ? restoredAt(e.anchor) : undefined) }));
+      journalEntries(page()?.body || "").map((e, _, all) => ({ ...e, day: props.date, message: messageAt(e.anchor, e.text, all.some((o) => o !== e && o.anchor === e.anchor)) }));
     for (const m of unwritten()) {
       const anchor = `${toInput(m.sent, props.store.timezone).slice(11)}:${String(m.sent.getSeconds()).padStart(2, "0")}`, day = m.day || props.date;
       rows.push({ anchor, day, text: m.text, message: m });
