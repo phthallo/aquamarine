@@ -102,7 +102,7 @@ export function single(r: Receipt): ReceiptItem | null {
 export function verbLine(r: Receipt): { text: string; named: boolean } {
   if (r.actions.length) {
     const done = r.actions.filter((a) => a.status !== "failed");
-    const said = kindSummary(done.length ? done : r.actions, done.length > 0, ", ");
+    const said = kindSummary(done.length ? done : r.actions, done.length > 0);
     const text = done.length ? said : `Didn't ${said.charAt(0).toLowerCase()}${said.slice(1)}`;
     if (r.actions.length > 1) return { text, named: false };
     // A line is part of the note it names: "Edited a line in Plans".

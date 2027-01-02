@@ -114,7 +114,7 @@ function markOf(action: AiAction): Mark {
 
 // "Claude wants to complete 26 more tasks", over the changes of a client that
 // is over its limit; of more than one kind, "… wants to make 5 more changes:
-// add 4 tasks and delete an event".
+// add 4 tasks, delete 1 event".
 function burstTitle(actions: AiAction[]): string {
   const n = actions.length;
   const wants = `${actions[0].client} wants to`;

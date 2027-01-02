@@ -157,7 +157,12 @@ export async function suggestedRows(store: Store, extensionId: string, slots: (S
         const names = others.flatMap((p) => (p ? [p.text] : []));
         return names.length ? `with ${names.join(", ")}` : "";
       };
-      const linksOf = (from: Data) => Promise.all((slot.refs ? list(from[slot.refs]) : []).map(async (ref) => {
+      // Without those that the heading names as the others who were there.
+      const refsOf = (from: Data) => {
+        const others = new Set(list(from[slot.owner]).filter((id) => id !== slot.record).map((id) => `${extensionId}/${id}`));
+        return slot.refs ? list(from[slot.refs]).filter((ref) => !others.has(ref)) : [];
+      };
+      const linksOf = (from: Data) => Promise.all(refsOf(from).map(async (ref) => {
         const pill = await linkPill(store, ref).catch(() => null);
         return { ref, text: pill?.text || "Unavailable", svg: iconElement(pill?.icon ?? null, 12)?.innerHTML ?? null, gone: !pill };
       }));
@@ -171,7 +176,7 @@ export async function suggestedRows(store: Store, extensionId: string, slots: (S
         : { text: at(relativeDay(date, today), data), title: fmtFullDate(localDay(date), store.pref("date_format") || "day_month") };
       const whenWas = old && at(exactDay(old), old);
       const others = part(await withOthers(data), old && await withOthers(old));
-      const sameLinks = !old || !slot.refs || list(old[slot.refs]).join() === list(data[slot.refs]).join();
+      const sameLinks = !old || refsOf(old).join() === refsOf(data).join();
       const what = { new: "Suggested", change: "Suggested change", delete: "Suggested deletion", done: "Saved", deleted: "Deleted" }[mode];
       verbs.set(a.id, acceptVerb(a));
       return {

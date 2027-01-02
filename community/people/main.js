@@ -577,13 +577,14 @@ function loggedAt({ date, time }) {
 
 function logItem(record, i, byId) {
   const others = (i.data.person_ids || []).filter((id) => id !== record.id).map((id) => byId.get(id)).filter(Boolean);
+  const refs = (i.data.refs || []).filter((ref) => !others.some((o) => ref === `people/${o.id}`));
   return `<li data-entry="${escape(i.id)}" data-entry-date="${escape(i.data.date || "")}"><div class="people-log-head"><strong>${escape(KINDS[i.data.kind] || "Note")}</strong>` +
     `<span class="muted">${loggedAt(i.data)}</span>` +
     `${others.length ? `<span class="muted">with ${others.map((o) => escape(o.data.name)).join(", ")}</span>` : ""}` +
     `${i.data.event_id ? `<span class="muted">On your calendar</span>` : ""}` +
     deleteLink("forget", i.id, "this log entry") + `</div>` +
     `${i.data.summary ? `<p>${escape(i.data.summary)}</p>` : ""}` +
-    `${(i.data.refs || []).length ? `<p class="muted">Linked: ${i.data.refs.map((r) => aquamarine.ui.recordLink(r)).join(", ")}</p>` : ""}</li>`;
+    `${refs.length ? `<p class="muted">Linked: ${refs.map((r) => aquamarine.ui.recordLink(r)).join(", ")}</p>` : ""}</li>`;
 }
 
 const RECORD_REF = /^[a-z0-9][a-z0-9-]{1,63}\/[\w-]{1,64}$/;

@@ -25,6 +25,7 @@
 .suggested:is([data-mode="done"], [data-mode="deleted"]) { padding-inline: 0; margin: 0; border-radius: 0; background: none; }
 .suggested:is([data-mode="done"], [data-mode="deleted"])[data-follows] { border-top: 1px solid var(--line); }
 .suggested:is([data-mode="done"], [data-mode="deleted"]) > .suggested-actions { grid-row: 1; }
+.suggested:is([data-mode="done"], [data-mode="deleted"]) > :is(.suggested-head, .suggested-actions) { align-self: center; }
 .suggested:is([data-mode="done"], [data-mode="deleted"]) > .suggested-text { grid-column: 1 / -1; color: var(--ink-2); }
 .suggested-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 0 0 12px; }
 .suggested-dot { position: absolute; top: 5px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }

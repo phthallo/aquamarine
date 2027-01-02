@@ -20,7 +20,7 @@
 .find-sheet.uc-sheet-panel[data-side] { bottom: max(var(--kb-inset), var(--bnav-h, 0px), var(--safe-bottom)); gap: 8px; padding: 16px 12px 12px; border-top: 1px solid var(--line); }
 /* The editor's toolbar takes the same place, over the sheet. */
 :root:has(.find-sheet) .format-menu.docked { display: none; }
-.find-sheet .uc-sheet-head { align-items: center; gap: 4px; }
+.find-sheet .uc-sheet-head { gap: 4px; }
 .find-sheet .find-row { gap: 4px; }
 @media (pointer: coarse) {
   .note-find :is(button, .icon-btn, input) { min-height: 44px; }
