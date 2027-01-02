@@ -1236,8 +1236,9 @@ export interface SuggestionDecision {
   // `about` when they are edited. A line's value keeps its number and unit,
   // and `written` when the line already says it.
   // `fields`: the values refused, of a record of the kind `of`. `rule`: how far
-  // it holds beyond the one it was about.
-  data: { key: string; text: string; about?: SuggestionSubject; number?: number; unit?: string; written?: boolean; fields?: Record<string, unknown>; of?: string; rule?: "title" | "record" | "value" } | null;
+  // it holds beyond the one it was about. `message`: the capture whose Undo
+  // dismissed the line.
+  data: { key: string; text: string; message?: string; about?: SuggestionSubject; number?: number; unit?: string; written?: boolean; fields?: Record<string, unknown>; of?: string; rule?: "title" | "record" | "value" } | null;
   created_at: string;
   locked?: boolean;
 }

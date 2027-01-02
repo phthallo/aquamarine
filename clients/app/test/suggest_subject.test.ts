@@ -77,9 +77,10 @@ describe("a dismissed task or event", () => {
     ["not another day", "call Tom friday 3pm", plan("event", "[call \uFFFC monday 3pm]", "call", "2026-12-28T15:00"), false],
     ["not another time", "call Tom friday 3pm", plan("event", "[call \uFFFC friday 5pm]", "call", `${FRI}T17:00`), false],
     ["not a day alone", "call Tom friday 3pm", plan("event", "[friday 3pm]", "", `${FRI}T15:00`), false],
+    ["the same plan beside one of another day, when its task had no day yet", "buy milk friday", plan("task", "[buy milk friday], gym saturday", "buy milk", FRI), true],
     ["not small words alone", "call to the bank friday 3pm", plan("event", "[to the friday 3pm]", "", `${FRI}T15:00`), false]
   ])("whose line lost its task to Undo covers %s", (_name, line, now, hidden) => {
-    const about = { title: line, day: FRI, time: line.startsWith("gym") ? null : "15:00", said: line };
+    const about = { title: line, day: line === "buy milk friday" ? null : FRI, time: /^(?:gym|buy milk friday$)/.test(line) ? null : "15:00", said: line };
     expect(isDismissed([row({ key: `${UNDONE_LINE}${line}`, kind: "task", text: line, about })], [], now, () => [now.rest])).toBe(hidden);
   });
 
