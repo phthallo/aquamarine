@@ -7,7 +7,7 @@ import { addLine, draftOf, hasDraft } from "../ai_drafts";
 import { busyLine } from "../ai_session";
 import { useStore } from "../solid";
 import type { CoveredBlock } from "./covered_line";
-import type { Store } from "../store";
+import { isLocal, type Store } from "../store";
 import type { Nav } from "./shell";
 import type { AiAction, AiBlock, AiRun, CalendarEvent, Page, Task, Workflow } from "../types";
 import { Superseded } from "../api";
@@ -38,6 +38,7 @@ import { hideCovered, keepEnd, keepHeight, wholeLines } from "../lib/keep_end";
 import { wasmLoaded, wasmReady } from "../wasm";
 import { composerReadings, eventAttrs, readTasks, taskAttrs, tasksFor, workflowDraftQuery, type ReadingId, type Readings } from "../composer_readings";
 import type { Landed } from "./landed";
+import type { Which } from "../which_person";
 import { hostFor } from "../extensions/hosts";
 import type { ExtensionReading } from "../extensions/host";
 import { anchoredAsk, askMode, setAskMode, sheetAnswer } from "../ask_mode";
@@ -126,6 +127,16 @@ export function DayTray(props: {
     }
   });
   const isToday = () => props.offset === 0;
+  // The names in the entries that fit several people, by stamp and the number of
+  // entries before it with the same one.
+  const [which, setWhich] = createSignal<ReadonlyMap<string, Which[]>>(new Map());
+  const readNote = createMemo(() => (store().aiEnabled && !isLocal(page()?.id ?? "") && page()?.id) || "");
+  createEffect(on(readNote, (id) => {
+    setWhich(new Map());
+    let stop: (() => void) | undefined, gone = !id;
+    onCleanup(() => { gone = true; stop?.(); });
+    if (id) void import("../which_person").then((m) => { if (!gone) stop = m.watch(props.store, id, setWhich); }, () => {});
+  }));
   // Another day's archived note is not written to (Store.dailyPageFor);
   // today's gets a new note, as the server makes one.
   const archived = () => !isToday() && daily() === "archived";
@@ -179,8 +190,8 @@ export function DayTray(props: {
   // note's own order can differ, since an entry can be put in late. Stamps are
   // local HH:MM or HH:MM:SS, as journalEntry writes them.
   const entries = createMemo(() => {
-    const rows: { anchor: string; written?: string | undefined; line?: number; day: string; text: string; message: CaptureMessage | undefined }[] =
-      journalEntries(page()?.body || "").map((e, _, all) => ({ ...e, day: props.date, message: messageAt(e.anchor, e.text, all.some((o) => o !== e && o.anchor === e.anchor)) }));
+    const rows: { anchor: string; place?: string; written?: string | undefined; line?: number; day: string; text: string; message: CaptureMessage | undefined }[] =
+      journalEntries(page()?.body || "").map((e, i, all) => ({ ...e, place: `${e.anchor} ${all.slice(0, i).filter((o) => o.anchor === e.anchor).length}`, day: props.date, message: messageAt(e.anchor, e.text, all.some((o) => o !== e && o.anchor === e.anchor)) }));
     for (const m of unwritten()) {
       const anchor = `${toInput(m.sent, props.store.timezone).slice(11)}:${String(m.sent.getSeconds()).padStart(2, "0")}`, day = m.day || props.date;
       rows.push({ anchor, day, text: m.text, message: m });
@@ -754,9 +765,9 @@ export function DayTray(props: {
       <Show when={isToday() && entries().length}>{(n) => <button type="button" class="tray-fold" aria-expanded="false">{n()} {n() === 1 ? "entry" : "entries"}</button>}</Show>
       <div class="tray-log" ref={(el) => { log = el; keepEnd(el); watchHeight(el); wholeLines(el); }} aria-live="polite">
         {/* Index keeps an opened entry open while the note changes around it. */}
-        <Index each={entries()}>{(e) => (
+        <Index each={entries()}>{(e, i) => (
           <Show when={e().message && replyOf(e().message)}
-            fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} pageId={props.offset < 0 ? page()?.id : undefined} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} asTask={asTask(e().anchor)} day={e().day} focusBox={() => input?.focus()} />}>
+            fallback={<Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} pageId={props.offset < 0 ? page()?.id : undefined} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} asTask={asTask(e().anchor)} day={e().day} focusBox={() => input?.focus()} which={which().get(e().place ?? "")} later={entries().length - 1 - i} />}>
             {(run) => {
               // Index can give this row a message with no reply before Show
               // removes it, so what is drawn until then is the last reply.
@@ -766,7 +777,7 @@ export function DayTray(props: {
               }, { message: e().message!, run: run() });
               const f = fold(() => had().message, () => had().run, () => e().text);
               return (
-                <Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} pageId={props.offset < 0 ? page()?.id : undefined} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} asTask={asTask(e().anchor)} day={e().day} focusBox={() => input?.focus()} fold={f} />
+                <Entry store={props.store} nav={props.nav} anchor={e().anchor} written={e().written} line={e().line} tick={tick()} pageId={props.offset < 0 ? page()?.id : undefined} text={e().text} message={e().message} tasks={tasksByAnchor().get(e().anchor)} asTask={asTask(e().anchor)} day={e().day} focusBox={() => input?.focus()} which={which().get(e().place ?? "")} later={entries().length - 1 - i} fold={f} />
               );
             }}
           </Show>
@@ -934,7 +945,7 @@ interface LineTask {
 
 // One journal entry, its words in full, the replies to it with theirs, and
 // what came of it (entry_line.tsx).
-function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; anchor: string; written?: string | undefined; line: number | undefined; tick: Tick | null; pageId: string | undefined; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; asTask: LineTask; day: string; focusBox: () => void; fold?: Fold }) {
+function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; anchor: string; written?: string | undefined; line: number | undefined; tick: Tick | null; pageId: string | undefined; text: string; message?: CaptureMessage | undefined; tasks?: Task[] | undefined; asTask: LineTask; day: string; focusBox: () => void; which: Which[] | undefined; later: number; fold?: Fold }) {
   const store = useStore(props.store);
   const tip = createHoverPopover();
   let check!: HTMLButtonElement;
@@ -957,7 +968,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
   const made = () => Math.max(m()?.tasks ?? 0, others().length);
   // Whether anything came of it.
   const came = () => !!(props.fold || covered().length || made() || m()?.workflow || m()?.linked || m()?.saved || m()?.filed);
-  createEffect(() => { if (came()) loadEntryLine(); });
+  createEffect(() => { if (came() || props.which) loadEntryLine(); });
   const closed = () => isClosed(store(), props.day, props.anchor);
   // About as tall as the rows, until their code is there.
   const room = () => {
@@ -1032,7 +1043,7 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
         <Show when={m()?.written && !m()?.filed}>
           {/* Without hover it is a line of its own, except over rows with an
               Undo of their own, so two Undos don't stack. */}
-          <Show when={noHover() && !came()} fallback={
+          <Show when={noHover() && !came() && !props.which} fallback={
             <Popover {...tip.root} placement="top-end">
               <PopoverTrigger as="button" ref={check} class="tray-check" aria-label={writtenTo()} {...tip.trigger}><Check size={16} aria-hidden="true" /></PopoverTrigger>
               {/* A press keeps the focus in the write box, whose rows would
@@ -1052,12 +1063,12 @@ function Entry(props: { store: Store; nav: Pick<Nav, "go" | "page" | "task">; an
         <time>{store().clock(o().sent.toISOString())}</time>
         <p class="tray-said">{o().text}</p>
       </>}</Index>
-      <Show when={came()}>
+      <Show when={came() || props.which}>
         <Show when={entryLine()} fallback={<div class="tray-wait" style={{ height: room() }} />}>{(Line) => (
           <Dynamic component={Line()} store={props.store} nav={props.nav} at={fmtTimeOfDay(props.anchor, store().timeFormat)} said={props.text} message={m()} fold={props.fold}
             covered={covered()} tasks={others()} made={made()} untask={props.asTask.undo && others().length ? () => thenFocus(props.asTask.undo!(), ".tray-make") : undefined}
             asked={<Show when={m()?.workflow}>{(asked) => <Suspense><WorkflowLine store={props.store} nav={props.nav} id={m()!.id} asked={asked()} /></Suspense>}</Show>}
-            open={!closed()} onToggle={() => setClosed(props.store, props.day, props.anchor, !closed())} focusBox={() => noHover() || props.focusBox()} />
+            which={props.which ?? []} alone={!came()} later={props.later} open={!closed()} onToggle={() => setClosed(props.store, props.day, props.anchor, !closed())} focusBox={() => noHover() || props.focusBox()} />
         )}</Show>
       </Show>
     </div>

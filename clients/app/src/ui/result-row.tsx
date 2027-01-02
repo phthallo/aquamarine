@@ -87,10 +87,11 @@ export function ResultRow(given: ResultRowProps) {
 // Rows on their own, where nothing closes them.
 export const ResultList = (props: { children?: JSX.Element; ref?: ((el: HTMLUListElement) => void) | undefined }) => <ul class="uc-result-list" ref={props.ref}>{props.children}</ul>
 
-// The answers to choose from, one row for each: a press sends it.
-export const Choices = (props: { label: string; disabled?: boolean | undefined; of: { label: string; run: () => void; key?: string | undefined }[] }) => (
+// The answers to choose from, one row for each: a press sends it. `detail` is
+// what tells an answer from one of the same name, in quiet ink.
+export const Choices = (props: { label: string; disabled?: boolean | undefined; of: { label: string; detail?: string | undefined; run: () => void; key?: string | undefined }[] }) => (
   <ul class="uc-result-list uc-choices" aria-label={props.label}>
-    <For each={props.of}>{(choice) => <li><button type="button" disabled={props.disabled} data-key={choice.key} onClick={() => choice.run()}>{choice.label}</button></li>}</For>
+    <For each={props.of}>{(choice) => <li><button type="button" disabled={props.disabled} data-key={choice.key} onClick={() => choice.run()}>{choice.label}<Show when={choice.detail}>{" "}<small>{choice.detail}</small></Show></button></li>}</For>
   </ul>
 )
 

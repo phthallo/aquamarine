@@ -12,7 +12,9 @@ use uuid::Uuid;
 use super::agent::data_text;
 use super::browser::suggest;
 use super::workspace::{array, of_workspace, task_agents};
-use super::{drawing, relied, reply_check, settled, sheet, sign_in_offer, workflow_draft};
+use super::{
+    drawing, relied, reply_check, settled, sheet, sign_in_offer, which_person, workflow_draft,
+};
 use crate::routes::extensions::CORE;
 use crate::routes::identity::{kept_id, standing};
 use crate::routes::tasks::{self, Ws};
@@ -848,8 +850,8 @@ pub(crate) async fn forget_collection(
 
 /// Removes from the stored answer of `run`, which has ended, the titles of
 /// records that are end-to-end encrypted by now, and the reasons and quotes
-/// beside them, and its drawing, its sheet and the words in its lists when a
-/// collection was encrypted while it went on.
+/// beside them, and its drawing, its sheet, the names it asks about and the
+/// words in its lists when a collection was encrypted while it went on.
 pub(super) async fn forget_sealed_titles(
     conn: &mut PgConnection,
     run: Uuid,
@@ -874,7 +876,13 @@ pub(super) async fn forget_sealed_titles(
         }
     }
     if meanwhile && let Some(blocks) = left[0].1.as_array_mut() {
-        let drawn = [drawing::BLOCK, sheet::BLOCK, sheet::CHANGE];
+        let drawn = [
+            drawing::BLOCK,
+            sheet::BLOCK,
+            sheet::CHANGE,
+            which_person::BLOCK,
+            which_person::WAITS,
+        ];
         blocks.retain(|b| !drawn.iter().any(|kind| b["type"] == *kind));
         forget_words(blocks);
     }

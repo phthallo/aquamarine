@@ -1959,6 +1959,22 @@
           "verbs": [
             "POST"
           ],
+          "path": "/ai/runs/:id/which_person",
+          "scope": "full",
+          "description": "Answers which of several people a name in the run's entry means: the name's `key` and `person`, an id, `\"new\"` for somebody to add under the name as written, or null to take the answer back. Saves the changes that waited for it. With `page_id` and `anchor` it says instead where the app wrote an entry that the server read first. Answers `{run, anchor, names}` as `GET /ai/which_person` does; 409 when the name has another answer already."
+        },
+        {
+          "verbs": [
+            "GET"
+          ],
+          "path": "/ai/which_person",
+          "scope": "full",
+          "description": "The person's own entries in the note `page_id` with a name that fits several people in People: `[{run, anchor, names}]`, where a name is `{word, key, people, chosen, made, actions, waits}`. `people` are ids, likeliest first."
+        },
+        {
+          "verbs": [
+            "POST"
+          ],
           "path": "/ai/runs/:id/tool_calls",
           "scope": "full",
           "description": "For a workflow run a device drives (`loop: \"device\"`): `calls`, 1 to 20 of `{ id, name, arguments }`, run as the server runs a model's tool calls, with the same proposals, scopes and Undo. Answers `results`, each `{ id, content, is_error }`; a tool the run was not offered is an `is_error` result. Each request is one of the run's 10 steps; 409 once the run has ended, 422 for another kind of run or past its steps. Where notes are encrypted, each item of a `left_off` call goes as `{id, reason, source, record, ciphertext, key_version}`; a readable one is refused."
