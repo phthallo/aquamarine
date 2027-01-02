@@ -94,7 +94,7 @@ pub(crate) struct Reader<'a> {
 
 impl Reader<'_> {
     fn reads(&self, kind: Kind) -> bool {
-        (self.allows)(kind.scope())
+        (self.allows)(kind.entry().scope)
     }
 
     fn reads_install(&self, install: &Install) -> bool {
@@ -124,127 +124,235 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    const ALL: [Self; 5] = [
-        Self::Note,
-        Self::Task,
-        Self::Event,
-        Self::Project,
-        Self::Routine,
-    ];
-
     pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Note => "note",
-            Self::Task => "task",
-            Self::Event => "event",
-            Self::Project => "project",
-            Self::Routine => "routine",
-        }
+        self.entry().name
     }
 
     fn of(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.name() == name)
+        let found = KINDS.iter().find(|entry| entry.name == name);
+        found.map(|entry| entry.kind)
     }
 
-    fn scope(self) -> &'static str {
-        match self {
-            Self::Note => "read:notes",
-            Self::Task => "read:tasks",
-            Self::Event => "read:calendar",
-            Self::Project => "read:projects",
-            Self::Routine => "read:routines",
-        }
+    fn entry(self) -> &'static Entry {
+        let found = KINDS.iter().find(|entry| entry.kind == self);
+        found.expect("each kind is in the table")
     }
+}
 
+/// What `about` has to know of a kind to find and name its records.
+struct Entry {
+    kind: Kind,
+    name: &'static str,
+    /// A reader without it is told nothing of the kind, and it isn't queried.
+    scope: &'static str,
+    rows: Rows,
+}
+
+/// The records of a kind. SQL binds the workspace as `$1`.
+struct Rows {
     /// The table, and what each row is called, ordered and dated by.
-    fn columns(self) -> &'static str {
-        match self {
-            Self::Note => {
-                "id, title, coalesce(edited_at, updated_at) AS at, note_date AS day, \
+    columns: &'static str,
+    /// The rows a list may name.
+    shown: &'static str,
+    /// Which rows are ahead and which are undated, as `Named::from_row`
+    /// places them. `$6` is the start of today, `$7` its date and `$8` now.
+    places: [&'static str; 2],
+    /// The rows named `$2`, with `$3` in their name, or called so.
+    called: &'static str,
+    /// Those of them that are called exactly `$2`.
+    exactly: &'static str,
+    /// What links a record, from rows of this kind.
+    inward: Inward,
+    /// What the row `$2` links: `title`, `refs`, `notes` and `project`.
+    outward: &'static str,
+    /// How it has its `notes`.
+    of_note: Field,
+}
+
+/// Queries for the ids of a kind's rows that link a record, whose references
+/// are `$2` and id `$3`. Sealed and archived ones may be among them.
+struct Inward {
+    /// By a reference to a record of any kind.
+    by_reference: Option<&'static str>,
+    /// By the id of a record of one kind, each with how.
+    by_id: &'static [(Kind, &'static str, &'static str)],
+}
+
+const NEVER: [&str; 2] = ["false", "false"];
+
+/// Every kind, in the order in which an answer has them.
+static KINDS: LazyLock<[Entry; 5]> = LazyLock::new(|| {
+    [
+        Entry {
+            kind: Kind::Note,
+            name: "note",
+            scope: "read:notes",
+            rows: Rows {
+                columns: "id, title, coalesce(edited_at, updated_at) AS at, note_date AS day, \
                  ciphertext IS NOT NULL AS sealed, kind = 'canvas' AS canvas, body, \
-                 false AS untrusted FROM pages"
-            }
-            Self::Task => {
-                "id, title, coalesce(scheduled_at, due_on::timestamp, updated_at) AS at, \
+                 false AS untrusted FROM pages",
+                shown: "archived_at IS NULL AND ciphertext IS NULL AND kind IN ('page', 'canvas')",
+                places: NEVER,
+                called: "(title ILIKE $3 OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower($2)))",
+                exactly: "(lower(title) = lower($2) OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower($2)))",
+                inward: Inward {
+                    by_reference: Some(
+                        "SELECT id FROM pages WHERE account_id = $1 AND record_refs && $2::varchar[]",
+                    ),
+                    by_id: &[(
+                        Kind::Note,
+                        "SELECT p.id FROM page_links l JOIN pages p ON p.id = l.source_page_id \
+                     WHERE p.account_id = $1 AND l.target_page_id = $3",
+                        LINKS,
+                    )],
+                },
+                outward: "SELECT CASE WHEN ciphertext IS NULL THEN title ELSE '' END AS title, \
+                 record_refs AS refs, ARRAY(SELECT target_page_id FROM page_links \
+                 WHERE source_page_id = pages.id) AS notes, NULL::uuid AS project \
+                 FROM pages WHERE account_id = $1 AND id = $2",
+                of_note: Field::Text,
+            },
+        },
+        Entry {
+            kind: Kind::Task,
+            name: "task",
+            scope: "read:tasks",
+            rows: Rows {
+                columns: "id, title, coalesce(scheduled_at, due_on::timestamp, updated_at) AS at, \
                  CASE WHEN scheduled_at IS NULL THEN due_on::text END AS day, \
                  false AS sealed, false AS canvas, '' AS body, false AS untrusted, \
                  status, recurrence, scheduled_at IS NOT NULL OR due_on IS NOT NULL AS dated \
-                 FROM tasks"
-            }
-            Self::Event => {
-                "id, title, starts_at AS at, NULL AS day, ciphertext IS NOT NULL AS sealed, \
+                 FROM tasks",
+                shown: "true",
+                places: [
+                    "(status NOT IN ('done', 'wont_do') AND dated \
+                 AND at >= CASE WHEN day IS NULL THEN $6 ELSE $7 END)",
+                    "(status NOT IN ('done', 'wont_do') AND NOT dated)",
+                ],
+                called: "title ILIKE $3",
+                exactly: "lower(title) = lower($2)",
+                inward: Inward {
+                    by_reference: Some(
+                        "SELECT id FROM tasks WHERE account_id = $1 AND record_refs && $2::varchar[]",
+                    ),
+                    by_id: &[
+                        (
+                            Kind::Note,
+                            "SELECT id FROM tasks WHERE account_id = $1 AND page_id = $3",
+                            HAS_AS_NOTE,
+                        ),
+                        (
+                            Kind::Project,
+                            "SELECT id FROM tasks WHERE account_id = $1 AND project_id = $3",
+                            "is in it",
+                        ),
+                        (
+                            Kind::Task,
+                            "SELECT id FROM tasks WHERE account_id = $1 AND parent_id = $3",
+                            SUBTASK,
+                        ),
+                        (
+                            Kind::Task,
+                            "SELECT id FROM tasks WHERE account_id = $1 AND $3 = ANY(blocked_by)",
+                            "is blocked by it",
+                        ),
+                    ],
+                },
+                outward: "SELECT title, record_refs AS refs, array_remove(ARRAY[page_id], NULL) AS notes, \
+                 project_id AS project, parent_id, blocked_by FROM tasks WHERE account_id = $1 AND id = $2",
+                of_note: Field::Note,
+            },
+        },
+        Entry {
+            kind: Kind::Event,
+            name: "event",
+            scope: "read:calendar",
+            rows: Rows {
+                columns: "id, title, starts_at AS at, NULL AS day, ciphertext IS NOT NULL AS sealed, \
                  false AS canvas, '' AS body, false AS untrusted, \
                  coalesce(ends_at, starts_at) AS ends, all_day, recurrence, excluded_dates, timezone \
-                 FROM calendar_events"
-            }
-            Self::Project => {
-                "id, name AS title, updated_at AS at, NULL AS day, false AS sealed, \
-                 false AS canvas, '' AS body, false AS untrusted FROM projects"
-            }
-            Self::Routine => {
-                "id, name AS title, updated_at AS at, NULL AS day, false AS sealed, \
-                 false AS canvas, '' AS body, false AS untrusted FROM routines"
-            }
-        }
-    }
+                 FROM calendar_events",
+                shown: "ciphertext IS NULL",
+                places: ["(ends > $8)", "false"],
+                called: "title ILIKE $3",
+                exactly: "lower(title) = lower($2)",
+                inward: Inward {
+                    by_reference: Some(
+                        "SELECT id FROM calendar_events WHERE account_id = $1 \
+                     AND string_to_array(record_refs, ',') && $2::text[]",
+                    ),
+                    by_id: &[],
+                },
+                outward: "SELECT CASE WHEN ciphertext IS NULL THEN title ELSE '' END AS title, \
+                 string_to_array(record_refs, ',')::varchar[] AS refs, '{}'::uuid[] AS notes, \
+                 NULL::uuid AS project FROM calendar_events WHERE account_id = $1 AND id = $2",
+                of_note: Field::Note,
+            },
+        },
+        Entry {
+            kind: Kind::Project,
+            name: "project",
+            scope: "read:projects",
+            rows: Rows {
+                columns: "id, name AS title, updated_at AS at, NULL AS day, false AS sealed, \
+                 false AS canvas, '' AS body, false AS untrusted FROM projects",
+                shown: &PROJECTS_SHOWN,
+                places: NEVER,
+                called: "(name ILIKE $3 OR EXISTS (SELECT 1 FROM unnest(other_names) n WHERE lower(n) = lower($2)))",
+                exactly: &PROJECTS_EXACTLY,
+                inward: Inward {
+                    by_reference: None,
+                    by_id: &[(
+                        Kind::Note,
+                        "SELECT id FROM projects WHERE account_id = $1 AND page_id = $3",
+                        HAS_AS_NOTE,
+                    )],
+                },
+                outward: "SELECT name AS title, '{}'::varchar[] AS refs, \
+                 array_remove(ARRAY[page_id], NULL) AS notes, \
+                 NULL::uuid AS project FROM projects WHERE account_id = $1 AND id = $2",
+                of_note: Field::Note,
+            },
+        },
+        Entry {
+            kind: Kind::Routine,
+            name: "routine",
+            scope: "read:routines",
+            rows: Rows {
+                columns: "id, name AS title, updated_at AS at, NULL AS day, false AS sealed, \
+                 false AS canvas, '' AS body, false AS untrusted FROM routines",
+                shown: "archived_at IS NULL",
+                places: NEVER,
+                called: "name ILIKE $3",
+                exactly: "lower(name) = lower($2)",
+                inward: Inward {
+                    by_reference: None,
+                    by_id: &[(
+                        Kind::Note,
+                        "SELECT DISTINCT routine_id FROM routine_steps WHERE account_id = $1 AND page_id = $3",
+                        "a step has it as its note",
+                    )],
+                },
+                outward: "SELECT name AS title, '{}'::varchar[] AS refs, ARRAY(SELECT page_id FROM routine_steps \
+                 WHERE routine_id = routines.id AND page_id IS NOT NULL) AS notes, \
+                 NULL::uuid AS project FROM routines WHERE account_id = $1 AND id = $2",
+                of_note: Field::Step,
+            },
+        },
+    ]
+});
 
-    /// The rows a list may name.
-    fn shown(self) -> String {
-        match self {
-            Self::Note => {
-                "archived_at IS NULL AND ciphertext IS NULL AND kind IN ('page', 'canvas')".into()
-            }
-            Self::Task => "true".into(),
-            Self::Event => "ciphertext IS NULL".into(),
-            Self::Project => format!("archived_at IS NULL AND {PROJECT_SHOWN}"),
-            Self::Routine => "archived_at IS NULL".into(),
-        }
-    }
+static PROJECTS_SHOWN: LazyLock<String> =
+    LazyLock::new(|| format!("archived_at IS NULL AND {PROJECT_SHOWN}"));
 
-    /// Which rows are ahead and which are undated, as `Named::from_row`
-    /// places them. `$6` is the start of today, `$7` its date and `$8` now.
-    fn places(self) -> [&'static str; 2] {
-        match self {
-            Self::Task => [
-                "(status NOT IN ('done', 'wont_do') AND dated \
-                 AND at >= CASE WHEN day IS NULL THEN $6 ELSE $7 END)",
-                "(status NOT IN ('done', 'wont_do') AND NOT dated)",
-            ],
-            Self::Event => ["(ends > $8)", "false"],
-            Self::Note | Self::Project | Self::Routine => ["false", "false"],
-        }
-    }
-
-    /// The rows named `$2`, with `$3` in their name, or called so.
-    fn called(self) -> &'static str {
-        match self {
-            Self::Note => {
-                "(title ILIKE $3 OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower($2)))"
-            }
-            Self::Task | Self::Event => "title ILIKE $3",
-            Self::Project => {
-                "(name ILIKE $3 OR EXISTS (SELECT 1 FROM unnest(other_names) n WHERE lower(n) = lower($2)))"
-            }
-            Self::Routine => "name ILIKE $3",
-        }
-    }
-
-    fn exactly(self) -> String {
-        match self {
-            Self::Note => {
-                "(lower(title) = lower($2) OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower($2)))".into()
-            }
-            Self::Task | Self::Event => "lower(title) = lower($2)".into(),
-            Self::Project => format!(
-                "(lower(name) = lower($2) OR (EXISTS (SELECT 1 FROM unnest(other_names) n WHERE lower(n) = lower($2)) \
-                 AND NOT EXISTS (SELECT 1 FROM projects own WHERE own.account_id = $1 \
-                 AND own.archived_at IS NULL AND lower(own.name) = lower($2) AND {})))",
-                PROJECT_SHOWN.replace("projects.", "own.")
-            ),
-            Self::Routine => "lower(name) = lower($2)".into(),
-        }
-    }
-}
+static PROJECTS_EXACTLY: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "(lower(name) = lower($2) OR (EXISTS (SELECT 1 FROM unnest(other_names) n WHERE lower(n) = lower($2)) \
+         AND NOT EXISTS (SELECT 1 FROM projects own WHERE own.account_id = $1 \
+         AND own.archived_at IS NULL AND lower(own.name) = lower($2) AND {})))",
+        PROJECT_SHOWN.replace("projects.", "own.")
+    )
+});
 
 /// One of the app's own records, or an extension's by its extension.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -1142,7 +1250,8 @@ impl<'a> Lookup<'a> {
         let mut found: Vec<(bool, Named)> = Vec::new();
         let mut counts = [0_usize; 2];
         let once = calendar::shown(self.conn, self.ws.account_id, "id").await?;
-        for kind in Kind::ALL {
+        for Entry { kind, rows, .. } in KINDS.iter() {
+            let kind = *kind;
             if !self.reader.reads(kind) {
                 continue;
             }
@@ -1152,10 +1261,10 @@ impl<'a> Lookup<'a> {
                  FROM (SELECT {exactly} AS exact, {columns} \
                        WHERE account_id = $1 AND {shown} AND {called} {once}) named \
                  ORDER BY exact DESC, at DESC, id LIMIT {CANDIDATES}",
-                exactly = kind.exactly(),
-                columns = kind.columns(),
-                shown = kind.shown(),
-                called = kind.called(),
+                exactly = rows.exactly,
+                columns = rows.columns,
+                shown = rows.shown,
+                called = rows.called,
                 once = if kind == Kind::Event { &once } else { "" },
             ))
             .bind(self.ws.account_id)
@@ -1251,7 +1360,8 @@ impl<'a> Lookup<'a> {
         };
 
         let mut groups = Vec::new();
-        for kind in Kind::ALL {
+        for Entry { kind, .. } in KINDS.iter() {
+            let kind = *kind;
             if !self.reader.reads(kind) {
                 continue;
             }
@@ -1427,20 +1537,23 @@ impl<'a> Lookup<'a> {
             Kind::Event => ("recurrence IS NULL".into(), "OR recurrence IS NOT NULL"),
             _ => ("true".into(), ""),
         };
-        let [ahead, undated] = kind.places();
+        let Rows {
+            columns,
+            shown,
+            places: [ahead, undated],
+            ..
+        } = &kind.entry().rows;
         let today = time::today(self.ws.zone).and_time(NaiveTime::MIN);
         let rows = sqlx::query(&format!(
             "SELECT * FROM (SELECT *, count(*) OVER () AS whole, row_number() OVER ( \
                  PARTITION BY {share} ORDER BY {ahead} DESC, {undated} DESC, \
                  CASE WHEN {ahead} THEN at END, at DESC, id) AS nth \
-               FROM (SELECT {} WHERE account_id = $1 AND {}) named \
+               FROM (SELECT {columns} WHERE account_id = $1 AND {shown}) named \
                JOIN (SELECT id, array_agg(how ORDER BY n) AS hows FROM ( \
                    {found} SELECT id, n, how \
                    FROM unnest($4::uuid[], $5::text[]) WITH ORDINALITY l (id, how, n) \
                  ) found {not_own} GROUP BY id) found USING (id)) ranked \
-             WHERE nth <= {each} {uncut}",
-            kind.columns(),
-            kind.shown(),
+             WHERE nth <= {each} {uncut}"
         ))
         .bind(self.ws.account_id)
         .bind(self.merges.links(&key.reference()))
@@ -1668,7 +1781,7 @@ async fn core_row(
 ) -> Result<Option<Named>, ApiError> {
     let row = sqlx::query(&format!(
         "SELECT {} WHERE account_id = $1 AND id = $2",
-        kind.columns()
+        kind.entry().rows.columns
     ))
     .bind(ws.account_id)
     .bind(id)
@@ -1680,61 +1793,20 @@ async fn core_row(
 const LINKS: &str = "links to it";
 const SUBTASK: &str = "is a subtask of it";
 const BLOCKS: &str = "blocks it";
+const HAS_AS_NOTE: &str = "has it as its note";
 
-/// Queries for the ids of the `kind` rows of workspace `$1` that link `to`,
-/// whose references are `$2` and id `$3`, each with how. Sealed and archived
-/// ones may be among them.
+/// The queries of [`Inward`] for the `kind` rows that link `to`, each with how.
 fn inward(kind: Kind, to: &Key) -> Vec<(&'static str, &'static str)> {
-    let by_reference = match kind {
-        Kind::Note => {
-            Some("SELECT id FROM pages WHERE account_id = $1 AND record_refs && $2::varchar[]")
-        }
-        Kind::Task => {
-            Some("SELECT id FROM tasks WHERE account_id = $1 AND record_refs && $2::varchar[]")
-        }
-        Kind::Event => Some(
-            "SELECT id FROM calendar_events WHERE account_id = $1 \
-             AND string_to_array(record_refs, ',') && $2::text[]",
-        ),
-        Kind::Project | Kind::Routine => None,
-    };
-    let by_id = match (kind, to) {
-        (Kind::Note, Key::Core(Kind::Note, _)) => Some((
-            "SELECT p.id FROM page_links l JOIN pages p ON p.id = l.source_page_id \
-             WHERE p.account_id = $1 AND l.target_page_id = $3",
-            LINKS,
-        )),
-        (Kind::Task, Key::Core(Kind::Note, _)) => Some((
-            "SELECT id FROM tasks WHERE account_id = $1 AND page_id = $3",
-            "has it as its note",
-        )),
-        (Kind::Project, Key::Core(Kind::Note, _)) => Some((
-            "SELECT id FROM projects WHERE account_id = $1 AND page_id = $3",
-            "has it as its note",
-        )),
-        (Kind::Routine, Key::Core(Kind::Note, _)) => Some((
-            "SELECT DISTINCT routine_id FROM routine_steps WHERE account_id = $1 AND page_id = $3",
-            "a step has it as its note",
-        )),
-        (Kind::Task, Key::Core(Kind::Project, _)) => Some((
-            "SELECT id FROM tasks WHERE account_id = $1 AND project_id = $3",
-            "is in it",
-        )),
-        (Kind::Task, Key::Core(Kind::Task, _)) => Some((
-            "SELECT id FROM tasks WHERE account_id = $1 AND parent_id = $3",
-            SUBTASK,
-        )),
-        _ => None,
-    };
-    let blocked = matches!((kind, to), (Kind::Task, Key::Core(Kind::Task, _))).then_some((
-        "SELECT id FROM tasks WHERE account_id = $1 AND $3 = ANY(blocked_by)",
-        "is blocked by it",
-    ));
-    let by_reference = by_reference.map(|sql| (sql, LINKS));
+    let Inward {
+        by_reference,
+        by_id,
+    } = &kind.entry().rows.inward;
+    let of = |wanted: Kind| matches!(to, Key::Core(kind, _) if *kind == wanted);
+    let by_id = by_id.iter().filter(|(target, ..)| of(*target));
     by_reference
+        .map(|sql| (sql, LINKS))
         .into_iter()
-        .chain(by_id)
-        .chain(blocked)
+        .chain(by_id.map(|(_, sql, how)| (*sql, *how)))
         .collect()
 }
 
@@ -1829,34 +1901,7 @@ pub(crate) async fn held(
     kind: Kind,
     id: Uuid,
 ) -> Result<Option<Holder>, sqlx::Error> {
-    let sql = match kind {
-        Kind::Note => {
-            "SELECT CASE WHEN ciphertext IS NULL THEN title ELSE '' END AS title, \
-             record_refs AS refs, ARRAY(SELECT target_page_id FROM page_links \
-             WHERE source_page_id = pages.id) AS notes, NULL::uuid AS project \
-             FROM pages WHERE account_id = $1 AND id = $2"
-        }
-        Kind::Task => {
-            "SELECT title, record_refs AS refs, array_remove(ARRAY[page_id], NULL) AS notes, \
-             project_id AS project, parent_id, blocked_by FROM tasks WHERE account_id = $1 AND id = $2"
-        }
-        Kind::Event => {
-            "SELECT CASE WHEN ciphertext IS NULL THEN title ELSE '' END AS title, \
-             string_to_array(record_refs, ',')::varchar[] AS refs, '{}'::uuid[] AS notes, \
-             NULL::uuid AS project FROM calendar_events WHERE account_id = $1 AND id = $2"
-        }
-        Kind::Project => {
-            "SELECT name AS title, '{}'::varchar[] AS refs, \
-             array_remove(ARRAY[page_id], NULL) AS notes, \
-             NULL::uuid AS project FROM projects WHERE account_id = $1 AND id = $2"
-        }
-        Kind::Routine => {
-            "SELECT name AS title, '{}'::varchar[] AS refs, ARRAY(SELECT page_id FROM routine_steps \
-             WHERE routine_id = routines.id AND page_id IS NOT NULL) AS notes, \
-             NULL::uuid AS project FROM routines WHERE account_id = $1 AND id = $2"
-        }
-    };
-    let Some(row) = sqlx::query(sql)
+    let Some(row) = sqlx::query(kind.entry().rows.outward)
         .bind(account)
         .bind(id)
         .fetch_optional(&mut *conn)
@@ -1871,11 +1916,7 @@ pub(crate) async fn held(
     }
     let notes: Vec<Uuid> = row.try_get("notes")?;
     let project: Option<Uuid> = row.try_get("project")?;
-    let of_note = match kind {
-        Kind::Note => Field::Text,
-        Kind::Routine => Field::Step,
-        _ => Field::Note,
-    };
+    let of_note = kind.entry().rows.of_note;
     let core = |field: Field, kind: Kind, id: Uuid| Held {
         field,
         reference: Key::Core(kind, id).reference(),
