@@ -1607,8 +1607,8 @@ fn sending(env: &Env) -> Outcome {
     };
     let reason = |rule: &str| {
         format!(
-            "because this run read outside text (Settings › Behaviour: After reading outside \
-             text, sending out: {rule})."
+            "because this run read outside text (Settings › Behaviour: Send or publish after \
+             reading outside text: {rule})."
         )
     };
     let mut wrong = Vec::new();

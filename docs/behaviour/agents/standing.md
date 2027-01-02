@@ -100,7 +100,7 @@ One tool of one connected service can get the same kind of offer, with the same 
 
 - **Always allow** adds the tool to the member's own connection and nothing wider. Only the member's signed-in app may accept it, never a token. Undo, the switch "Save drafts" on the service's page, or a new sign-in to the service, which can be another account, makes the tool ask again. That row is a switch only while the tool is allowed, and reads "Always asks" otherwise.
 - **After that** a draft is saved without asking, in chats and in workflows on every level. The run reads the thread again first, as the card does. A draft that can't be saved waits in Needs you, and so does a second one of the same run in the same thread.
-- **It still asks** once the run has read outside text, also when "After reading outside text, sending out" is "Allow", unless all of that text came from the same service. "Block" blocks it, and so does what blocks sending after encrypted notes.
+- **It still asks** once the run has read outside text, also when "Send or publish after reading outside text" is "Allow", unless all of that text came from the same service. "Block" blocks it, and so does what blocks sending after encrypted notes.
 - A dismissed draft, and disconnecting the service, take a waiting offer away.
 
 ## Kept tests

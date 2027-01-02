@@ -57,9 +57,9 @@ impl Rule {
 /// The member's two settings, or a workflow's override of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SendRules {
-    /// "After reading outside text, sending out".
+    /// "Send or publish after reading outside text".
     pub after_outside: Rule,
-    /// "After reading encrypted notes, sending out".
+    /// "Send or publish after reading encrypted notes".
     pub after_sealed: Rule,
 }
 
@@ -89,8 +89,8 @@ pub enum Setting {
 impl Setting {
     pub fn name(self) -> &'static str {
         match self {
-            Self::AfterOutside | Self::AfterService => "After reading outside text, sending out",
-            Self::AfterSealed => "After reading encrypted notes, sending out",
+            Self::AfterOutside | Self::AfterService => "Send or publish after reading outside text",
+            Self::AfterSealed => "Send or publish after reading encrypted notes",
             Self::SaveAfterRead => "Save after reading encrypted data",
             Self::SearchAfterRead => "Search after reading encrypted data",
         }

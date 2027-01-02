@@ -16,7 +16,7 @@ import { COARSE, useMedia } from "~/ui/responsive";
 import { Segmented, type SegmentOption } from "~/ui/segmented";
 import { EmptyState } from "~/ui/empty-state";
 import { AddForm, Field, FormActions, LoadState, MoreMenu, NEEDS_AI, Row, SwitchRow, undoAdd, useLoad } from "./row";
-import { ManagersOnly, PrefRow, prefField } from "./prefs";
+import { PrefRow, prefField } from "./prefs";
 import { ConsentRows } from "./consent_rows";
 import { aiEndpoints, aiEndpointsChanged, endpointsSentence, notesSealed, saveAiSuggestions, saveAutonomy, savedAiHosts, savedAiSuggestions, savedAutonomy, savedSuggestions, saveSuggestions, mistakeChecksOn, saveMistakeChecks, suggestionSaves, aiSuggestionsOn } from "../../suggest_setting";
 import { POLICY_KINDS, type Autonomy, type PolicyKind } from "../../suggest_policy";
@@ -130,19 +130,12 @@ export function AiSettingsPanel(props: { store: Store }) {
           <ConsentRows store={props.store} settings={s()} />
           <MistakeChecks store={props.store} enabled={s().ai_enabled} />
         </div>
-        <SuggestionKinds store={props.store} />
+        <SuggestionKinds store={props.store} enabled={s().ai_enabled} />
         <fieldset class="plain" disabled={!s().ai_enabled} title={s().ai_enabled ? undefined : NEEDS_AI}>
           <div class="group">
             <h2>Sending out</h2>
             <PrefRow store={props.store} name="ai_after_outside_send" />
             <PrefRow store={props.store} name="ai_after_sealed_send" />
-          </div>
-        </fieldset>
-        <fieldset class="plain" disabled={!s().ai_enabled} title={s().ai_enabled ? undefined : NEEDS_AI}>
-          <div class="group">
-            <ManagersOnly store={props.store}>
-              <PrefRow store={props.store} name="journal_sweep" />
-            </ManagersOnly>
           </div>
         </fieldset>
       </>
@@ -344,7 +337,7 @@ function usedToday(used: AiSettings["workflow_usage_today"]) {
 
 const AUTONOMY: SegmentOption<Autonomy>[] = [["off", "Off"], ["suggest", "Suggest"], ["ask", "Ask", undefined, "Keeps unanswered ones in Needs you"], ["auto", "Auto", undefined, "Applies these without asking"]];
 
-function SuggestionKinds(props: { store: Store }) {
+function SuggestionKinds(props: { store: Store; enabled: boolean }) {
   const store = useStore(props.store);
   const autonomy = () => (store(), suggestionSaves(), savedAutonomy(props.store));
   return (
@@ -355,6 +348,9 @@ function SuggestionKinds(props: { store: Store }) {
           <Segmented label={`${KIND_LABEL[kind]} suggestions`} options={AUTONOMY} value={autonomy()[kind]} onChange={(value) => saveAutonomy(props.store, kind, value)} />
         </Row>
       )}</For>
+      <fieldset class="plain" disabled={!props.enabled || !store().manager} title={props.enabled ? undefined : NEEDS_AI}>
+        <PrefRow store={props.store} name="journal_sweep" hint={store().manager ? undefined : "Only the workspace owner and admins can change this."} />
+      </fieldset>
       <PrefRow store={props.store} name="trust_after" />
     </div>
   );
