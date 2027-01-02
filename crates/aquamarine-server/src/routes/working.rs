@@ -74,9 +74,17 @@ fn writer_of(agent: Option<&str>, workflow: Option<&str>) -> Value {
     }
 }
 
-/// The first message of run `r`'s conversation.
-const FIRST_PROMPT: &str =
-    "COALESCE((SELECT f.prompt FROM ai_runs f WHERE f.id = r.conversation_id), r.prompt)";
+/// The first message of run `r`'s conversation. A day's journal entries share
+/// one conversation, so a run of theirs has its own entry, or for a reply the
+/// entry that it goes back to.
+const FIRST_PROMPT: &str = "CASE WHEN r.context ->> 'capture' = 'true' THEN ( \
+       WITH RECURSIVE said AS ( \
+         SELECT r.prompt, r.context ->> 'answers' AS answers, r.created_at AS at \
+         UNION ALL \
+         SELECT f.prompt, f.context ->> 'answers', f.created_at FROM said JOIN ai_runs f \
+           ON f.conversation_id = r.conversation_id AND f.id::text = said.answers AND f.created_at < said.at) \
+       SELECT prompt FROM said ORDER BY at LIMIT 1) \
+     ELSE COALESCE((SELECT f.prompt FROM ai_runs f WHERE f.id = r.conversation_id), r.prompt) END";
 
 /// The first line of a run's prompt, reply or error, cut to a row's width.
 fn title_of(prompt: &str) -> String {
@@ -316,7 +324,7 @@ async fn index(
 /// The member's last conversations and sessions with a run that ended, the
 /// latest first and those that wait for an answer before any is left out,
 /// each as its newest such run. A workflow's session has the changes of all
-/// its runs. A conversation is titled with its first message and has the
+/// its runs. A conversation is titled as in [`FIRST_PROMPT`] and has the
 /// state and the changes of its last run, with earlier changes still to
 /// review. A workflow's that left nothing are one row, those whose changes
 /// were all dismissed or undone two more, and those that failed with the same
