@@ -10,6 +10,9 @@
 //! `!`, so whatever else the text holds, or is given later, can't make one.
 //! In the same way each `<` that could open a tag becomes `&lt;`, unless it
 //! is in a code block of the one form that every parser reads as code.
+//!
+//! What the record had stays as it was written when it can load nothing, or
+//! nothing that the record did not load already, wherever it stands now.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -24,10 +27,18 @@ use super::scan;
 pub struct KnownImages {
     /// Each block, with which parts of it did not show.
     blocks: HashSet<(String, Hidden)>,
-    /// Each complete `![…](…)` or `![…][…]`, and what hid it.
+    /// Each complete `![…](…)`, `![…][…]` or `![…]`, and what hid it.
     images: HashSet<(String, [bool; 5])>,
     /// The addresses of the images that show.
     addresses: HashSet<String>,
+    /// Each whole tag that loads nothing, or that is HTML where it stands.
+    tags: HashSet<String>,
+    /// Each whole tag that could load something, also those in code.
+    loading: HashSet<String>,
+    /// Each `[…]:` at the end of a line, as in `for x in [1, 2]:`.
+    labels: HashSet<String>,
+    /// Each line from a `![` on that goes on below, as in `vec![`.
+    openings: HashSet<String>,
 }
 
 impl KnownImages {
@@ -41,30 +52,67 @@ impl KnownImages {
     }
 
     fn add(&mut self, stored: &str) {
-        let mut shows = Vec::new();
-        let views = Views::read(stored, |root| shows = image_addresses(root));
+        let mut shows = Shows::default();
+        let views = Views::read(stored, |root| shows = Shows::of(root));
         for range in blocks(stored) {
             let block = &stored[range.clone()];
             let closes = closes(block);
+            let mut label_end = 0;
             for (at, _) in block.match_indices("![") {
-                if !block[..at].ends_with('\\')
+                if let Some(&end) = closes.get(&(at + 1))
+                    && end - at < LONGEST
+                    && block[at..end].contains('\n')
+                {
+                    self.openings.insert(first_line(&block[at..]).to_string());
+                }
+                // One in the label of another doesn't show.
+                if at >= label_end
+                    && !block[..at].ends_with('\\')
                     && let Some(image) = complete(block, at + 1, &closes)
                 {
+                    if image.ends_with(')') {
+                        label_end = at + 1 + image.len();
+                    }
                     let hidden = views.hides(range.start + at);
                     self.images.insert((image.to_string(), hidden));
+                }
+            }
+            for (at, _) in block.match_indices('<') {
+                if let Some(tag) = whole_tag(&block[at..]) {
+                    let set = if tag.loads() {
+                        &mut self.loading
+                    } else {
+                        &mut self.tags
+                    };
+                    set.insert(tag.text.to_string());
+                }
+            }
+            for (end, _) in block.match_indices("]:") {
+                if let Some(open) = block[..end].rfind(['[', ']'])
+                    && is_blank_line(&block[end + 2..])
+                {
+                    self.labels.insert(block[open..end + 2].to_string());
                 }
             }
             self.blocks
                 .insert((block.to_string(), views.within(&range)));
         }
-        self.addresses.extend(shown_addresses(stored, shows));
+        let (addresses, tags) = shown(stored, shows);
+        self.addresses.extend(addresses);
+        if tags.iter().any(|tag| self.loading.contains(tag)) {
+            // A plain viewer reads the comments and the frontmatter too.
+            let viewed = Shows::read(stored, &Options::default()).tags.found;
+            let viewed: HashSet<String> = viewed.into_iter().collect();
+            self.tags
+                .extend(tags.into_iter().filter(|tag| viewed.contains(tag)));
+        }
     }
 }
 
 /// The addresses, as written, of the images of `stored` that show, and of
-/// the link definitions that an image can use. `shows` is the addresses that
-/// the parser finds in the images of each block of `stored`.
-fn shown_addresses(stored: &str, mut shows: Vec<Vec<String>>) -> Vec<String> {
+/// the link definitions that an image can use. Also the tags that are HTML
+/// and no text or code. `shows` is what the parser finds in `stored`.
+fn shown(stored: &str, mut shows: Shows) -> (Vec<String>, Vec<String>) {
     let commented = ["%%", "<!--"].iter().any(|open| stored.contains(open));
     let shown = if commented {
         let all = super::Kept::AllCode;
@@ -94,44 +142,249 @@ fn shown_addresses(stored: &str, mut shows: Vec<Vec<String>>) -> Vec<String> {
         })
         .collect();
     if commented || !uses.is_empty() {
-        shows = read_addresses(&format!("{uses}{body}"));
+        shows = Shows::read(&format!("{uses}{body}"), &super::options());
     }
-    let loaded: HashSet<String> = shows.into_iter().flatten().collect();
+    let loaded: HashSet<String> = shows.images.into_iter().flatten().collect();
     if loaded.is_empty() {
-        return Vec::new();
+        return (Vec::new(), shows.tags.found);
     }
     // The parser answers an address without its character references.
     let alone: String = written
         .iter()
         .map(|target| format!("![](<{}>)\n\n", target.address))
         .collect();
-    written
+    let addresses = written
         .iter()
-        .zip(read_addresses(&alone))
+        .zip(Shows::read(&alone, &super::options()).images)
         .filter(|(_, read)| read.iter().any(|address| loaded.contains(address)))
         .map(|(target, _)| target.address.to_string())
-        .collect()
+        .collect();
+    (addresses, shows.tags.found)
 }
 
-fn read_addresses(text: &str) -> Vec<Vec<String>> {
-    let arena = Arena::new();
-    image_addresses(parse_document(&arena, text, &super::options()))
+/// What the parser finds in a text.
+#[derive(Default)]
+struct Shows {
+    /// The addresses of the images in each block.
+    images: Vec<Vec<String>>,
+    tags: LiveTags,
 }
 
-/// The addresses of the images that the parser finds in each block of `root`.
-fn image_addresses<'a>(root: &'a AstNode<'a>) -> Vec<Vec<String>> {
-    root.children()
-        .map(|block| {
+impl Shows {
+    fn read(text: &str, options: &Options) -> Self {
+        let arena = Arena::new();
+        Self::of(parse_document(&arena, text, options))
+    }
+
+    fn of<'a>(root: &'a AstNode<'a>) -> Self {
+        let mut tags = LiveTags::default();
+        let mut images = |block: &'a AstNode<'a>| {
             block
                 .descendants()
                 .filter_map(|node| match &node.data().value {
-                    NodeValue::Image(image) => Some(image.url.clone()),
+                    // In the label of an image, both are only words.
+                    NodeValue::Image(image) => (!in_label(node)).then(|| image.url.clone()),
+                    NodeValue::HtmlInline(html) => {
+                        if !in_label(node) {
+                            tags.read(html);
+                        }
+                        None
+                    }
+                    NodeValue::HtmlBlock(block) => {
+                        tags.read(&block.literal);
+                        None
+                    }
                     _ => None,
                 })
                 .collect()
-        })
-        .collect()
+        };
+        Self {
+            images: root.children().map(&mut images).collect(),
+            tags,
+        }
+    }
 }
+
+fn in_label<'a>(node: &'a AstNode<'a>) -> bool {
+    node.ancestors()
+        .skip(1)
+        .take_while(|above| !above.data().value.block())
+        .any(|above| matches!(above.data().value, NodeValue::Image(_)))
+}
+
+/// The whole tags of a text's HTML, without those that an element around
+/// them makes text.
+#[derive(Default)]
+struct LiveTags {
+    found: Vec<String>,
+    /// The name of the element whose content is text.
+    inside: Option<String>,
+    /// Whether what follows can be a part of something that is no tag here.
+    unsure: bool,
+}
+
+impl LiveTags {
+    fn read(&mut self, html: &str) {
+        let mut rest = html;
+        while !self.unsure
+            && let Some(at) = rest.find('<')
+        {
+            rest = &rest[at..];
+            if let Some(name) = &self.inside {
+                let closes = rest.get(2..2 + name.len());
+                if rest.starts_with("</") && closes.is_some_and(|n| n.eq_ignore_ascii_case(name)) {
+                    // A script can go on after its first end.
+                    if name != "script" && name != "plaintext" {
+                        self.inside = None;
+                    }
+                }
+                rest = &rest[1..];
+            } else if let Some(tag) = whole_tag(rest) {
+                let name = tag.name.to_ascii_lowercase();
+                if name != "base" && !is_raw(&name) {
+                    self.found.push(tag.text.to_string());
+                }
+                if HIDING.contains(&name.as_str()) {
+                    self.inside = Some(name);
+                }
+                rest = &rest[tag.text.len()..];
+            } else if let Some(comment) = rest.strip_prefix("<!--") {
+                let (_, after) = comment.split_once("-->").unwrap_or_default();
+                self.unsure = after.is_empty();
+                rest = after;
+            } else if let Some(end) = rest.strip_prefix("</")
+                && let Some(len) = end.find(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                && end[len..].starts_with('>')
+            {
+                rest = &end[len..];
+            } else if rest[1..].starts_with(|c: char| c.is_whitespace()) {
+                rest = &rest[1..];
+            } else {
+                // Its quotes could hold what follows.
+                self.unsure = true;
+            }
+        }
+    }
+}
+
+/// The elements whose content a browser reads as text or leaves out.
+const HIDING: [&str; 12] = [
+    "iframe",
+    "noembed",
+    "noframes",
+    "noscript",
+    "plaintext",
+    "script",
+    "select",
+    "style",
+    "template",
+    "textarea",
+    "title",
+    "xmp",
+];
+
+/// A tag on one line, from its `<` to its `>`.
+struct Tag<'a> {
+    text: &'a str,
+    name: &'a str,
+    attributes: Vec<(&'a str, &'a str)>,
+}
+
+/// The tag at the start of `rest`, when every parser and every browser ends
+/// it at the same `>`.
+fn whole_tag(rest: &str) -> Option<Tag<'_>> {
+    let word = |s: &str, more: &str| {
+        s.find(|c: char| !c.is_ascii_alphanumeric() && !more.contains(c))
+            .unwrap_or(s.len())
+    };
+    let inner = rest.strip_prefix('<')?;
+    inner
+        .starts_with(|c: char| c.is_ascii_alphabetic())
+        .then_some(())?;
+    let (name, mut left) = inner.split_at(word(inner, "-"));
+    let mut attributes = Vec::new();
+    loop {
+        let next = left.trim_start_matches(' ');
+        if let Some(after) = next.strip_prefix("/>").or_else(|| next.strip_prefix('>')) {
+            let text = &rest[..rest.len() - after.len()];
+            return Some(Tag {
+                text,
+                name,
+                attributes,
+            });
+        }
+        // Each attribute stands apart.
+        let (attribute, after) = next.split_at(word(next, "-_:"));
+        (next.len() < left.len() && !attribute.is_empty()).then_some(())?;
+        let Some(value) = after.strip_prefix('=') else {
+            attributes.push((attribute, ""));
+            left = after;
+            continue;
+        };
+        let (value, after) = match value.chars().next()? {
+            quote @ ('"' | '\'') => value[1..].split_once(quote)?,
+            _ => value.split_at(word(value, "-_.:#%")),
+        };
+        if value.contains(|c: char| c.is_control() || "<>`".contains(c)) || value.contains("%%") {
+            return None;
+        }
+        attributes.push((attribute, value));
+        left = after;
+    }
+}
+
+impl Tag<'_> {
+    /// Whether it could load something, or make other text load something.
+    fn loads(&self) -> bool {
+        let is = |names: &[&str], name: &str| names.iter().any(|n| n.eq_ignore_ascii_case(name));
+        is(&["base", "link", "meta"], self.name)
+            || is_raw(self.name)
+            || self.attributes.iter().any(|(name, value)| {
+                let quiet = is(&QUIET, name)
+                    || is(&["href"], name) && is(&["a", "area"], self.name)
+                    // Without one of these it has no address.
+                    || is(&["style"], name) && !value.contains(['(', '\\', '&', '@']);
+                !quiet
+            })
+    }
+}
+
+/// Attributes that load nothing in any element.
+const QUIET: [&str; 33] = [
+    "align",
+    "alt",
+    "border",
+    "cellpadding",
+    "cellspacing",
+    "checked",
+    "cite",
+    "class",
+    "color",
+    "colspan",
+    "datetime",
+    "dir",
+    "disabled",
+    "face",
+    "headers",
+    "height",
+    "hidden",
+    "id",
+    "lang",
+    "name",
+    "open",
+    "rel",
+    "reversed",
+    "role",
+    "rowspan",
+    "scope",
+    "size",
+    "span",
+    "start",
+    "target",
+    "title",
+    "valign",
+    "width",
+];
 
 /// Where a text has code, comments as the app reads them, comments as a
 /// published page does, and HTML. They are kept apart, as each reader shows
@@ -141,6 +394,8 @@ type Hidden = [Vec<Range<usize>>; 5];
 
 struct Views {
     hidden: Hidden,
+    /// [`plain_fences`] that stand right under a line of words.
+    under_words: Vec<Range<usize>>,
 }
 
 impl Views {
@@ -170,9 +425,10 @@ impl Views {
         let quiet = scan::merge(quiet);
         let comments = [&quiet, &published].map(|keeps| super::comments_outside(text, keeps));
         let [app, page] = comments;
-        let fences = plain_fences(text, top, [&app, &page]);
+        let (fences, under_words) = plain_fences(text, top, [&app, &page]);
         Self {
             hidden: [quiet, app, page, html, fences],
+            under_words,
         }
     }
 
@@ -216,16 +472,17 @@ fn html_blocks<'a>(root: &'a AstNode<'a>, text: &str, from: usize) -> Vec<Range<
 
 /// Those of the code blocks `top` that every parser reads as code, whole:
 /// between two equal fences at the left margin, after a blank line or at the
-/// start of the text. All other code counts as text here, as some parser shows
-/// it as HTML.
+/// start of the text. Then those right under a paragraph of plain words, which
+/// only what the record had relies on. All other code counts as text here, as
+/// some parser shows it as HTML.
 fn plain_fences(
     text: &str,
     top: Vec<Range<usize>>,
     comments: [&[Range<usize>]; 2],
-) -> Vec<Range<usize>> {
-    let mut out = Vec::new();
+) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+    let (mut out, mut under_words) = (Vec::new(), Vec::new());
     if top.is_empty() {
-        return out;
+        return (out, under_words);
     }
     // An exported file has no frontmatter to a plain viewer.
     let arena = Arena::new();
@@ -240,9 +497,10 @@ fn plain_fences(
                 .take_while(|r| r.start < fence.end)
                 .any(|r| r.start < fence.start || r.end > fence.end)
         });
+        let after_blank = follows_blank_line(&text[..fence.start]);
         if viewer.contains(&fence)
             && !in_comment
-            && follows_blank_line(&text[..fence.start])
+            && (after_blank || follows_words(&text[read..fence.start]))
             // One parser reads marks with a tab after them as text.
             && ends_line(&text[fence.end..])
             && is_plain_fence(&text[fence.clone()])
@@ -254,10 +512,34 @@ fn plain_fences(
                 break;
             }
             read = fence.end;
-            out.push(fence);
+            let set = if after_blank {
+                &mut out
+            } else {
+                &mut under_words
+            };
+            set.push(fence);
         }
     }
-    out
+    (out, under_words)
+}
+
+/// Whether `before` ends in a paragraph of plain words at the left margin.
+fn follows_words(before: &str) -> bool {
+    let Some(before) = before.strip_suffix('\n') else {
+        return false;
+    };
+    let mut lines = before
+        .rsplit('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .take_while(|line| !line.trim_matches([' ', '\t']).is_empty())
+        .peekable();
+    lines.peek().is_some()
+        && lines.all(|line| {
+            line.starts_with(|c: char| c.is_ascii_alphabetic())
+                && line
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || " .,:;!?'\"()/-".contains(c))
+        })
 }
 
 /// The fenced code blocks of `text` that are in no other block, without the
@@ -543,16 +825,16 @@ fn pass(
                 .starts_with('<')
             });
         edits.extend(
-            tags(block, html)
+            rule.tags(block, html)
                 .into_iter()
                 .filter(|edit| !own || in_fence(edit.place.start)),
         );
         if !own {
-            // It can be one that the record had, which hid what follows.
+            // One that the record had, and so hid what follows.
             behind = behind
                 || edits.iter().any(|edit| {
                     let at = (range.start + edit.place.end).saturating_sub(1);
-                    edit.unless == Code::New
+                    edit.unless == Code::Owned
                         && text[at..].starts_with('<')
                         && !holds(&views.hidden[0], at)
                         && end(at).is_some_and(|end| end > range.end)
@@ -566,7 +848,7 @@ fn pass(
             // A tag in HTML that has no `>` yet takes what comes later for its
             // attributes, and a script or a style sheet takes it for its text.
             // What one of them hid shows once it is text.
-            for edit in tags(block, html) {
+            for edit in rule.tags(block, html) {
                 let at = edit.place.end - 1;
                 let runs_on = || {
                     is_script(&block[at + 1..])
@@ -589,14 +871,14 @@ fn pass(
     // The other changes can move where code starts, so the code is that of
     // the text as it will be saved.
     let here: Vec<usize> = all.iter().map(|edit| edit.place.start).collect();
-    if in_code(&views, &all, &here).iter().all(|&code| code) {
+    if in_code(text, &views, &all, &here).iter().all(|&code| code) {
         return (text.to_string(), None);
     }
     let (out, places) = apply(text, &all);
     let mut seen = None;
     if all.iter().any(|edit| edit.unless != Code::Never) {
         let views = Views::of(&out);
-        let code = in_code(&views, &all, &places);
+        let code = in_code(&out, &views, &all, &places);
         if code.contains(&true) {
             let mut code = code.into_iter();
             all.retain(|_| !code.next().unwrap_or_default());
@@ -621,14 +903,113 @@ fn pass(
     (apply(text, &all).0, seen)
 }
 
-/// Whether each of `edits`, which are at `places` of the text, is in code that
+/// Whether each of `edits`, which are at `places` of `text`, is in code that
 /// it leaves alone.
-fn in_code(views: &Views, edits: &[Edit], places: &[usize]) -> Vec<bool> {
+fn in_code(text: &str, views: &Views, edits: &[Edit], places: &[usize]) -> Vec<bool> {
+    let owned: Vec<usize> = edits
+        .iter()
+        .zip(places)
+        .filter(|(edit, _)| edit.unless == Code::Owned)
+        .map(|(_, &at)| at)
+        .collect();
+    let spans = sure_spans(text, views, &owned);
     edits
         .iter()
         .zip(places)
-        .map(|(edit, &at)| edit.unless == Code::New && holds(&views.hidden[4], at))
+        .map(|(edit, &at)| {
+            let fenced = holds(&views.hidden[4], at);
+            match edit.unless {
+                Code::Never => false,
+                Code::New => fenced,
+                Code::Owned => fenced || holds(&views.under_words, at) || holds(&spans, at),
+            }
+        })
         .collect()
+}
+
+/// The code spans around `places`, which are in order, that every parser
+/// reads as code: between two single backticks on one line of a paragraph in
+/// which nothing else could take one of them.
+fn sure_spans(text: &str, views: &Views, places: &[usize]) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = Vec::new();
+    if places.is_empty() {
+        return out;
+    }
+    let mut read = 0;
+    for block in blocks(text) {
+        let here = &places[places.partition_point(|&at| at < block.start)..];
+        let inside = |at: &usize| *at < block.end;
+        if !here.first().is_some_and(inside) {
+            continue;
+        }
+        let other = |ranges: &[Range<usize>]| {
+            ranges[ranges.partition_point(|r| r.end <= block.start)..]
+                .first()
+                .is_some_and(|r| r.start < block.end)
+        };
+        let Some(spans) = spans(&text[block.clone()]) else {
+            continue;
+        };
+        // In a comment or HTML for one of the readers, or in a code block.
+        if views.hidden[1..].iter().any(|ranges| other(ranges))
+            || other(&views.under_words)
+            || !here
+                .iter()
+                .take_while(|at| inside(at))
+                .all(|&at| holds(&views.hidden[0], at))
+        {
+            continue;
+        }
+        if opens_across_lines(&text[read..block.start]) {
+            break;
+        }
+        read = block.start;
+        out.extend(
+            spans
+                .into_iter()
+                .map(|span| block.start + span.start..block.start + span.end),
+        );
+    }
+    out
+}
+
+/// The code spans of a block whose other text is so plain that every parser
+/// pairs its backticks alike.
+fn spans(block: &str) -> Option<Vec<Range<usize>>> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    for line in block.split_inclusive('\n') {
+        let mut parts = line.split('`');
+        let mut at = from;
+        from += line.len();
+        while let Some(text) = parts.next() {
+            let quiet = ["%%", "==", "]:", "~~~", "<", "\\", "|", "\t"];
+            // A link's address, a note's name or a footnote could hold it.
+            let closed = [("](", ")"), ("[[", "]]"), ("[^", "]")]
+                .iter()
+                .all(|(open, close)| text.rfind(open).is_none_or(|i| text[i..].contains(close)));
+            if quiet.iter().any(|part| text.contains(part)) || !closed {
+                return None;
+            }
+            at += text.len();
+            let Some(code) = parts.next() else {
+                break;
+            };
+            // So could a bare address.
+            let alone = text
+                .chars()
+                .next_back()
+                .is_none_or(|c| c.is_whitespace() || "(\"'".contains(c));
+            let plain = !code.is_empty() && !code.contains("%%") && !code.contains('|');
+            parts.clone().next()?;
+            if !alone || !plain {
+                return None;
+            }
+            out.push(at..at + code.len() + 2);
+            at += code.len() + 2;
+        }
+    }
+    Some(out)
 }
 
 /// `text` with `edits`, which are in order, and where in it each one is.
@@ -673,6 +1054,8 @@ enum Code {
     Never,
     /// A code block of the one form that every parser reads as code.
     New,
+    /// For what the record had: also one under words, and a code span.
+    Owned,
 }
 
 impl Edit {
@@ -757,26 +1140,41 @@ impl<'a> Rule<'a> {
                 let after = &block[close + 1..];
                 !after.starts_with(['(', '[', ':']) && !opens_comment(after)
             });
-            if group
-                .is_some_and(|&close| close - i < LONGEST && is_closed_group(&block[i + 1..close]))
-            {
+            let closed = group.is_some_and(|&close| {
+                let text = &block[i + 1..close];
+                // A later change can't put an address in the member's lines.
+                let own = || self.known.openings.contains(first_line(&block[i - 1..]));
+                text.len() < LONGEST && is_closed_group(text) && (!text.contains('\n') || own())
+            });
+            if closed {
                 continue;
             }
             let after = |place: Option<usize>| place.is_some_and(|at| at >= i);
-            let kept = !after(last_footnote)
+            let footnote = after(last_footnote);
+            let held = complete(block, i, &closes).filter(|image| {
+                let held = (image.to_string(), hidden(start));
+                self.known.images.contains(&held)
+            });
+            let whole = held.map_or(0, str::len);
+            let kept = !footnote
                 && (old
-                    || complete(block, i, &closes).is_some_and(|image| {
-                        let held = (image.to_string(), hidden(start));
-                        self.known.images.contains(&held)
-                            && (!after(last_bad) || simple_image(image).is_some())
+                    || held.is_some_and(|image| {
+                        !after(last_bad)
+                            || simple_image(image).is_some()
+                            || closed_label(image)
+                                .is_some_and(|target| self.may_load(target.address))
                     }));
-            if !kept {
-                let unless = match group {
-                    Some(_) if !after(last_footnote) => Code::New,
-                    _ => Code::Never,
-                };
+            if kept && !old {
+                // With what its label holds.
+                i += whole;
+            } else if !kept {
                 out.push(Edit {
-                    unless,
+                    unless: match group {
+                        _ if footnote => Code::Never,
+                        _ if held.is_some() => Code::Owned,
+                        Some(_) => Code::New,
+                        None => Code::Never,
+                    },
                     ..Edit::new(first..i, "")
                 });
             }
@@ -836,6 +1234,14 @@ impl<'a> Rule<'a> {
             {
                 // Code such as `for x in [1, 2]:`.
                 let ends_line = is_blank_line(address);
+                let next = if ends_line { next_line(address) } else { "" };
+                if ends_line
+                    && self.known.labels.contains(&block[open..i + 2])
+                    && (next.is_empty()
+                        || next.starts_with(char::is_alphabetic) && names_no_host(next))
+                {
+                    continue;
+                }
                 out.push(Edit {
                     unless: if ends_line { Code::New } else { Code::Never },
                     ..Edit::new(i + 1..i + 1, "\\")
@@ -843,6 +1249,59 @@ impl<'a> Rule<'a> {
             }
         }
         out
+    }
+
+    /// The `<` of each HTML tag that could load something in an exported file
+    /// and that the record did not have. An entity, as HTML around the tag
+    /// would show a backslash and the tag. `html`: the block can be HTML.
+    fn tags(&self, block: &str, html: bool) -> Vec<Edit> {
+        let quiet = quiet_unknown(block, html);
+        let edit = |at: usize| {
+            let rest = &block[at..];
+            let name = rest[1..]
+                .bytes()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == b'-')
+                .count();
+            let after = rest[1 + name..].chars().next();
+            let bare = after == Some('>') && !is_raw(&rest[1..]);
+            let other = after.is_some_and(|c| {
+                !c.is_whitespace() && !c.is_control() && !matches!(c, '/' | '%' | '<' | '>')
+            });
+            // A comment that is left out can put a tag's name after the `<`.
+            let named = rest[1..].starts_with(|c: char| c.is_ascii_alphabetic())
+                || opens_comment(&rest[1..]);
+            let aligns = super::html::ALIGN_OPEN
+                .iter()
+                .any(|open| rest.starts_with(open));
+            // `<https://…>` is no known element, but HTML around it could take
+            // what follows for its attributes.
+            let quiet = bare || other && quiet.contains(&at);
+            if !named || quiet || aligns {
+                return None;
+            }
+            if block[..at].ends_with("](")
+                && target(rest).is_some_and(|target| is_no_tag(target.address))
+            {
+                return None;
+            }
+            let tag = whole_tag(rest).map(|tag| tag.text);
+            if tag.is_some_and(|tag| self.known.tags.contains(tag)) {
+                return None;
+            }
+            let backslash = usize::from(is_escaped(block.as_bytes(), at));
+            Some(Edit {
+                unless: if tag.is_some_and(|tag| self.known.loading.contains(tag)) {
+                    Code::Owned
+                } else {
+                    Code::New
+                },
+                ..Edit::new(at - backslash..at + 1, "&lt;")
+            })
+        };
+        block
+            .match_indices('<')
+            .filter_map(|(at, _)| edit(at))
+            .collect()
     }
 
     fn may_define(&mut self, rest: &str) -> bool {
@@ -870,51 +1329,6 @@ fn is_footnote(label: &str) -> bool {
             !name.is_empty()
                 && !name.contains(|c: char| c.is_whitespace() || matches!(c, '\\' | ']'))
         })
-}
-
-/// The `<` of each HTML tag that could load something in an exported file.
-/// An entity, as HTML around the tag would show a backslash and the tag.
-/// `html`: the block can be HTML.
-fn tags(block: &str, html: bool) -> Vec<Edit> {
-    let quiet = quiet_unknown(block, html);
-    let edit = |at: usize| {
-        let rest = &block[at..];
-        let name = rest[1..]
-            .bytes()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == b'-')
-            .count();
-        let after = rest[1 + name..].chars().next();
-        let bare = after == Some('>') && !is_raw(&rest[1..]);
-        let other = after.is_some_and(|c| {
-            !c.is_whitespace() && !c.is_control() && !matches!(c, '/' | '%' | '<' | '>')
-        });
-        // A comment that is left out can put a tag's name after the `<`.
-        let named =
-            rest[1..].starts_with(|c: char| c.is_ascii_alphabetic()) || opens_comment(&rest[1..]);
-        let aligns = super::html::ALIGN_OPEN
-            .iter()
-            .any(|open| rest.starts_with(open));
-        // `<https://…>` is no known element, but HTML around it could take
-        // what follows for its attributes.
-        let quiet = bare || other && quiet.contains(&at);
-        if !named || quiet || aligns {
-            return None;
-        }
-        if block[..at].ends_with("](")
-            && target(rest).is_some_and(|target| is_no_tag(target.address))
-        {
-            return None;
-        }
-        let backslash = usize::from(is_escaped(block.as_bytes(), at));
-        Some(Edit {
-            unless: Code::New,
-            ..Edit::new(at - backslash..at + 1, "&lt;")
-        })
-    };
-    block
-        .match_indices('<')
-        .filter_map(|(at, _)| edit(at))
-        .collect()
 }
 
 /// Whether the address of `](<address>)` is harmless where a browser reads
@@ -1088,7 +1502,7 @@ fn is_closed_group(group: &str) -> bool {
     let mut chars = group.chars().peekable();
     while let Some(c) = chars.next() {
         let escapes = c == '\\' && !chars.peek().is_some_and(char::is_ascii_alphanumeric);
-        if escapes || c.is_control() || "`<>".contains(c) {
+        if escapes || c.is_control() && !"\t\r\n".contains(c) || "`<>".contains(c) {
             return false;
         }
     }
@@ -1098,11 +1512,25 @@ fn is_closed_group(group: &str) -> bool {
             .any(|part| group.contains(part))
 }
 
+/// The target of `[label](target)` when the label ends at the same `]` for
+/// every parser: it has brackets in pairs or code spans, and not both.
+fn closed_label(image: &str) -> Option<Target<'_>> {
+    let (label, rest) = image.strip_prefix('[')?.rsplit_once("](")?;
+    let target = target(rest).filter(|target| rest[target.end..] == *")")?;
+    let parts: Vec<&str> = label.split('`').collect();
+    let spans = parts.len() % 2 == 1
+        && parts.iter().skip(1).step_by(2).all(|code| !code.is_empty())
+        && simple_label(&format!("{}]", parts.concat())).is_some();
+    // The app reads `![[a]]` as a file of its own.
+    let brackets = !label.starts_with('[') && is_closed_group(label);
+    (spans || brackets).then_some(target)
+}
+
 /// The longest image with a label that is not simple that is looked for in
 /// the record. Such labels can hold each other.
 const LONGEST: usize = 2_000;
 
-/// The whole of `[…](…)` or `[…][…]` that opens at `open`.
+/// The whole of `[…](…)`, `[…][…]` or else `[…]` that opens at `open`.
 fn complete<'a>(block: &'a str, open: usize, closes: &HashMap<usize, usize>) -> Option<&'a str> {
     let rest = &block[open..];
     if let Some(target) = simple_image(rest) {
@@ -1116,8 +1544,10 @@ fn complete<'a>(block: &'a str, open: usize, closes: &HashMap<usize, usize>) -> 
         block[end..].starts_with(')').then_some(end)?
     } else if after.starts_with('[') {
         *closes.get(&(close + 1))?
-    } else {
+    } else if rest.starts_with("[^") {
         return None;
+    } else {
+        close
     };
     (end - open < LONGEST).then(|| &block[open..=end])
 }
