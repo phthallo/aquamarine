@@ -10,19 +10,21 @@
 .autoplan-sheet .realistic-switch { display: flex; align-items: center; gap: 8px; }
 .autoplan-sheet > :is(.uc-set, .left-for-later) { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .autoplan-sheet > .uc-set > .uc-items, .autoplan-sheet > .left-for-later > ul { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+.autoplan-sheet > .uc-set > .uc-head { flex: none; }
 .autoplan-sheet > .left-for-later > :not(ul) { flex: none; align-self: flex-start; }
 .autoplan-sheet[data-fullscreen] > .uc-set > .uc-items { max-height: none; }
-.uc-items > li > label.plan-row { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.uc-items > li > label.plan-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding-block: 4px; cursor: pointer; }
 .plan-row .t { flex: none; min-width: 7.5em; color: var(--ink-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
-.plan-row .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-row .n { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .plan-row .due { flex: none; margin-left: auto; color: var(--ink-3); font-size: var(--text-sm); }
 .plan-row.dropped .n { color: var(--ink-3); text-decoration: line-through; }
-/* Replan names the day in its time column, and below 600 px puts the due
-   date under the title. */
+/* Replan names the day in its time column. Below 600 px the due date goes
+   under the title, and large text puts both under the time. */
 .reset-day .plan-row .t { min-width: 9.5em; }
 .plan-row .n-due { display: contents; }
 .left-for-later .lfl-actions { display: inline-flex; gap: 12px; margin-left: 8px; }
 @media (max-width: 599.98px) {
-  .reset-day .plan-row .n-due { display: flex; flex-direction: column; min-width: 0; }
-  .reset-day .plan-row .due { margin-left: 0; }
+  .uc-items > li > label.plan-row { flex-wrap: wrap; row-gap: 0; }
+  .plan-row .n-due { display: flex; flex: 1 1 10em; flex-direction: column; min-width: 0; }
+  .plan-row .due { margin-left: 0; }
 }
