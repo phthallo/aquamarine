@@ -262,14 +262,12 @@ export function dayIsFor(text: string, quote: Span, day: Span, days: Span[]) {
 }
 
 // A time as written, and the same one half a day away when neither the words
-// nor a 24-hour clock tell morning from evening: "at 8". The end of "10-2:30"
-// is after its start.
+// nor a 24-hour clock tell morning from evening: "at 8".
 export function timesOf(text: string, p: Span & { time: string | null; end?: string | null }): { time: string; end: string | null }[] {
   if (!p.time) return [];
   const other = (t: string) => `${String((Number(t.slice(0, 2)) + 12) % 24).padStart(2, "0")}${t.slice(2)}`;
   const phrase = text.slice(p.from, p.to);
-  const early = p.end && p.end <= p.time && other(p.end) > p.time && !/(?:\d\s*[ap](?:\.?m)?\b|(?<!\d)0\d:\d\d)(?!.*\d)/i.test(phrase);
-  const written = { time: p.time, end: early ? other(p.end!) : p.end ?? null };
+  const written = { time: p.time, end: p.end ?? null };
   const words = phrase + (text.slice(p.to).match(/^\s+(?:in\s+the\s+)?morning\b/i)?.[0] ?? "");
   if (/\d\s*[ap](?:\.?m)?\b|\b(?:noon|midday|midnight|morning)\b|(?<!\d)(?:0\d|1[3-9]|2[0-3]):\d\d|(?:\bat|@)\s*(?:1[3-9]|2[0-3])(?!\d)/i.test(words)) return [written];
   return [written, { time: other(p.time), end: written.end && other(written.end) }];
