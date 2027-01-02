@@ -661,9 +661,9 @@ pub fn event_line(
     if parsed.title.is_empty() || dated && parsed.title == strip(&whole) {
         parsed.title = strip(line).to_string();
     }
-    if length.is_some() {
-        parsed.duration_minutes = length;
-    }
+    // `time_range` passes over "10-2:30", which may be anything.
+    let length = length.or(parsed.duration_minutes).or(parsed.range_minutes);
+    parsed.duration_minutes = length;
     parsed.recurrence = None;
     // "Every friday at 24:00" meets on Saturdays at 00:00.
     let at_midnight = parsed
@@ -764,6 +764,7 @@ pub fn time_range(text: &str) -> Option<(Range<usize>, (u32, u32), i64)> {
             (None, None) => {
                 // "1.50-2.50" is a price.
                 let price = text[span.clone()].contains('.');
+                let (first, last) = (c.get(1)?.as_str(), c.get(5)?.as_str());
                 if price
                     || from_minute.is_none()
                     || to_minute.is_none()
@@ -772,9 +773,12 @@ pub fn time_range(text: &str) -> Option<(Range<usize>, (u32, u32), i64)> {
                 {
                     return None;
                 }
+                let (from_minute, to_minute) = (from_minute?, to_minute?);
+                let from_hour = phrases::plan_start(first, last)?;
+                let to_hour = phrases::plan_end((from_hour, from_minute), last, to_minute)?;
                 (
-                    i64::from(from_hour * 60 + from_minute.unwrap_or(0)),
-                    i64::from(to_hour * 60 + to_minute.unwrap_or(0)),
+                    i64::from(from_hour * 60 + from_minute),
+                    i64::from(to_hour * 60 + to_minute),
                 )
             }
             _ if !on_dial(from_hour) || !on_dial(to_hour) => return None,
@@ -844,7 +848,7 @@ fn day_and_time(
         .filter(|d| d.time.is_some())
         .or_else(|| found.iter().find(|f| f.time.is_some()));
     // "10pm-2am" ends the next day. Over 12 hours without am or pm at the end
-    // is the other half of the day ("9:30-5", "2pm to 4").
+    // is the other half of the day ("9:30-05:00").
     let length = time.and_then(|t| {
         let minutes = (t.end? - t.time?).num_minutes().rem_euclid(1440);
         let other = minutes > 720 && !t.exact && t.end?.hour() <= 12;
@@ -2735,6 +2739,10 @@ mod tests {
             ("Tutorial from 2pm to 3:30pm", Some(((14, 0), 90))),
             ("Tutorial at 9:00 – 10:30", Some(((9, 0), 90))),
             ("Tutorial 13:15-14:00", Some(((13, 15), 45))),
+            ("Tutorial 2:15-3:30", Some(((14, 15), 75))),
+            ("Tutorial 12:30-1:30", Some(((12, 30), 60))),
+            ("Tutorial 6:00-14:00", Some(((6, 0), 480))),
+            ("Night shift 22:00-6:00", Some(((22, 0), 480))),
             ("Tutorial 2 PM - 4 PM", Some(((14, 0), 120))),
             ("Night shift 10pm-2am", Some(((22, 0), 240))),
             ("Read pages 2-4", None),

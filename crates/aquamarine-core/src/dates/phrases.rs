@@ -227,7 +227,8 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 month_day(m.today, m.group(2)?, m.number(1)?, m.group(3))
             },
         },
-        // "2-4pm", "9–10:30", "11am to 1pm". Without am/pm or minutes it may
+        // "2-4pm", "9–10:30", "11am to 1pm". Without am or pm, `plan_start` and
+        // `plan_end` tell the half of the day. Without am/pm or minutes it may
         // be anything ("pages 2-4"), so one of them must be there. Minutes
         // after a full stop need am or pm ("1.50-2.50" is a price).
         Rule {
@@ -266,7 +267,7 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                         return None;
                     }
                 }
-                let end_hour = hour_of(m.number(5)?, end_ap)?;
+                let mut end_hour = hour_of(m.number(5)?, end_ap)?;
                 // "2-4pm": the start takes the end's am or pm, unless that
                 // puts it after the end ("11-1pm").
                 let mut start_hour = hour_of(m.number(1)?, start_ap.or(end_ap))?;
@@ -283,6 +284,12 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
                 let (sm, em) = (m.number(2).unwrap_or(0), m.number(6).unwrap_or(0));
                 if !(start_hour <= 23 && end_hour <= 23 && sm <= 59 && em <= 59) {
                     return None;
+                }
+                if end_ap.is_none() {
+                    if start_ap.is_none() {
+                        start_hour = plan_start(m.group(1)?, m.group(5)?)?;
+                    }
+                    end_hour = plan_end((start_hour, sm), m.group(5)?, em)?;
                 }
                 Some(Read {
                     time: NaiveTime::from_hms_opt(start_hour, sm, 0),
@@ -321,13 +328,11 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
             pattern: re(r"(?i)(?:\b(?:at[\t ]+)|@[\t ]*)?\b(\d{1,2}):(\d{2})\b"),
             after: None,
             read: |m| {
-                let (hour, minute) = (m.number(1)?, m.number(2)?);
-                let afternoon = m.group(1)?.len() == 1 && (1..=6).contains(&hour);
+                let (hour, minute) = (written_hour(m.group(1)?)?, m.number(2)?);
                 if hour > 23 || minute > 59 {
                     return None;
                 }
-                let exact = on_24(m.group(1)?);
-                at(if afternoon { hour + 12 } else { hour }, minute, exact)
+                at(hour, minute, on_24(m.group(1)?))
             },
         },
         // "15h30", "at 9h30". "2h30" and "10h30" can be a length, so they need
@@ -637,6 +642,41 @@ static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
 /// 1 to 7 is afternoon or evening, as people mean an hour in a plan.
 pub(super) fn plan_hour(hour: u32) -> u32 {
     if hour <= 7 { hour + 12 } else { hour }
+}
+
+/// The hour before ":30" without am or pm: 1 to 6 is afternoon, as people mean
+/// it in a plan, and "02" is as written.
+fn written_hour(hour: &str) -> Option<u32> {
+    let number = hour.parse().ok()?;
+    let afternoon = hour.len() == 1 && (1..=6).contains(&number);
+    Some(if afternoon { number + 12 } else { number })
+}
+
+/// The start of a range without am or pm: as `written_hour`, but as written
+/// before an end on the 24-hour clock ("6:00-14:00").
+pub(super) fn plan_start(start: &str, end: &str) -> Option<u32> {
+    if on_24(end) {
+        start.parse().ok()
+    } else {
+        written_hour(start)
+    }
+}
+
+/// The hour that ends a range from `start`, without am or pm: the first such
+/// time on the dial after the start ("10-2:30", "22-6:30"), unless it is on
+/// the 24-hour clock.
+pub(super) fn plan_end(start: (u32, u32), end: &str, minute: u32) -> Option<u32> {
+    let hour: u32 = end.parse().ok()?;
+    if on_24(end) {
+        return Some(hour);
+    }
+    let morning = hour % 12;
+    let afternoon = (morning + 12, minute);
+    Some(if (morning, minute) <= start && afternoon > start {
+        morning + 12
+    } else {
+        morning
+    })
 }
 
 /// An hour said in words, with "am" or "pm" or in the afternoon as "at 3" is.
@@ -1178,6 +1218,13 @@ mod tests {
             ("lunch 11-1pm", "11:00", "13:00"),
             ("call 11am-12:30pm", "11:00", "12:30"),
             ("call 11am - 12:30pm", "11:00", "12:30"),
+            ("meeting 2-3:30", "14:00", "15:30"),
+            ("workshop 10-2:30", "10:00", "14:30"),
+            ("call 2pm-3:30", "14:00", "15:30"),
+            ("train 02:00-03:30", "02:00", "03:30"),
+            ("shift 6-14:30", "06:00", "14:30"),
+            ("shift 22-6:30", "22:00", "06:30"),
+            ("party 10pm-2am", "22:00", "02:00"),
         ];
         for (line, start, end) in cases {
             let found = phrases(line, TUESDAY, None);
