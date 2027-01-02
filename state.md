@@ -4,8 +4,7 @@
 (none)
 
 ## Open PRs
-- #658 fix(ai): search chip (branch claude/search-chip-r1). Head 5502c9eeb0eaa0964e3317f001f877faadbf223e, reviewed in full, local checks pass. Merge when checks pass.
-- #659 feat: capture batch (branch claude/capture-batch-r1). Head 089757fc846814b720b0ec6c6aa6ac57336616cc, reviewed in full, local checks pass (contract suite left to CI). Merge when checks pass.
+(none)
 
 ## In flight (Claude cloud builds; review when their -report branch lands)
 - own-links (board 482; brief on claude/plan-own-links; base bde35ba8b, so rebase first).
@@ -15,11 +14,16 @@
 
 ## Done
 - finished-entry-title: #657, 2d3f0ac1bdd96f20ffb9cee74501ccb75f5b82ed. CI and Image on main passed.
+- search-chip (390): #658, ed5595955f85f769e6fda534df20f28302876f53. CI and Image on main: still running.
+- capture-batch (485, 489, 504, 332, 545, 549, 551, 470, 530, 532, 513, 552, 554, 578, 582, 498, 517; holds needs-keys, subtask-writes and undone-lines): #659, c2fb81b8ad8e77705550bbe98fbc4c28200229a2. CI and Image on main: still running.
 
 ## To look at live (Captain, in Dogfood)
 - #656 feat(about) 8b97d87: connections by web address, file and workflow; Close level with the sheet title; Working now Try again at narrow widths; past-failures row.
 - #657 2d3f0ac: Today, Recently finished: a day's journal row has its latest entry as the title, also after a reply.
+- #658 ed55959: highlight words in the header search with the AI chat open: no Selection chip. Text selected on the page still has one. Not checked in Firefox, Safari or the desktop app.
+- #659 c2fb81b: "No exact matches" with close rows on the Search screen and in Alt+K (also phone and offline); undo of a task with an added subtask names it; a moved date on Auto is one row; change times on a calendar in another zone; A/D/J/K in Needs you from the pane's bar; a refused subtask stays as a draft. No screen of it was opened in the build or the review.
 
 ## Log
 - 2027-01-02T12:55Z Captain: set up the night shift.
 - 2027-01-02T13:30Z night: merged #657; opened #658 (search-chip) and #659 (capture-batch).
+- 2027-01-02T13:32Z night: merged #658 and #659.
