@@ -25,7 +25,7 @@ use super::extension_tools;
 use super::line_changes::REMOVE;
 use super::origins;
 use super::saved_views;
-use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, seals_note, workspace_tool};
+use super::toolbox::{RESULT_LIMIT, Tool, adds_to_note, quoted, seals_note, workspace_tool};
 use super::workspace::versions::Overwrite;
 use super::workspace::{self, SealedEvent, Writes};
 use super::{
@@ -2153,10 +2153,55 @@ pub(super) async fn lock_undone(
     Ok(())
 }
 
+/// The refusal of an undo that would lose an edit made since. It names the
+/// subtask that the undo would delete, where that is why: one under a task of
+/// `undo` that the change didn't make, or one copied with it and edited since `at`.
+async fn edited_since(
+    conn: &mut PgConnection,
+    account: Uuid,
+    undo: &Value,
+    at: Option<NaiveDateTime>,
+) -> Result<Failure, sqlx::Error> {
+    let made = removed(undo);
+    let below = tasks::below(conn, account, &made).await?;
+    let copied = undo["kind"] == "task";
+    let title: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT title FROM tasks WHERE id = ANY($1) AND id <> ALL($2) \
+         AND (NOT $3 OR updated_at > $4) ORDER BY updated_at DESC, id LIMIT 1",
+    )
+    .bind(&below)
+    .bind(&made)
+    .bind(copied)
+    .bind(at)
+    .fetch_optional(conn)
+    .await?;
+    Ok(match title {
+        Some(title) => Failure::Refused(format!(
+            "The subtask {} was added or edited after the change, so undo would lose it.",
+            quoted(&title.unwrap_or_default())
+        )),
+        None => refused(tasks::EDITED_SINCE),
+    })
+}
+
 /// `undo!`. A refusal or failure leaves the whole transaction to roll back.
 /// Also answers the fields it left alone, as they were edited since
 /// ([`fields::narrow`]).
 pub(super) async fn undo(
+    conn: &mut PgConnection,
+    action: &Action,
+    ws: &Ws,
+) -> Result<(Events, Vec<String>), Failure> {
+    match take_back(conn, action, ws).await {
+        Err(Failure::Refused(why)) if why == tasks::EDITED_SINCE => {
+            let undo = action.undo.clone().unwrap_or_default();
+            Err(edited_since(conn, ws.account_id, &undo, action.applied_at).await?)
+        }
+        done => done,
+    }
+}
+
+async fn take_back(
     conn: &mut PgConnection,
     action: &Action,
     ws: &Ws,
@@ -2363,7 +2408,12 @@ pub(super) async fn undo_meeting_tasks(
     if now.iter().any(|task| !made.contains(task)) {
         return Err(refused(tasks::EDITED_SINCE));
     }
-    revert(conn, ws, changes, &mut Vec::new(), undo).await
+    match revert(conn, ws, changes, &mut Vec::new(), undo).await {
+        Err(Failure::Refused(why)) if why == tasks::EDITED_SINCE => {
+            Err(edited_since(conn, ws.account_id, undo, None).await?)
+        }
+        done => done,
+    }
 }
 
 fn gone() -> Failure {
