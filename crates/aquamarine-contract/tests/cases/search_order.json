@@ -27,5 +27,36 @@
       { "title": "Printer jam", "text": "Tore the stickerbook" },
       { "title": "Sticker shop", "text": "" }
     ]
+  },
+  {
+    "queries": ["recipe lentil soup maya", "lentl soups maya"],
+    "close": true,
+    "found": [
+      { "title": "Lentil soup", "text": "From Maya" },
+      { "title": "Lentil soup for six", "text": "" },
+      { "title": "Dinner", "text": "Soup again" }
+    ],
+    "missing": [
+      { "title": "Bus timetable", "text": "" }
+    ]
+  },
+  {
+    "queries": ["COMP2511 timetable"],
+    "close": true,
+    "found": [
+      { "title": "COMP 2511", "text": "" }
+    ],
+    "missing": [
+      { "title": "COMP1511 timetable", "text": "" },
+      { "title": "COMP 1511", "text": "Timetable" }
+    ]
+  },
+  {
+    "queries": ["Leo", "and the", "COMP2511"],
+    "found": [],
+    "missing": [
+      { "title": "Lea", "text": "The bus" },
+      { "title": "COMP1511 and COMP2521", "text": "" }
+    ]
   }
 ]
