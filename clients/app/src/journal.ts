@@ -81,22 +81,43 @@ export function journalEntries(body: string): { anchor: string; written?: string
   return out.map((e) => ({ anchor: e.anchor, written: e.written, line: e.line + e.lines.findIndex((line) => line.trim()), text: e.lines.join("\n").trim() })).filter((e) => e.text);
 }
 
+// Whether an entry can end at `end` of `text`: a blank line, a quote, a heading
+// or another entry comes next.
+function endsAt(text: string, end: number) {
+  const next = text.slice(end + 1).split("\n", 1)[0];
+  return (end === text.length && !text.endsWith("\n")) || (text[end] === "\n" && (!next.trim() || next.startsWith(">") || HEADING.test(next) || !!entryAnchor(next)));
+}
+
 // The entry stamped `anchor`, with its stamp: `length` characters of words, or
-// its first paragraph when it was edited since it had that many.
-export function entryAt(body: string, anchor: string, length: number): string | null {
+// its first paragraph when it was edited since it had that many. Two devices
+// can write the same stamp: then only the one entry with that many characters,
+// or with one of `words` where they are known, and null when none or several are.
+export function entryAt(body: string, anchor: string, length: number, words?: string[]): string | null {
+  const found: string[] = [];
   let at = 0;
   let inJournal = false;
   for (const line of body.split("\n")) {
     if (HEADING.test(line)) inJournal = SECTION.test(line);
-    else if (inJournal && entryAnchor(line) === anchor) {
-      const rest = body.slice(at);
-      const end = stampLength(line) + length;
-      return rest.length === end || rest[end] === "\n" ? rest.slice(0, end) : rest.split(/\n(?=\s*(?:\n|$)|>|#{1,2}\s)/, 1)[0];
-    }
+    else if (inJournal && entryAnchor(line) === anchor) found.push(body.slice(at));
     at += line.length + 1;
   }
-  return null;
+  if (found.length > 1) {
+    const same = found.flatMap((rest) => {
+      const stamp = stampLength(rest);
+      const end = stamp + (words ? words.find((w) => rest.startsWith(w, stamp) && endsAt(rest, stamp + w.length))?.length ?? NaN : length);
+      return endsAt(rest, end) ? [rest.slice(0, end)] : [];
+    });
+    return same.length === 1 ? same[0] : null;
+  }
+  const [rest] = found;
+  if (rest == null) return null;
+  let end = stampLength(rest) + length;
+  if (rest.length !== end && rest[end] !== "\n") for (end = 0; !endsAt(rest, end);) end = (rest.indexOf("\n", end + 1) + 1 || rest.length + 1) - 1;
+  return rest.slice(0, end);
 }
+
+// Whether several entries have the stamp, so that it doesn't say which is meant.
+export const stampShared = (body: string, anchor: string | null) => journalEntries(body).filter((e) => e.anchor === anchor).length > 1;
 
 // Written lines outside the Journal section, such as a list a workflow
 // added; headings and blank lines don't count.
