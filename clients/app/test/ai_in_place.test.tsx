@@ -2,6 +2,7 @@
 import { describe, it, expect, afterEach, beforeAll, beforeEach, vi } from "vitest";
 import { render, cleanup, fireEvent, waitFor } from "@solidjs/testing-library";
 import type { AiAction } from "../src/types";
+import { ApiError } from "../src/api";
 import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { App } from "../src/app";
@@ -243,6 +244,28 @@ describe("AI changes in place", () => {
     await waitFor(() => expect(titles(server)).toEqual(["Buy milk"]));
     await waitFor(() => expect(said()).toContain("Undone: 2 tasks"));
     expect(older).not.toHaveBeenCalled();
+    store.stop();
+  });
+
+  it("still offers Undo, in the row and after the older changes on Ctrl+Z, when a subtask stopped it", async () => {
+    clearUndo();
+    const { server, store } = await ask("settings", [task("a1", { title: "Call the dentist" })]);
+    const older = vi.fn();
+    undoNote("Older change", older);
+    const row = () => document.querySelector<HTMLElement>(".ai-answer .ai-item")!;
+    fireEvent.click(button(row(), "Add"));
+    await waitFor(() => expect(button(row(), "Undo")).toBeTruthy());
+    const why = "The subtask “Find the number” was added or edited after the change, so undo would lose it.";
+    const refused = vi.spyOn(store.api, "undoAiAction").mockRejectedValueOnce(new ApiError(409, why, { action: { ...store.ai.actions.get("a1")! } }));
+    ctrlZ();
+    await waitFor(() => expect(said()).toContain(why));
+    expect(button(row(), "Undo")).toBeTruthy();
+
+    ctrlZ();
+    await waitFor(() => expect(older).toHaveBeenCalledOnce());
+    expect(refused).toHaveBeenCalledOnce();
+    ctrlZ();
+    await waitFor(() => expect(titles(server)).toEqual(["Buy milk"]));
     store.stop();
   });
 
