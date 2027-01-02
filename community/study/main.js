@@ -30,6 +30,8 @@ const NEW_PER_DAY = 20;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const PAGE = 500;
+// calendar.list without a record returns at most this many events.
+const EVENTS = 200;
 const DEFAULT_MINUTES = 60;
 const SOON_DAYS = 14;
 const MAX_SESSIONS = 10;
@@ -322,7 +324,8 @@ const changedFields = (d, next) => Object.fromEntries(Object.entries(next).filte
 // `task_scored` is false while a finished assessment's task is still to be ticked.
 // A closed task stays with an assessment that no longer wants one, so it is
 // the same task again once the assessment does.
-async function syncTask(a, wanted, undo) {
+// `on`: what it writes with, which for `settled` writes nothing.
+async function syncTask(a, wanted, undo, on) {
   const d = a.data;
   const task = await taskOrNull(d.task_id);
   const scored = marked(d);
@@ -332,17 +335,17 @@ async function syncTask(a, wanted, undo) {
   const unticked = { task_scored: false, done: scored ? null : true };
   const wasUnticked = d.task_scored === false && d.done === true;
   if (!wanted && !(task && (task.status === "done" || task.status === "wont_do"))) {
-    if (task) await aquamarine.tasks.delete(task.id).catch(() => {});
+    if (task) await on.tasks.delete(task.id).catch(() => {});
     return changedFields(d, { task_id: null, task_due: null, ...(wasUnticked ? unticked : { task_scored: null, done: null }) });
   }
   if (!task) {
-    const made = await aquamarine.tasks.create({ title: wanted.title, due_on: wanted.due_on, record_id: wanted.record_id, source: wanted.source });
+    const made = await on.tasks.create({ title: wanted.title, due_on: wanted.due_on, record_id: wanted.record_id, source: wanted.source });
     undo.push(() => aquamarine.tasks.delete(made.id));
     const done = scored || d.done === true;
     // Ticking fails offline. The task's id is saved anyway, because without it
     // each pass would make another task.
     const kept = { task_id: made.id, task_due: wanted.due_on };
-    const ticked = !done || await aquamarine.tasks.complete(made.id).then(() => true, () => false);
+    const ticked = !done || await on.tasks.complete(made.id).then(() => true, () => false);
     return changedFields(d, { ...kept, ...(ticked ? { task_scored: scored || null, done: done || null } : unticked) });
   }
   // The title is left alone: the person may have retitled the task. A date
@@ -351,13 +354,13 @@ async function syncTask(a, wanted, undo) {
   if (wanted) {
     const recordMoved = d.task_due != null && d.task_due !== d.due;
     dates.due = dates.task_due = recordMoved ? d.due : task.due_on || d.due;
-    if (recordMoved && task.due_on !== d.due) await aquamarine.tasks.update(task.id, { due_on: d.due });
+    if (recordMoved && task.due_on !== d.due) await on.tasks.update(task.id, { due_on: d.due });
   }
   let done = task.status === "done";
   const finished = scored || wasUnticked;
   if (finished !== (d.task_scored === true) && finished !== done) {
     // Fails offline. The record then still asks for it at the next pass.
-    const moved = await (finished ? aquamarine.tasks.complete(task.id) : aquamarine.tasks.reopen(task.id)).then(() => true, () => false);
+    const moved = await (finished ? on.tasks.complete(task.id) : on.tasks.reopen(task.id)).then(() => true, () => false);
     if (!moved) return changedFields(d, { ...dates, ...(finished && unticked) });
     done = finished;
   }
@@ -383,21 +386,21 @@ function movedTo(event, d, zone) {
 // when the event was last changed then. An event that differs was moved in the
 // Calendar if it was changed after that. Otherwise it is an old copy, which is
 // all a device can read offline.
-async function syncEvent(a, course, zone, undo) {
+async function syncEvent(a, course, zone, undo, on) {
   const d = a.data;
   let wanted = wantedEvent(a, course, zone);
-  const events = await aquamarine.calendar.list({ record_id: a.id }).catch(() => null);
+  const events = await on.calendar.list({ record_id: a.id }).catch(() => null);
   // Unread is not none: making one here would add another at every pass.
   if (!events) return {};
   let mine = events.find((e) => e.id === d.event_id) || events[0] || null;
-  for (const extra of events) if (extra !== mine) await aquamarine.calendar.delete(extra.id).catch(() => {});
+  for (const extra of events) if (extra !== mine) await on.calendar.delete(extra.id).catch(() => {});
   if (!wanted) {
-    if (mine) await aquamarine.calendar.delete(mine.id).catch(() => {});
+    if (mine) await on.calendar.delete(mine.id).catch(() => {});
     return changedFields(d, { event_id: null, event_time: null, event_seen: null });
   }
   let moved = {};
   if (!mine) {
-    mine = await aquamarine.calendar.create(wanted);
+    mine = await on.calendar.create(wanted);
     const { id } = mine;
     undo.push(() => aquamarine.calendar.delete(id));
   } else {
@@ -405,7 +408,7 @@ async function syncEvent(a, course, zone, undo) {
       moved = movedTo(mine, d, zone);
       wanted = wantedEvent({ ...a, data: { ...d, ...moved } }, course, zone);
     }
-    if (!sameEvent(mine, wanted)) mine = await aquamarine.calendar.update(mine.id, wanted);
+    if (!sameEvent(mine, wanted)) mine = await on.calendar.update(mine.id, wanted);
   }
   const time = timeOf(wanted);
   const seen = d.event_time === time && d.event_seen || mine.updated_at || null;
@@ -436,19 +439,50 @@ function reconcile() {
 
 async function reconcileAll() {
   const [courses, assessments, { zone }] = await Promise.all([listAll(COURSES), listAll(ASSESSMENTS), workspaceInfo()]);
+  if (!assessments.length) return;
   const byId = new Map(courses.map((c) => [c.id, c]));
-  for (const { id } of assessments) {
+  const events = await aquamarine.calendar.list().catch(() => null);
+  const byRecord = new Map();
+  for (const e of events || []) byRecord.set(e.record_id, [...(byRecord.get(e.record_id) || []), e]);
+  // Null when they can't be read. A list that is cut off can lack some.
+  const eventsOf = async (a) => {
+    const mine = byRecord.get(a.id) || [];
+    if (!events || events.length < EVENTS || mine.some((e) => e.id === a.data.event_id)) return events && mine;
+    if (!a.data.event_id && !wantedEvent(a, null, zone)) return mine;
+    return aquamarine.calendar.list({ record_id: a.id }).catch(() => null);
+  };
+  for (const listed of assessments) {
+    if (await settled(listed, byId.get(listed.data.course_id), zone, await eventsOf(listed))) continue;
     // Read again: the assessment may have been changed or deleted since the list.
-    const a = await getOrNull(ASSESSMENTS, id);
+    const a = await getOrNull(ASSESSMENTS, listed.id);
     if (a) await syncAssessment(a, byId.get(a.data.course_id), zone);
   }
+}
+
+// What a pass changes in the record, once its task and event are in line.
+const synced = async (a, course, zone, undo, on) => ({ ...(await syncTask(a, wantedTask(a, course), undo, on)), ...(await syncEvent(a, course, zone, undo, on)) });
+
+// Whether a pass has nothing to write for an assessment, going by the lists it
+// has read: the same steps, stopped at the first write.
+async function settled(a, course, zone, events) {
+  let writes = false;
+  const write = async () => {
+    writes = true;
+    throw new Error("Nothing is written here");
+  };
+  const on = {
+    tasks: { create: write, update: write, complete: write, reopen: write, delete: write },
+    calendar: { list: async () => events, create: write, update: write, delete: write }
+  };
+  const patch = await synced(a, course, zone, [], on).catch(() => null);
+  return !writes && !!patch && !Object.keys(patch).length;
 }
 
 async function syncAssessment(a, course, zone) {
   // Deletes each task and event made here.
   const undo = [];
   try {
-    const patch = { ...(await syncTask(a, wantedTask(a, course), undo)), ...(await syncEvent(a, course, zone, undo)) };
+    const patch = await synced(a, course, zone, undo, aquamarine);
     // A date or time saved since the record was read wins. The note in
     // `task_due` or `event_time` makes the next pass move the task or event to it.
     const taken = ["due", "at", "minutes"].filter((key) => key in patch);
