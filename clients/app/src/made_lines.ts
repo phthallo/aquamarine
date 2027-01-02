@@ -1,15 +1,18 @@
 import type { DateOrder } from "./date_phrases";
 import { ERRAND } from "./plan_words";
 import { namesDiffer } from "./suggest_subject";
-import { daysNamed, lineAt, maskText, typedText, type Block } from "./suggestions";
+import { daysNamed, maskText, typedText, type Block } from "./suggestions";
+import type { JournalCapture } from "./types";
 
 // Which lines of a note already have their task or event, told by what was
 // made and not by how many.
 
 // A task or event that may come from a line of the open note. `day` and
 // `time` are on the workspace's clock. `entry` is the time in the stamp of
-// the journal entry a task was made from, null on tasks saved without one.
-// `linked`: it links to this note. An event that Capture's AI made doesn't.
+// the journal entry it was made from, null when none was saved.
+// `linked`: it links to this note. An event that Capture's AI made before
+// events had their entry doesn't, nor does the task of an entry that was moved
+// here from another note.
 export interface MadeRecord { type: "task" | "event"; id: string; title: string; day: string | null; time: string | null; entry: string | null; open: boolean; linked: boolean }
 
 export const sameRecords = (a: MadeRecord[], b: MadeRecord[]) => a.length === b.length
@@ -20,6 +23,7 @@ export interface Plan { texts: string[]; day: string | null; time: string | null
 
 // A line that Capture makes a task from without the AI, ticked off or not.
 const CHECKBOX = /^\s*(?:-\s*)?\[[ xX]?\]\s+\S/;
+const TICKED = /^\s*(?:-\s*)?\[[xX]\]/;
 const BOX = /^\s*(?:(?:[-*+]|\d+[.)])\s*)?\[[ xX]?\]\s+/;
 const UNSPACED = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Thai}]/u;
 // Words that two lines about different things share.
@@ -54,9 +58,10 @@ interface Read { words: Words; days: { day: string | null; time: string | null }
 const reads = new Map<string, Read>();
 let readFor = "";
 
-// Reads the lines of `blocks` against `made`. `whole`: Capture read whole
-// entries, as it does with the AI on. `today` is the day the note is about.
-export function madeLines(blocks: Block[], made: MadeRecord[], whole: boolean, today: string, order: DateOrder) {
+// Reads the lines of `blocks` against `made`. `captures`: what Capture did with
+// the note's entries, null while that can't be told. `today` is the day the
+// note is about.
+export function madeLines(blocks: Block[], made: MadeRecord[], captures: JournalCapture[] | null, today: string, order: DateOrder) {
   const key = `${today} ${order}`;
   if (readFor !== key || reads.size >= 5000) { reads.clear(); readFor = key; }
   // `text` without the days and times in it, and those.
@@ -77,7 +82,7 @@ export function madeLines(blocks: Block[], made: MadeRecord[], whole: boolean, t
   const entries = new Map<Block, string>();
   const inEntry = new Map<string, Block[]>();
   const stamps = new Map<string, number>();
-  if (made.length) {
+  if (made.length || captures?.length) {
     let entry: string | null = null;
     for (const b of blocks) {
       entry = b.entry ?? (b.heading != null && b.heading <= 2 ? null : entry);
@@ -87,13 +92,14 @@ export function madeLines(blocks: Block[], made: MadeRecord[], whole: boolean, t
       add(inEntry, entry, b);
     }
   }
-  // The tasks of each entry, the events of each day that don't link to the
-  // note, and the rest.
+  // What was made from each entry, and from each that was moved here, the
+  // events of each day that don't link to the note, and the rest.
   const ofEntry = new Map<string, MadeRecord[]>();
+  const moved = new Map<string, MadeRecord[]>();
   const onDay = new Map<string, MadeRecord[]>();
   const rest: MadeRecord[] = [];
   for (const m of made) {
-    if (m.entry) add(ofEntry, m.entry, m);
+    if (m.entry) add(m.linked ? ofEntry : moved, m.entry, m);
     else if (m.linked) rest.push(m);
     else if (m.day) add(onDay, m.day, m);
   }
@@ -110,38 +116,54 @@ export function madeLines(blocks: Block[], made: MadeRecord[], whole: boolean, t
   const record = (block: Block, plan: Plan): MadeRecord | null => {
     if (!made.length) return null;
     const entry = entries.get(block);
-    const near = entry ? [...(ofEntry.get(entry) ?? []), ...rest, ...((plan.day && onDay.get(plan.day)) || [])] : rest.filter((m) => m.open);
+    const near = entry ? [...(ofEntry.get(entry) ?? []), ...(moved.get(entry) ?? []), ...rest, ...((plan.day && onDay.get(plan.day)) || [])] : rest.filter((m) => m.open);
     const words = near.length ? plan.texts.filter((t) => t.trim()).map((t) => read(t).words) : [];
     return near.find((m) => standsFor(m, words, plan.day, plan.time)) ?? null;
   };
 
-  // For each entry, how many of its tasks stand for none of its lines, as
-  // they were renamed or moved to another day, and how many of its checkbox
+  // For each entry, its lines, how many of its tasks stand for none of them,
+  // as they were renamed or moved to another day, and how many of its checkbox
   // lines have no task.
-  const strays = new Map<string, { tasks: number; boxes: number }>();
-  const straysOf = (entry: string) => {
-    let out = strays.get(entry);
+  interface Lines { at: Map<Block, { box: boolean; before: number }[]>; tasks: number; strays: number; boxes: number }
+  const entryLines = new Map<string, Lines>();
+  const linesOf = (entry: string) => {
+    let out = entryLines.get(entry);
     if (out) return out;
-    const lines = inEntry.get(entry)!.flatMap((b) =>
-      typedText(b).split("\n").filter((l) => l.trim()).map((l) => ({ box: !!b.box || !!b.ticked || CHECKBOX.test(l), ...read(l) })));
-    const tasks = ofEntry.get(entry)!;
+    const tasks = (ofEntry.get(entry) ?? []).filter((m) => m.type === "task");
     const stands = (m: MadeRecord, l: Read) => (l.days.length ? l.days : [{ day: null, time: null }]).some((d) => standsFor(m, [l.words], d.day, d.time));
-    out = { tasks: tasks.filter((m) => !lines.some((l) => stands(m, l))).length, boxes: lines.filter((l) => l.box && !tasks.some((m) => stands(m, l))).length };
-    strays.set(entry, out);
+    const lines: (Read & { box: boolean })[] = [];
+    const at: Lines["at"] = new Map();
+    let before = 0;
+    for (const b of inEntry.get(entry)!) {
+      at.set(b, typedText(b).split("\n").map((l) => {
+        const line = { box: !!b.box || !!b.ticked || CHECKBOX.test(l), before };
+        // Capture may have made a task of one ticked off since.
+        if (line.box && !b.ticked && !TICKED.test(l)) before++;
+        if (l.trim()) lines.push({ box: line.box, ...read(l) });
+        return line;
+      }));
+    }
+    out = { at, tasks: tasks.length, strays: tasks.filter((m) => !lines.some((l) => stands(m, l))).length, boxes: lines.filter((l) => l.box && !tasks.some((m) => stands(m, l))).length };
+    entryLines.set(entry, out);
     return out;
   };
 
-  // Whether the line of `block` at `at` was read: `plan` has its record, or
-  // Capture read the whole entry. A task that fits no line of its entry was
-  // changed since. It is a checkbox line's, or the AI made it when there are
-  // more of them than such lines.
+  // Whether the line of `block` at `at` is done with: `plan` has its record,
+  // the AI read its entry, or that isn't known of an entry with a record. With
+  // no AI, Capture made a task from each checkbox line, which may be deleted
+  // since, and one that fits no line of its entry was changed since.
   const wasRead = (block: Block, at: number, plan: () => Plan) => {
-    if (!made.length) return false;
     const { entry } = block;
-    if (entry && (stamps.get(entry) ?? 0) < 2 && ofEntry.has(entry)) {
-      if (whole) return true;
-      const { tasks, boxes } = straysOf(entry);
-      if (tasks > boxes || (tasks && CHECKBOX.test(lineAt(typedText(block), at - block.from)))) return true;
+    if (entry && !captures) return true;
+    const from = entry ?? entries.get(block);
+    const capture = from && captures?.find((c) => c.anchor === from);
+    if (entry && (capture ? capture.ai_read : (stamps.get(entry) ?? 0) < 2 && ofEntry.has(entry))) return true;
+    if (capture) {
+      const lines = linesOf(from);
+      const { box, before } = lines.at.get(block)![typedText(block).slice(0, Math.max(0, at - block.from)).split("\n").length - 1];
+      // A list typed below the entry comes after the lines that were captured.
+      // A line typed between those can't be told from one whose task is gone.
+      if (box ? before < capture.tasks || (entry && lines.tasks < capture.tasks) : entry && lines.strays > lines.boxes) return true;
     }
     return !!record(block, plan());
   };

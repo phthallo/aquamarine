@@ -2346,6 +2346,8 @@ async fn create_once(
     }
     let task = insert(&mut tx, &mut changes, &ws, task, tag_names).await?;
     super::client_ids::keep_outside_from(&mut tx, "tasks", ws.account_id, task.id, &params).await?;
+    let entry = (task.f.page_id, task.f.source_anchor.as_deref());
+    super::journal::captured_unread(&mut tx, &params, entry, 1).await?;
     // Each as its own create with `parent_id` would make it, in the order sent.
     let assignee_id = if with_subtasks {
         default_assignee(&mut tx, ws.account_id, ctx.user.id).await?

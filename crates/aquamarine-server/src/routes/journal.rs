@@ -367,6 +367,83 @@ pub(crate) async fn author(
     .await
 }
 
+/// Keeps whether the AI read the entry stamped `anchor` in `page`, which
+/// Capture made something from, and how many tasks its checkbox lines became.
+/// Once the AI read one of the entries with that stamp, that stays.
+pub(crate) async fn captured(
+    conn: &mut PgConnection,
+    (page, anchor): (Uuid, &str),
+    ai_read: bool,
+    tasks: usize,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO journal_captures AS c (page_id, anchor, ai_read, tasks) \
+         VALUES ($1, $2, $3, $4) ON CONFLICT (page_id, anchor) DO UPDATE \
+         SET ai_read = c.ai_read OR excluded.ai_read, tasks = c.tasks + excluded.tasks",
+    )
+    .bind(page)
+    .bind(anchor)
+    .bind(ai_read)
+    .bind(i32::try_from(tasks).unwrap_or(i32::MAX))
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The same for tasks that the app made from an entry and says, with
+/// `entry_read: false`, that the AI doesn't read.
+pub(crate) async fn captured_unread(
+    conn: &mut PgConnection,
+    params: &Params,
+    entry: (Option<Uuid>, Option<&str>),
+    tasks: usize,
+) -> Result<(), sqlx::Error> {
+    match entry {
+        (Some(page), Some(anchor)) if params.get("entry_read") == Some(&json!(false)) => {
+            captured(conn, (page, anchor), false, tasks).await
+        }
+        _ => Ok(()),
+    }
+}
+
+/// After the capture run `run` made a task, or `event`: the AI read the run's
+/// entry, and the event links to it.
+pub(crate) async fn made_by_run(
+    conn: &mut PgConnection,
+    account: Uuid,
+    run: Uuid,
+    event: Option<Uuid>,
+) -> Result<(), sqlx::Error> {
+    // The note can be deleted since the run began.
+    let entry: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT p.id, r.context ->> 'journal_anchor' FROM ai_runs r JOIN pages p \
+         ON p.account_id = r.account_id AND p.id::text = r.context ->> 'journal_page_id' \
+         WHERE r.id = $1 AND r.account_id = $2 AND r.context ->> 'capture' = 'true' \
+         AND r.context ->> 'journal_anchor' IS NOT NULL",
+    )
+    .bind(run)
+    .bind(account)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((page, anchor)) = entry else {
+        return Ok(());
+    };
+    captured(conn, (page, &anchor), true, 0).await?;
+    if let Some(event) = event {
+        sqlx::query(
+            "UPDATE calendar_events SET page_id = $3, source_anchor = $4 \
+             WHERE id = $1 AND account_id = $2 AND page_id IS NULL",
+        )
+        .bind(event)
+        .bind(account)
+        .bind(page)
+        .bind(&anchor)
+        .execute(conn)
+        .await?;
+    }
+    Ok(())
+}
+
 /// The daily note for `day`, made when missing. A day whose only note is
 /// archived answers 409, as the app refuses it (`dailyPageFor` in
 /// `store/daily.ts`), and the caller's transaction drops the note made here.

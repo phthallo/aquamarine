@@ -145,6 +145,8 @@ export function fakeServer(options = {}) {
     // Answers to questions about the member, by question, as routes/ai/member_questions.rs keeps them.
     memberAnswers: /** @type {Record<string, string>} */ ({}),
     memoryFull: options.memoryFull === true,
+    // GET /pages/:id/captures.
+    captures: /** @type {{ anchor: string, ai_read: boolean, tasks: number }[]} */ ([]),
     signIn: { github: true, email: true, ...(options.signIn || {}) },
     // GET /settings/sign_in_methods.
     signInMethods: options.signInMethods || null,
@@ -843,6 +845,7 @@ export function fakeServer(options = {}) {
       state.decisions.push(row);
       return json(row, 201);
     }
+    if (/^\/pages\/[^/]+\/captures$/.test(path)) return json(state.captures);
     const decision = path.match(/^\/pages\/([^/]+)\/suggestion_decisions\/([^/]+)$/);
     if (decision && method === "DELETE") {
       state.decisions = state.decisions.filter((d) => d.id !== decision[2]);

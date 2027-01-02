@@ -441,6 +441,9 @@ async fn restore_events(
     let live = "SELECT id FROM tasks WHERE account_id = $1 AND id = ANY($2)";
     let tasks = found(conn, account, live, ids(&events, "task_id")).await?;
     left_out.note("task", clear_gone(&mut events, "task_id", &tasks));
+    let pages = "SELECT id FROM pages WHERE account_id = $1 AND id = ANY($2)";
+    let pages = found(conn, account, pages, ids(&events, "page_id")).await?;
+    clear_gone(&mut events, "page_id", &pages);
     // Not under a series where another event has the day by now.
     for event in &mut events {
         let Some(series) = uuid(&event["series_id"]).filter(|id| !own.contains(id)) else {

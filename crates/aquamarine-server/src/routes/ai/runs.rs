@@ -28,7 +28,7 @@ use super::{
 };
 use crate::auth::{Controller, Ctx, Rule, User};
 use crate::params::{self, Params};
-use crate::routes::{client_ids, live, needs, tasks, workflows};
+use crate::routes::{client_ids, journal, live, needs, tasks, workflows};
 use crate::{ApiError, AppState, preferences, queue, time};
 
 pub struct RunsController;
@@ -1345,6 +1345,22 @@ async fn quick_tasks(
     Ok(())
 }
 
+/// The app made tasks from the checkbox lines of the entry that the run reads.
+async fn entry_read(
+    conn: &mut PgConnection,
+    context: &Map<String, Value>,
+) -> Result<(), sqlx::Error> {
+    let quick = super::workspace::array(context.get("quick_task_ids")).len();
+    let text = |key: &str| context.get(key).and_then(Value::as_str);
+    let page = text("journal_page_id").and_then(|p| Uuid::parse_str(p).ok());
+    if quick > 0
+        && let (Some(page), Some(anchor)) = (page, text("journal_anchor"))
+    {
+        journal::captured(conn, (page, anchor), true, quick).await?;
+    }
+    Ok(())
+}
+
 /// Keeps `written_at` as the API answers times, and as `now` when the
 /// device's clock is ahead. One that is not a time is a 422.
 fn written_at(
@@ -1583,6 +1599,9 @@ async fn create(
     answers(&mut tx, conversation.as_ref(), &mut context).await?;
     sheet::still_there(&mut tx, &context).await?;
     quick_tasks(&mut tx, ctx.account.id, retry_of, &mut context).await?;
+    if retry_of.is_none() {
+        entry_read(&mut tx, &context).await?;
+    }
     pictures::keep(&mut tx, retry_of, &mut context).await?;
     if context.get("capture").and_then(params::boolean) != Some(true) {
         context.remove("destinations");

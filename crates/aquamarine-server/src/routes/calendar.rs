@@ -132,6 +132,9 @@ struct Event {
     feed_id: Option<Uuid>,
     /// The start of the occurrence that a member finished.
     done_start: Option<NaiveDateTime>,
+    /// The journal entry that Capture made the event from.
+    page_id: Option<Uuid>,
+    source_anchor: Option<String>,
     /// The sealed fields' columns of an event the request opened, whose
     /// fields then hold the opened text.
     #[sqlx(skip)]
@@ -196,6 +199,8 @@ impl Event {
             timezone: None,
             feed_id: None,
             done_start: None,
+            page_id: None,
+            source_anchor: None,
             stored: None,
         }
     }
@@ -334,6 +339,10 @@ impl Event {
         // Only on a finished event, as below.
         if self.done_start.is_some() {
             out["done_start"] = json!(at(self.done_start));
+        }
+        if let Some(page) = self.page_id {
+            out["page_id"] = json!(page.to_string());
+            out["source_anchor"] = json!(self.source_anchor);
         }
         // Only on a feed's events: the API fixtures fix every other event's keys.
         if let Some(feed) = feed {

@@ -650,7 +650,7 @@ export class DemoBackend extends EventTarget {
         const found = s.pages.find((p) => p.id === page[1]);
         return found ? json(found) : refuse(404, "Not found");
       }
-      if (/^\/pages\/[^/]+\/(suggestion_decisions|ai_comments|versions)$/.test(path)) return json([]);
+      if (/^\/pages\/[^/]+\/(suggestion_decisions|captures|ai_comments|versions)$/.test(path)) return json([]);
       if (path === "/ink") {
         const is = (key: "target_kind" | "target_id" | "extension_id", g: Record<string, unknown>) => !q.get(key) || g[key] === q.get(key);
         return json((s.ink ?? []).filter((g) => is("target_kind", g) && is("target_id", g) && is("extension_id", g) && g.id > (q.get("after") ?? ""))

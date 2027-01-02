@@ -39,6 +39,8 @@ export interface Task {
   page_id?: string | null;
   // The HH:MM stamp of the journal entry in page_id the task came from.
   source_anchor?: string | null;
+  // Only sent, as in JournalSource.
+  entry_read?: false | undefined;
   // The name of the agent's token that made the task, when one did.
   created_by?: string | null;
   // What made it, as the server knows it: a token's name can't make a
@@ -207,6 +209,9 @@ export interface CalendarEvent {
   // The start of the occurrence a member finished on Today (`eventDone` in
   // today_timeline.ts).
   done_start?: string | null;
+  // The journal entry that Capture made it from.
+  page_id?: string | null;
+  source_anchor?: string | null;
   // IANA zone the times were entered in; null on imported events.
   timezone?: string | null;
   // When the member is reminded, in the words of `event_reminder`: "off", or
@@ -1959,7 +1964,13 @@ export interface WorkflowKeyHolder { public_key: string; provider_host: string |
 export interface JournalSource {
   pageId: string;
   anchor: string | null;
+  // False from Capture when the AI doesn't read the entry.
+  entry_read?: false | undefined;
 }
+
+// What Capture did with the entry stamped `anchor`: whether the AI read it, and
+// how many of its checkbox lines became tasks, deleted ones too.
+export interface JournalCapture { anchor: string; ai_read: boolean; tasks: number }
 
 // What the user had open or selected when they opened the AI bar.
 export interface AiContext {
