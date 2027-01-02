@@ -2,7 +2,6 @@
 // collection Lent books: invented samples that fit the starter sets, and the server's answers about them.
 // Loaded on the first request for a record.
 import { search, type StoredRecord } from "../collection_keys";
-import { isClosed } from "../task_status";
 import type { CalendarEvent, SearchRecord, Task } from "../types";
 import { OWN_RECORDS, ownManifest } from "../extensions/own";
 import { otherNamesOf } from "../other_names";
@@ -101,11 +100,11 @@ export function sampleRecords(day: string, tasks: Task[], events: CalendarEvent[
   const bio = add("study", "courses", { code: "BIO 214", name: "Marine Ecology", target: 85 }, MARINE_ECOLOGY);
   const cs = add("study", "courses", { code: "CS 220", name: "Data Structures", target: 90 });
   // Linked to its task, by title, while the task is there with a due day.
-  // Without one, or with a finished task and no score, it has no due day,
-  // since Study would make the task again or reopen it.
+  // Without one, or with a task that was given up, it has no due day, since
+  // Study would make the task again.
   const work = (course_id: string, title: string, data: Record<string, unknown>, taskTitle = title) => {
     const task = tasks.find((t) => t.title === taskTitle);
-    const linked = task?.due_on && !(isClosed(task) && data.score == null);
+    const linked = task?.due_on && !(task.status === "wont_do" && data.score == null);
     // The last three as Study 0.1.4 notes them, so its first pass changes nothing.
     add("study", "assessments", { course_id, title, ...data, ...(linked && {
       due: task.due_on, task_id: task.id, task_due: task.due_on, ...(data.score != null && { task_scored: true }), ...(task.status === "done" && { done: true })
