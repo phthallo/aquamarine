@@ -22,6 +22,7 @@ pub const CASES: &[Case] = &[
     case("tasks/reminder-goes-to-the-assignee", reminder_assignee),
     case("tasks/reminder-once-for-each-time", reminder_once),
     case("tasks/reminder-unsent-is-sent-later", reminder_unsent),
+    case("tasks/reminder-read-stays-sent-after-undo", reminder_undone),
     case(
         "tasks/reminder-withdrawn-takes-the-feed-lock-last",
         reminder_feed_lock_last,
@@ -899,6 +900,62 @@ fn reminder_once(env: &Env) -> Outcome {
         ws.post("/notifications/read_all", json!({}))?.ok()?;
     }
     Ok(())
+}
+
+/// Undo of a delete makes the task and its subtask again under new ids. A
+/// reminder that was read isn't sent again, also after a second Undo, until the
+/// task has a new time. One that nobody read is.
+fn reminder_undone(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    let at = |minutes: i64| {
+        let time = chrono::Utc::now() + chrono::Duration::minutes(minutes);
+        json!(time.format("%Y-%m-%dT%H:%M:00Z").to_string())
+    };
+    let soon = at(10);
+    let sent = |step: &str, want: usize| -> Outcome {
+        super::run_job(env, "RemindersDueJob", json!({}))?;
+        let got = ws.get("/notifications")?.pluck("", "title").len();
+        if got != want {
+            return Err(format!("{step}: {got} reminders, not {want}"));
+        }
+        Ok(())
+    };
+    let task = |title: &str, parent: Option<&str>, from: &[&str]| {
+        ws.create(
+            "/tasks",
+            json!({ "title": title, "scheduled_at": soon, "reminder_minutes": 30,
+                "recurrence": parent.is_none().then_some("daily"),
+                "parent_id": parent, "made_from": from }),
+        )
+    };
+    let (mut gate, mut hinge) = (Vec::new(), Vec::new());
+    gate.push(task("Fix the gate", None, &[])?);
+    hinge.push(task("Oil the hinge", Some(&gate[0]), &[])?);
+    sent("first", 2)?;
+    ws.post("/notifications/read_all", json!({}))?.ok()?;
+    for undo in ["undone", "undone again"] {
+        ws.delete(&format!("/tasks/{}", gate[0]))?.ok()?;
+        let from: Vec<&str> = gate.iter().map(String::as_str).collect();
+        let again = task("Fix the gate", None, &from)?;
+        let from: Vec<&str> = hinge.iter().map(String::as_str).collect();
+        let under = task("Oil the hinge", Some(&again), &from)?;
+        gate.insert(0, again);
+        hinge.insert(0, under);
+        sent(undo, 0)?;
+    }
+    ws.patch(
+        &format!("/tasks/{}", gate[0]),
+        json!({ "scheduled_at": at(20) }),
+    )?
+    .ok()?;
+    sent("a new time", 1)?;
+    ws.delete(&format!("/tasks/{}", gate[0]))?.ok()?;
+    ws.create(
+        "/tasks",
+        json!({ "title": "Fix the gate", "scheduled_at": at(20), "reminder_minutes": 30,
+            "made_from": [gate[0]] }),
+    )?;
+    sent("undone unread", 1)
 }
 
 /// A time that passed while the task was with a member who has left was
