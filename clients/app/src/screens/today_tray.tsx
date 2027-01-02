@@ -606,8 +606,8 @@ export function DayTray(props: {
       if (!known) return false;
     }
     const tasks = r && tasksFor(r, id);
-    if (tasks?.task) return makeTasks(tasks, kept?.length ?? null, files, addresses.map((a) => a.line));
-    if (id === "event" && r?.events.length) return makeEvents(r);
+    if (tasks?.task) return makeTasks(text, tasks, kept?.length ?? null, files, addresses.map((a) => a.line));
+    if (id === "event" && r?.events.length) return makeEvents(text, r);
     if (id === "ask") {
       const from = box();
       const sent = await ask(text);
@@ -644,7 +644,16 @@ export function DayTray(props: {
     if (!host || !reading) return false;
     return attempt(() => host.runReading(reading, text));
   }
-  async function makeTasks(r: Parameters<typeof readTasks>[1], length: number | null, files: File[], addresses: string[]) {
+  // Undo puts the words back in the box they came from, and Redo takes them
+  // out. Until something is typed, Ctrl+Z there stays the app's.
+  const rewrite = (to: TrayDraft, next: (now: string) => string) => {
+    const untyped = to === box() && input.dataset.untyped === input.value;
+    const text = to.text[1](next);
+    if (untyped) input.dataset.untyped = text;
+  };
+  const giveBack = (to: TrayDraft, text: string) => rewrite(to, (now) => addLine(text, now).trimEnd());
+  const takeAgain = (to: TrayDraft, text: string) => rewrite(to, (now) => (`${now}\n`.startsWith(`${text}\n`) ? now.slice(text.length + 1) : now));
+  async function makeTasks(words: string, r: Parameters<typeof readTasks>[1], length: number | null, files: File[], addresses: string[]) {
     const to = box();
     const same = sameWorkspace();
     const ids: string[] = [];
@@ -669,22 +678,25 @@ export function DayTray(props: {
     const undo = silentUndo(text, async () => {
       const undone = await undoAdd();
       // A task that stays keeps its files.
-      if (!undone.kept) props.store.attachments.stop(uploads);
+      if (!undone.kept) {
+        props.store.attachments.stop(uploads);
+        giveBack(to, words);
+      }
       return undone;
       // Undo gave up files on their way, so a task with some isn't made again.
-    }, uploads.length ? undefined : redo);
+    }, uploads.length ? undefined : () => { takeAgain(to, words); return redo(); });
     land(to, { kind: "task", ids, undo });
     return true;
   }
   // The words of an event of several that can't be saved go back in the box,
   // and the others stay.
-  async function makeEvents(r: Readings) {
+  async function makeEvents(words: string, r: Readings) {
     const to = box();
-    const added: { id: string; attrs: Partial<CalendarEvent> }[] = [];
+    const added: { id: string; attrs: Partial<CalendarEvent>; part: string }[] = [];
     const failed: { title: string; part: string; error: unknown }[] = [];
     r.events.forEach((e, i) => {
       const attrs = eventAttrs(props.store, e);
-      try { added.push({ id: props.store.createEvent(attrs), attrs }); } catch (error) { failed.push({ title: e.title, part: r.eventParts[i], error }); }
+      try { added.push({ id: props.store.createEvent(attrs), attrs, part: r.eventParts[i] }); } catch (error) { failed.push({ title: e.title, part: r.eventParts[i], error }); }
     });
     if (!added.length) return attempt(() => { throw failed[0].error; });
     if (failed.length) {
@@ -692,13 +704,15 @@ export function DayTray(props: {
       to.text[1]((text) => failed.reduce((all, f) => addLine(all, f.part), text));
     }
     const steps = added.map(({ id, attrs }) => addedEvent(props.store, id, attrs));
+    const said = failed.length ? added.map((a) => a.part).join(", ") : words;
     const text = (n: number) => (n === 1 ? `Added event ${added[0].attrs.title}` : `Added ${n} events`);
     const { undo, redo } = added.length === 1 ? steps[0] : together(steps, (n) => (n === 1 ? "Added 1 event" : text(n)), "event");
     const undone = silentUndo(text(added.length), async () => {
       const answer = await undo();
       to.landed[1]((l) => (l?.made === made ? null : l));
+      giveBack(to, said);
       return answer;
-    }, redo);
+    }, () => { takeAgain(to, said); return redo(); });
     const made: Landed = added.length === 1 ? { kind: "event", ...added[0], undo: undone } : { kind: "events", count: added.length, undo: undone };
     land(to, made);
     return true;

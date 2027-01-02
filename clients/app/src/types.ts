@@ -151,6 +151,8 @@ export interface Parsed {
   // Only for an event's title: the repeat it names, as a rule.
   repeat?: string | null;
   location: string | null;
+  // Only for a line of several sentences: those that aren't the title.
+  notes?: string | undefined;
   // Only for a task's line: the member an "@name" in it names, by user id.
   assignee_id?: string | null;
   // Only for the tasks of indented lines: the id to make a task with, and

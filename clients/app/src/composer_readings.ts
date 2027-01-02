@@ -112,6 +112,23 @@ function withNames(title: string, text: string, names: Pick<Name, "at" | "said">
   }, title);
 }
 
+// The names taken out of a line of several sentences: those that stood in its
+// notes go back there, and the others are the title's. `line` is the line with
+// them, which the notes are when the title stood between them.
+function notesWith(notes: string | undefined, line: string, text: string, names: Name[]) {
+  if (!notes || !names.length) return { notes, titled: names };
+  const start = text.indexOf(notes);
+  if (start < 0) return { notes: line, titled: names };
+  const within = names.filter(({ at }) => (start ? at >= start - 1 : at < notes.length));
+  return {
+    titled: names.filter((n) => !within.includes(n)),
+    notes: within.reduceRight((all, { at, said }) => {
+      const before = all.slice(0, Math.max(0, at - start));
+      return before ? `${before.trimEnd()} ${said}${all.slice(before.length)}` : `${said} ${all}`;
+    }, notes)
+  };
+}
+
 // One line's readings with its "@name"s taken out, and who they give each
 // task to. In a line of several tasks, a name belongs to the part it stands
 // in; two in one part keep the line whole, where only the first counts.
@@ -119,7 +136,13 @@ function readLine(store: Store, line: string, box: boolean, day: string | null):
   const cx = readContext(store);
   const first = takeMember(line, store.members);
   const name = (taken: NonNullable<typeof first>): Name => ({ user: taken.member.user_id, at: taken.at, said: taken.said });
-  const named = (core: Reading[], text: string, names: Name[]) => core.map((r) => (r.kind === "event" ? { ...r, title: withNames(r.title, text, names) } : r));
+  const named = (core: Reading[], text: string, names: Name[]) => core.map((r) => {
+    const of = r.kind === "event" ? r : r.kind === "task" ? r.tasks[0] : null;
+    if (!of) return r;
+    const { notes, titled } = notesWith(of.notes, line, text, names);
+    if (notes) of.notes = notes;
+    return r.kind === "event" ? { ...r, title: withNames(r.title, text, titled) } : r;
+  });
   const one = () => ({ core: named(readingsWhole(first?.title ?? line, cx, day), first?.title ?? line, first ? [name(first)] : []), assignees: [first?.member.user_id ?? null] });
   if (!box) {
     const names: Name[] = [];
@@ -361,6 +384,7 @@ function eventFields(store: Store, e: IntentEvent) {
   if (e.repeat) parts.push(repeatLabel(e.repeat, today ?? ""));
   if (e.location) parts.push(`@ ${e.location}`);
   parts.push(...e.tags.map((t) => `#${t}`));
+  if (e.notes) parts.push(e.notes);
   return parts;
 }
 
@@ -370,7 +394,7 @@ export function asParsed(store: Store, read: IntentTask, day: string | null): Pa
   const t = nextDue(store, read);
   return {
     title: t.title, due_on: t.due_on ?? (t.scheduled_at ? t.scheduled_at.slice(0, 10) : day), scheduled_at: t.scheduled_at ? wallInstant(store, t.scheduled_at) : null,
-    duration_minutes: t.duration_minutes, priority: t.priority, tags: t.tags, project_id: t.project_id, recurrence: t.recurrence, location: t.location, assignee_id: null
+    duration_minutes: t.duration_minutes, priority: t.priority, tags: t.tags, project_id: t.project_id, recurrence: t.recurrence, location: t.location, notes: t.notes, assignee_id: null
   } as Parsed;
 }
 
@@ -382,6 +406,7 @@ export function taskAttrs(parsed: Parsed): Partial<Task> {
   if (parsed.project_id) attrs.project_id = parsed.project_id;
   if (parsed.recurrence) attrs.recurrence = parsed.recurrence;
   if (parsed.location) attrs.location = parsed.location;
+  if (parsed.notes) attrs.notes = parsed.notes;
   if (parsed.assignee_id) attrs.assignee_id = parsed.assignee_id;
   if (parsed.id) attrs.id = parsed.id;
   if (parsed.parent_id) attrs.parent_id = parsed.parent_id;
@@ -401,7 +426,7 @@ function eventTimes(store: Store, e: IntentEvent) {
 }
 
 export function eventAttrs(store: Store, e: IntentEvent): Partial<CalendarEvent> {
-  const attrs: Partial<CalendarEvent> = { title: e.title, tags: e.tags, location: e.location, ...eventTimes(store, e) };
+  const attrs: Partial<CalendarEvent> = { title: e.title, tags: e.tags, location: e.location, ...(e.notes && { description: e.notes }), ...eventTimes(store, e) };
   // Its weekdays are the workspace's, not this device's.
   return e.repeat ? withRule({ ...attrs, ...(store.timezone && { timezone: store.timezone }) }, parseRule(e.repeat)) : attrs;
 }

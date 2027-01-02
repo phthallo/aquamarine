@@ -116,6 +116,8 @@ A line that says something existing changed, and names it, has a request to the 
 - an event followed by its address or by more about it: "dentist fri 3pm. 12 mill st", "party sat 8pm. bring wine";
 - a task box, several lines, or more than 100 words.
 
+In the readings, a task or an event of several sentences is named by the one that gives its day, and has the others in `notes`: "call mum friday. I need to tell her about the baby". The title that the task editor and capture read keeps every sentence.
+
 The same parser also says what else a typed line could be for, as a list of readings, each with a score from 0 to 100, highest first. Close readings are all kept, for the composer to offer as choices. No screen shows them yet; `POST /parse` answers them as `readings`, and the app reads them on the device with `readings` in `clients/app/src/quick_parse.ts`. The code is `crates/aquamarine-core/src/dates/intent.rs`.
 
 | Reading | Read from | Example | Gives |

@@ -1246,7 +1246,7 @@
       "text": "find the note about the boiler. done",
       "readings": [
         {"score": 85, "kind": "filter", "record": "notes", "status": "open", "tag": null, "project_id": null, "from": null, "to": null, "priority": 0, "text": "the boiler. done"},
-        {"score": 25, "kind": "task", "tasks": [{"title": "find the note about the boiler. done", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+        {"score": 25, "kind": "task", "tasks": [{"title": "find the note about the boiler", "due_on": null, "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null, "notes": "done"}]}
       ]
     },
     {
@@ -1371,8 +1371,8 @@
       "text": "choir committee wed 11 nov 4pm school hall. nora owes me the forms, piet said hed bring the keys",
       "readings": [
         {"score": 90, "kind": "journal"},
-        {"score": 55, "kind": "event", "title": "choir committee school hall. nora owes me the forms, piet said hed bring the keys", "date": "2026-11-11", "time": "16:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
-        {"score": 45, "kind": "task", "tasks": [{"title": "choir committee school hall. nora owes me the forms, piet said hed bring the keys", "due_on": "2026-11-11", "scheduled_at": "2026-11-11T16:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+        {"score": 55, "kind": "event", "title": "choir committee school hall", "date": "2026-11-11", "time": "16:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null, "notes": "nora owes me the forms, piet said hed bring the keys"},
+        {"score": 45, "kind": "task", "tasks": [{"title": "choir committee school hall", "due_on": "2026-11-11", "scheduled_at": "2026-11-11T16:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null, "notes": "nora owes me the forms, piet said hed bring the keys"}]}
       ]
     },
     {
@@ -1387,8 +1387,30 @@
       "text": "dentist fri 3pm. need milk",
       "readings": [
         {"score": 90, "kind": "journal"},
-        {"score": 75, "kind": "event", "title": "dentist. need milk", "date": "2026-11-06", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
-        {"score": 60, "kind": "task", "tasks": [{"title": "dentist. need milk", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+        {"score": 75, "kind": "event", "title": "dentist", "date": "2026-11-06", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null, "notes": "need milk"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "dentist", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null, "notes": "need milk"}]}
+      ]
+    },
+    {
+      "text": "print stage meeting: need to order the lanyards by wednesday. Tomas said he will book the van. maybe we could repaint the sign one day, not sure",
+      "readings": [
+        {"score": 90, "kind": "journal"},
+        {"score": 75, "kind": "task", "tasks": [{"title": "print stage meeting: need to order the lanyards", "due_on": "2026-11-04", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null, "notes": "Tomas said he will book the van. maybe we could repaint the sign one day, not sure"}]},
+        {"score": 64, "kind": "event", "title": "print stage meeting: need to order the lanyards", "date": "2026-11-04", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null, "notes": "Tomas said he will book the van. maybe we could repaint the sign one day, not sure"}
+      ]
+    },
+    {
+      "text": "dentist tuesday 9am. Need to fast for 12 hours before",
+      "readings": [
+        {"score": 75, "kind": "event", "title": "dentist", "date": "2026-11-10", "time": "09:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null, "notes": "Need to fast for 12 hours before"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "dentist", "due_on": "2026-11-10", "scheduled_at": "2026-11-10T09:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null, "notes": "Need to fast for 12 hours before"}]}
+      ]
+    },
+    {
+      "text": "call mum friday. dinner with jo saturday 7pm",
+      "readings": [
+        {"score": 70, "kind": "task", "tasks": [{"title": "call mum", "due_on": "2026-11-06", "scheduled_at": null, "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null, "notes": "dinner with jo saturday 7pm"}]},
+        {"score": 35, "kind": "event", "title": "call mum", "date": "2026-11-06", "time": null, "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null, "notes": "dinner with jo saturday 7pm"}
       ]
     },
     {
@@ -1443,8 +1465,8 @@
     {
       "text": "dentist fri 3pm. 12 mill st",
       "readings": [
-        {"score": 75, "kind": "event", "title": "dentist. 12 mill st", "date": "2026-11-06", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null},
-        {"score": 60, "kind": "task", "tasks": [{"title": "dentist. 12 mill st", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null}]}
+        {"score": 75, "kind": "event", "title": "dentist", "date": "2026-11-06", "time": "15:00", "duration_minutes": null, "repeat": null, "location": null, "tags": [], "project_id": null, "notes": "12 mill st"},
+        {"score": 60, "kind": "task", "tasks": [{"title": "dentist", "due_on": "2026-11-06", "scheduled_at": "2026-11-06T15:00", "duration_minutes": null, "priority": 0, "tags": [], "project_id": null, "recurrence": null, "location": null, "notes": "12 mill st"}]}
       ]
     },
     {

@@ -109,6 +109,9 @@ pub struct Task {
     pub project_id: Option<String>,
     pub recurrence: Option<String>,
     pub location: Option<String>,
+    /// The other sentences of its line, as written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
 }
 
 /// An event's title as the event editor reads it. `time` is HH:MM; an
@@ -123,6 +126,9 @@ pub struct Event {
     pub location: Option<String>,
     pub tags: Vec<String>,
     pub project_id: Option<String>,
+    /// The other sentences of its line, as written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
 }
 
 /// A routine's name, the days it is due ("daily", "weekdays" or day codes
@@ -215,9 +221,168 @@ const LONGEST: usize = 100;
 /// The most words a part of a long line has before the line reads as prose.
 const LONG_PART: usize = 8;
 
-/// The readings of `text`, highest score first. Blank text has none.
+/// The readings of `text`, highest score first. Blank text has none. A task or
+/// an event of several sentences is named by the one that gives its day, and
+/// has the others as its notes.
 pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
     let text = strip(text);
+    let mut out = whole_readings(text, s);
+    if let [line] = candidates(text).as_slice()
+        && let Some(cut) = Cut::of(&line.text, s)
+    {
+        cut.apply(&mut out, s);
+    }
+    out
+}
+
+/// A line of several sentences.
+struct Cut<'a> {
+    /// The sentence that names the task or event.
+    head: &'a str,
+    notes: String,
+    /// The head names a day ahead.
+    own_day: bool,
+    /// So does another sentence, whose time and place are not the head's.
+    other_day: bool,
+}
+
+impl<'a> Cut<'a> {
+    fn of(text: &'a str, s: &Settings) -> Option<Self> {
+        let parts = change::sentences(text, &adjacent(text, s.today, s.order));
+        if parts.len() < 2 {
+            return None;
+        }
+        let days: Vec<Option<Task>> = parts
+            .iter()
+            .map(|at| deadline(text[at.clone()].trim_end_matches(['.', '!']), s))
+            .collect();
+        // "Need to see the dentist. Friday 3pm works" is not named "works".
+        let names = |(i, task): (usize, &Option<Task>)| {
+            task.as_ref().is_some_and(|task| {
+                let title = words(&task.title);
+                i == 0 || title.len() > 1 || title.iter().any(|w| is_thing(&w.lower))
+            })
+        };
+        let named = days.iter().enumerate().position(names);
+        // Nor is "Friday. Call mum" named "Friday".
+        let worded = |at: &Range<usize>| {
+            let part = &text[at.clone()];
+            let found = adjacent(part, s.today, s.order);
+            let dated = |w: &Word| found.iter().any(|p| (p.from..p.to).contains(&w.start));
+            !words(part).iter().all(dated)
+        };
+        let at = named.or_else(|| parts.iter().position(worded));
+        let at = at.unwrap_or(0);
+        let notes = [&text[..parts[at].start], &text[parts[at].end..]]
+            .map(str::trim)
+            .join(" ");
+        Some(Self {
+            head: text[parts[at].clone()].trim_end_matches(['.', '!']),
+            notes: notes.trim().to_string(),
+            own_day: named.is_some(),
+            other_day: days.iter().flatten().count() > 1,
+        })
+    }
+
+    /// Reads the head by itself where the whole line is picked as a task or an
+    /// event and the head is too, with what the other sentences add to it.
+    fn apply(&self, out: &mut Vec<Reading>, s: &Settings) {
+        let made = |r: &Reading| matches!(r.intent, Intent::Task { .. } | Intent::Event(_));
+        let sure = |all: &[Reading]| all.iter().any(|r| made(r) && r.score >= SURE);
+        // As a box, so that it is one task.
+        let head = (self.own_day && sure(out))
+            .then(|| whole_readings(&format!("- [ ] {}", self.head), s))
+            .filter(|head| sure(head));
+        if let Some(mut head) = head {
+            head.retain(made);
+            for reading in &mut head {
+                self.fill(&mut reading.intent, out);
+            }
+            out.retain(|r| !made(r));
+            out.append(&mut head);
+            sort(out);
+        }
+        for reading in out {
+            let notes = Some(self.notes.clone());
+            match &mut reading.intent {
+                Intent::Task { tasks, parts } if parts.is_empty() => {
+                    tasks[0].title = task(self.head, s).title;
+                    tasks[0].notes = notes;
+                }
+                Intent::Event(event) => {
+                    event.title = event_fields(self.head, s).0.title;
+                    event.notes = notes;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// What the head of the line leaves out and the whole line says.
+    fn fill(&self, intent: &mut Intent, whole: &[Reading]) {
+        // "Need to fast for 12 hours" is not how long the dentist takes, and
+        // "45 min" is.
+        let length = |timed: bool| !timed || self.notes.starts_with(|c: char| c.is_ascii_digit());
+        match intent {
+            Intent::Task { tasks, .. } => {
+                let Some(all) = whole.iter().find_map(|r| match &r.intent {
+                    Intent::Task { tasks, .. } => tasks.first(),
+                    _ => None,
+                }) else {
+                    return;
+                };
+                let task = &mut tasks[0];
+                task.priority = all.priority;
+                task.tags.clone_from(&all.tags);
+                task.project_id.clone_from(&all.project_id);
+                if self.other_day {
+                    return;
+                }
+                if length(task.scheduled_at.is_some()) {
+                    task.duration_minutes = task.duration_minutes.or(all.duration_minutes);
+                }
+                if let (None, Some(day), Some(at)) =
+                    (&task.scheduled_at, &task.due_on, &all.scheduled_at)
+                {
+                    task.scheduled_at = Some(format!("{day}{}", &at[10..]));
+                }
+                task.recurrence = task.recurrence.take().or(all.recurrence.clone());
+                task.location = task.location.take().or(all.location.clone());
+            }
+            Intent::Event(event) => {
+                let Some(all) = whole.iter().find_map(|r| match &r.intent {
+                    Intent::Event(event) => Some(event),
+                    _ => None,
+                }) else {
+                    return;
+                };
+                event.tags.clone_from(&all.tags);
+                event.project_id.clone_from(&all.project_id);
+                if self.other_day {
+                    return;
+                }
+                if length(event.time.is_some()) {
+                    event.duration_minutes = event.duration_minutes.or(all.duration_minutes);
+                }
+                event.time = event.time.take().or(all.time.clone());
+                event.repeat = event.repeat.take().or(all.repeat.clone());
+                event.location = event.location.take().or(all.location.clone());
+            }
+            _ => {}
+        }
+    }
+}
+
+fn sort(out: &mut [Reading]) {
+    out.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then(a.intent.rank().cmp(&b.intent.rank()))
+    });
+}
+
+/// The readings of `text` with every sentence of it in the title.
+fn whole_readings(text: &str, s: &Settings) -> Vec<Reading> {
     if text.is_empty() {
         return Vec::new();
     }
@@ -387,11 +552,7 @@ pub fn readings(text: &str, s: &Settings) -> Vec<Reading> {
             intent,
         });
     }
-    out.sort_by(|a, b| {
-        b.score
-            .cmp(&a.score)
-            .then(a.intent.rank().cmp(&b.intent.rank()))
-    });
+    sort(&mut out);
     out
 }
 
@@ -985,6 +1146,7 @@ fn task_of(p: &Parsed, s: &Settings) -> Task {
         project_id: project_id(p.project, s),
         recurrence: p.recurrence.clone(),
         location: p.location.clone(),
+        notes: None,
     }
 }
 
@@ -998,6 +1160,7 @@ fn event_of(p: Parsed, repeat: Option<String>, s: &Settings) -> Event {
         tags: p.tags,
         project_id: project_id(p.project, s),
         title: p.title,
+        notes: None,
     }
 }
 

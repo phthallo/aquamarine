@@ -124,9 +124,11 @@ describe("Undo and Redo of what was just added", () => {
     fireEvent.keyDown(box, { key: "z", ctrlKey: true });
     await vi.waitFor(() => expect(shown()).toBe("Undone: Added task essay"));
     expect(titles()).toEqual([]);
+    expect(box.value).toBe("essay friday");
     await vi.waitFor(() => expect(screen.queryByText(/essay|Task/, { selector: ".landed-title" })).toBeNull());
     fireEvent.keyDown(box, { key: "z", ctrlKey: true, shiftKey: true });
     await vi.waitFor(() => expect(titles()).toEqual(["essay"]));
+    expect(box.value).toBe("");
 
     // Text typed and deleted again has an undo of its own.
     fireEvent.input(box, { target: { value: "x" } });

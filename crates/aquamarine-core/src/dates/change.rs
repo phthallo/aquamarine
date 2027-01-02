@@ -452,6 +452,69 @@ fn elsewhere(event: &[Word], said: &str) -> bool {
     wants || doing || tells || past::tells(first)
 }
 
+/// Where a sentence of `text` ends and another follows: the marks between them
+/// and the space after.
+fn ends(text: &str) -> Vec<Range<usize>> {
+    static END: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[.!?]+\s+").expect("a valid pattern"));
+    const SHORT: &[&str] = &[
+        "dr", "mr", "mrs", "ms", "st", "prof", "no", "vs", "w", "approx", "apt", "rm", "tel",
+        "incl", "ave", "rd", "ext", "mt",
+    ];
+    let literal = past::literal(text);
+    END.find_iter(text)
+        .map(|m| m.range())
+        .filter(|at| !literal.iter().any(|l| l.contains(&at.start)))
+        .filter(|at| {
+            let last = text[..at.start]
+                .rsplit(|c: char| !c.is_alphanumeric())
+                .next();
+            !last.is_some_and(|word| SHORT.contains(&word.to_lowercase().as_str()))
+        })
+        .collect()
+}
+
+/// The sentences of `text`, each with a word of its own. `found` is the line's
+/// dates and times. The dots of "5 p.m. at the gym", "J. Smith" and "tues. 3pm"
+/// end none, and neither does the priority in "call mum !! friday".
+pub(super) fn sentences(text: &str, found: &[DatePhrase]) -> Vec<Range<usize>> {
+    let worded = |at: &Range<usize>| text[at.clone()].contains(char::is_alphabetic);
+    let mut out = Vec::new();
+    let mut from = 0;
+    for end in ends(text) {
+        let before = &text[from..end.start];
+        let mut last = before.chars().rev();
+        let one = last.next().filter(|c| c.is_alphabetic() && *c != 'I');
+        let initial = one.is_some() && last.next().is_none_or(|c| !c.is_alphanumeric());
+        let half = [".m", ".M"].iter().any(|m| before.ends_with(m));
+        let new = text[end.end..].starts_with(char::is_uppercase);
+        // "Tues" is short for the day, and "tuesday" ends the sentence.
+        let day = before
+            .rsplit(|c: char| !c.is_alphanumeric())
+            .next()
+            .unwrap_or_default();
+        let short = day.len() <= 5 && !day.ends_with("day");
+        let dated = found.iter().any(|p| {
+            p.from < end.start && end.end < p.to
+                || p.from == end.end
+                    && (half
+                        || short
+                            && (past::day_before(&day.to_lowercase())
+                                || found.iter().any(|d| d.to == end.start)))
+        });
+        let mark = before.ends_with(char::is_whitespace);
+        let open = before.matches('(').count() > before.matches(')').count();
+        let (own, rest) = (from..end.end, end.end..text.len());
+        if initial && !(half && new) || dated || open || mark || !worded(&own) || !worded(&rest) {
+            continue;
+        }
+        out.push(from..end.start + text[end.clone()].trim_end().len());
+        from = end.end;
+    }
+    out.push(from..text.len());
+    out
+}
+
 /// Whether the line gives an event and then goes on about something else, or
 /// with what somebody owes or promised. `is_event` is whether words before
 /// that read as an event, and `is_dated` whether a sentence reads as another
@@ -461,12 +524,6 @@ pub(super) fn event_and_more(
     is_event: impl Fn(&str) -> bool,
     is_dated: impl Fn(&str) -> bool,
 ) -> bool {
-    static END: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"[.!?]+\s+").expect("a valid pattern"));
-    const SHORT: &[&str] = &[
-        "dr", "mr", "mrs", "ms", "st", "prof", "no", "vs", "w", "approx", "apt", "rm", "tel",
-        "incl", "ave", "rd", "ext",
-    ];
     let clean = |head: &str| {
         let head = head.trim_end_matches(|c: char| !c.is_alphanumeric());
         ["and", "but", "also"]
@@ -482,18 +539,7 @@ pub(super) fn event_and_more(
     {
         return true;
     }
-    let literal = past::literal(text);
-    let ends: Vec<Range<usize>> = END
-        .find_iter(text)
-        .map(|m| m.range())
-        .filter(|at| !literal.iter().any(|l| l.contains(&at.start)))
-        .filter(|at| {
-            let last = text[..at.start]
-                .rsplit(|c: char| !c.is_alphanumeric())
-                .next();
-            !last.is_some_and(|word| SHORT.contains(&word.to_lowercase().as_str()))
-        })
-        .collect();
+    let ends = ends(text);
     let Some(first) = ends.iter().position(|at| is_event(&text[..at.start])) else {
         return false;
     };

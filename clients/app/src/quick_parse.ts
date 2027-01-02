@@ -26,6 +26,8 @@ export interface IntentTask {
   project_id: string | null;
   recurrence: string | null;
   location: string | null;
+  // The sentences of the line that aren't the title.
+  notes?: string;
 }
 
 export type TaskFilterReading = {
@@ -53,6 +55,7 @@ export interface IntentEvent {
   location: string | null;
   tags: string[];
   project_id: string | null;
+  notes?: string;
 }
 
 export type Intent =
@@ -246,5 +249,6 @@ export function describeParsed(store: Store, parsed: Parsed) {
   if (parsed.priority > 0 && PRIORITIES[parsed.priority]) parts.push(PRIORITIES[parsed.priority][1]);
   const assignee = store.memberName(parsed.assignee_id);
   if (assignee) parts.push(`For ${assignee}`);
+  if (parsed.notes) parts.push(parsed.notes);
   return parts;
 }

@@ -840,8 +840,9 @@ export function Shell(props: { store: Store }) {
     }
     // Outside text fields, Undo and Redo walk the list of library changes, one
     // for each press. The AI's changes are on it, so also in an answer. An empty
-    // write box with no typing of its own to undo counts as outside.
-    const untyped = e.target instanceof HTMLTextAreaElement && e.target.dataset.untyped !== undefined && !e.target.value;
+    // write box with no typing of its own to undo counts as outside, and so does
+    // one that holds only what Undo put back.
+    const untyped = e.target instanceof HTMLTextAreaElement && e.target.dataset.untyped === e.target.value;
     if ((key === "undo" || key === "redo") && (untyped || !typing)) {
       e.preventDefault();
       if (!e.repeat) void (key === "redo" ? redoLast : undoLast)(inThisNote());

@@ -108,7 +108,8 @@ describe("several deadlines in one line", () => {
     ["lunch with @ben friday, dinner with @ada saturday", ["lunch with ben", "dinner with ada"], ["lunch with @ben friday", "dinner with @ada saturday"]],
     ["physics exam friday @ben okafor, @ada birthday dinner saturday", ["physics exam ben okafor", "ada birthday dinner"], ["physics exam friday @ben okafor", "@ada birthday dinner saturday"]],
     ["CS220: exam friday, review class with @ben 12 jan", ["CS220: exam", "CS220: review class with ben"], ["CS220: exam friday", "CS220: review class with @ben 12 jan"]],
-    ["lunch with @ben friday 1pm", ["lunch with ben"], []]
+    ["lunch with @ben friday 1pm", ["lunch with ben"], []],
+    ["lunch friday 1pm. ask for @ben", ["lunch"], []]
   ])("keeps the member's name in the events of %s", async (line, titles, parts) => {
     await wasmReady;
     const read = composerReadings(store, line, { ai: true, day: null });
@@ -124,6 +125,12 @@ describe("several deadlines in one line", () => {
     ["dentist fri 3pm. need milk", "journal", "event"],
     ["lunch with @ben moved to friday 1pm", "ask", "event"],
     ["print stage meeting: need to order the lanyards by wednesday. Tomas said he will book the van. maybe we could repaint the sign one day, not sure", "journal", "task"],
+    ["dentist tuesday 9am. Need to fast for 12 hours before", "event", "event"],
+    ["lunch with Sam friday 1pm. We need to talk about the trip", "event", "event"],
+    ["drinks friday 6pm. We'll go to the pub after", "event", "event"],
+    ["haircut saturday 2pm. Tina is doing it this time.", "event", "event"],
+    ["call mum friday. I need to tell her about the baby", "task", "task"],
+    ["pick up parcel tomorrow. I will need ID", "task", "task"],
     ["- [ ] choir rehearsal moved to thu 5pm", "task", "task"]
   ])("picks %j as %s with the AI on, and as %s without", async (line, on, off) => {
     await wasmReady;
