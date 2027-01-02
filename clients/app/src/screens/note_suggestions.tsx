@@ -2123,7 +2123,7 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
       const record = records.find((r) => r.id === server.id);
       return record && !namesDiffer(text, record.title) ? { record, p: server.p } : null;
     }
-    return localSameAs(records.filter((r) => !namesDiffer(text, r.title)), day, text);
+    return localSameAs(records, day, text, (title) => !namesDiffer(text, title));
   }
 
   // The collection entries an AI person or link may be, best first: the

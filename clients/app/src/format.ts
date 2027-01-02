@@ -246,6 +246,9 @@ function two(n: number) {
   return String(n).padStart(2, "0");
 }
 
+// A title can hold a record's name in quotes.
+export const quoteTitle = (title: string) => `“${title.replaceAll("“", "‘").replaceAll("”", "’")}”`;
+
 // The text, or its start and an ellipsis when it is over `most` characters.
 export function cutLabel(text: string, most: number) {
   const chars = [...text];
