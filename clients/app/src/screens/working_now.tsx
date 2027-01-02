@@ -1,7 +1,7 @@
 // Working now: the AI work in progress and the last runs that ended, in a
 // widget and in a sheet listing all of it. Loaded when the widget first
 // shows.
-import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from "solid-js";
 import { useNow, useStore } from "../solid";
 import type { Store } from "../store";
 import type { Nav } from "./shell";
@@ -16,11 +16,11 @@ import { asSentence, changes, NO_CHANGES, runResult, type RunResult } from "../r
 import { cardKey, cardSets, laterKey, openSet, setCardToShow, setTodayTab } from "../needs";
 import { cardTitle } from "../needs_rows";
 import { attempt } from "../notify";
-import { isStopping, moreWorking, stopWork, watchWorking, working, writerName, type FinishedItem, type WorkItem } from "../working";
+import { isStopping, moreWorking, stopWork, retryWorking, watchWorking, working, writerName, type FinishedItem, type WorkItem } from "../working";
 import { FinishedRow, WorkList, WorkRow } from "~/ui/work-row";
 import { Sheet } from "~/ui/sheet";
 import { Button } from "~/ui/button";
-import { WidgetBody, WidgetEmpty, WidgetHeading } from "~/ui/widget";
+import { WidgetBody, WidgetEmpty, WidgetFailed, WidgetHeading } from "~/ui/widget";
 import { useBox } from "~/ui/responsive";
 import { OpenButton, type WidgetProps } from "./widgets";
 
@@ -289,7 +289,23 @@ export function WorkingWidget(props: WidgetProps) {
   };
   // The heading line and "+N more" are each as tall as a small button.
   const line = () => px("--btn-h-sm");
-  const endedRow = (item: FinishedItem) => px(outcomeOf(store(), item).detail ? "--uc-ended-two" : "--uc-ended-one");
+  // In a small tile a long title makes a finished row taller, which is known
+  // once it was drawn at this width.
+  const [drawn, setDrawn] = createSignal({ width: 0, rows: new Map<string, number>() }, { equals: false });
+  createEffect(() => {
+    const { width } = box(), items = [...asks(), ...ended()], now = untrack(drawn);
+    const rows = now.width === width ? now.rows : new Map<string, number>();
+    const found = [...(root()?.querySelectorAll<HTMLElement>(".uc-work-ended") ?? [])];
+    let changed = now.width !== width;
+    if (found.length === items.length) for (const [i, item] of items.entries()) {
+      const height = found[i]!.offsetHeight;
+      if (rows.get(rowId(item)) === height) continue;
+      rows.set(rowId(item), height);
+      changed = true;
+    }
+    if (changed) setDrawn({ width, rows });
+  });
+  const endedRow = (item: FinishedItem) => Math.max(drawn().rows.get(rowId(item)) ?? 0, px(outcomeOf(store(), item).detail ? "--uc-ended-two" : "--uc-ended-one"));
   // At least one, under the running rows, and no more than leave room for one.
   const asks = () => {
     const { items, asks } = all();
@@ -349,7 +365,7 @@ export function WorkingWidget(props: WidgetProps) {
         </section>
       </Show>
       <Show when={!all().items.length && !all().asks.length && !all().finished.length && all().status !== "waiting"}>
-        <WidgetEmpty text={all().status === "failed" ? "Working now didn't load" : "Nothing running"} />
+        <Show when={all().status === "failed"} fallback={<WidgetEmpty text="Nothing running" />}><WidgetFailed text="Working now didn't load" retry={retryWorking} /></Show>
       </Show>
       <AllSheet store={props.store} nav={props.nav} open={open()} onClose={() => setOpen(false)} />
     </WidgetBody>

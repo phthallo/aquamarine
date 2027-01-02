@@ -1,5 +1,5 @@
 .widget-body.ext-frame-host { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
-.widget-body.ext-frame-host > .load-failed { padding: 8px 12px; }
+.widget-body.ext-frame-host > .empty { padding: 8px 12px; }
 /* Category colours: a hue class sets --hue, lighter in dark themes, and
    ext-dot draws it as a dot before the element's text. --hue is for fills
    only: light orange and teal are under 4.5:1 as text on --bg. */

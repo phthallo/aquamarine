@@ -32,7 +32,7 @@ import { observeTile, type TileSize } from "~/ui/responsive";
 import { IconButton } from "~/ui/icon-button";
 import { Button } from "~/ui/button";
 import { recordError } from "../diagnostics";
-import { WidgetBody, WidgetEmpty } from "~/ui/widget";
+import { WidgetBody, WidgetEmpty, WidgetFailed } from "~/ui/widget";
 import { ownMenu, paneTabMenu } from "../menu_target";
 import { nextTask } from "../next_task";
 import { focusScreen } from "../focus_return";
@@ -1119,7 +1119,7 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       onCleanup(() => clearTimeout(slow));
       return <ErrorBoundary fallback={(error, reset) => {
         recordError(error);
-        return <WidgetBody><WidgetEmpty text="This widget couldn't be shown" action={<Button variant="link" size="sm" onClick={reset}>Try again</Button>} /></WidgetBody>;
+        return <WidgetBody><WidgetFailed text="This widget couldn't be shown" retry={reset} /></WidgetBody>;
       }}>
         <Show when={loading()}><WidgetBody><WidgetEmpty text="Loading" /></WidgetBody></Show>
         <Dynamic component={c} store={store} nav={nav} config={w} view={view} tools={tools} size={size} head={() => buttons} />

@@ -181,6 +181,9 @@ const visible = () => document.visibilityState === "visible";
 
 // One request at a time. A change told of during one may be missing from its
 // answer, so another follows it.
+// Reads the list again after it didn't load.
+export const retryWorking = () => tick();
+
 async function tick() {
   clearTimeout(timer);
   askAgain = true;

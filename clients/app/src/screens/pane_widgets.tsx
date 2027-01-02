@@ -25,7 +25,7 @@ import { tagChipClass, taskDay } from "../views/task_day";
 import { Dialog, DialogContent, DialogTitle } from "~/ui/dialog";
 import { Button } from "~/ui/button";
 import { EmptyState, NothingMatches } from "~/ui/empty-state";
-import { WidgetBody, WidgetEmpty } from "~/ui/widget";
+import { WidgetBody, WidgetEmpty, WidgetFailed } from "~/ui/widget";
 import { glideTo } from "~/lib/glide";
 import { Stepper } from "~/ui/stepper";
 import { isClosed } from "../task_status";
@@ -97,21 +97,24 @@ export function pickRecord(store: Store, needs: "page" | "task" | "routine", tit
 }
 
 // Loads the page body once so the outline and links can read it. The
-// store's change event re-runs whatever reads the page.
-function ensureBody(store: Store, page: Page | null) {
-  if (!page || page.body != null || page.loading) return;
-  page.loading = true;
-  attempt(() => store.loadPage(page.id));
-}
-
+// store's change event re-runs whatever reads the page. `again` loads one that
+// didn't load.
 function useActivePage(props: WidgetProps) {
   const store = useStore(props.store);
   const page = () => {
     const id = props.view().pageId;
     return id ? (store().pages.get(id) as Page | undefined) || null : null;
   };
-  createEffect(() => ensureBody(props.store, page()));
-  return { store, page };
+  const [failed, setFailed] = createSignal<string>();
+  const load = (id: string) => props.store.loadPage(id).then(() => { setFailed(); }, () => { setFailed(id); });
+  createEffect(() => {
+    const now = page();
+    if (!now || now.body != null || now.loading) return;
+    now.loading = true;
+    void load(now.id);
+  });
+  const again = () => { const now = page(); return now && now.body == null && failed() === now.id ? () => load(now.id) : undefined; };
+  return { store, page, again };
 }
 
 const MAIN_HEADINGS = ".workspace .main .doc .prose :is(h1, h2, h3)";
@@ -131,7 +134,7 @@ function readingHeading() {
 }
 
 export function TocWidget(props: WidgetProps) {
-  const { page } = useActivePage(props);
+  const { page, again } = useActivePage(props);
   const heads = () => { const p = page(); return p?.body == null ? [] : outline(p.body); };
   const [current, setCurrent] = createSignal(-1);
   let frame = 0;
@@ -158,7 +161,7 @@ export function TocWidget(props: WidgetProps) {
   return (
     <WidgetBody>
       <Show when={page()} fallback={<WidgetEmpty text="No note open" />}>{(p) => (
-        <Show when={heads().length} fallback={<WidgetEmpty text={p().body == null ? "Loading" : "No headings yet"} />}>
+        <Show when={heads().length} fallback={<Show when={again()} fallback={<WidgetEmpty text={p().body == null ? "Loading" : "No headings yet"} />}>{(load) => <WidgetFailed text="The note didn't load" retry={load()} />}</Show>}>
           <nav class="toc" classList={{ long: heads().length > 8 }}>
             <For each={heads()}>{(h, i) => (
               <a href="#" class={`l${h.level}`} aria-current={i() === current() ? "location" : undefined} onClick={(e) => jump(e, i())}>{h.text}</a>
@@ -171,8 +174,8 @@ export function TocWidget(props: WidgetProps) {
 }
 
 export function LinksWidget(props: WidgetProps) {
-  const { page } = useActivePage(props);
-  return <LinkGraphWidget store={props.store} nav={props.nav} page={page} config={props.config} tools={props.tools} head={props.head} />;
+  const { page, again } = useActivePage(props);
+  return <LinkGraphWidget store={props.store} nav={props.nav} page={page} config={props.config} tools={props.tools} head={props.head} again={again()} />;
 }
 
 export function TagsWidget(props: WidgetProps) {
