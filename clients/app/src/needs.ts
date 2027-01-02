@@ -464,8 +464,8 @@ export function openNeeds() {
 }
 
 // The card, by its key, that Needs you opens once it has it. Set before going
-// to Today.
-export const [cardToShow, setCardToShow] = createSignal<string | null>(null);
+// to Today. A second press for the same card asks again.
+export const [cardToShow, setCardToShow] = createSignal<string | null>(null, { equals: false });
 export function showCard(key: string) {
   setCardToShow(key);
   openNeeds();

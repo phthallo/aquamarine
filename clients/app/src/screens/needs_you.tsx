@@ -873,16 +873,22 @@ function Waiting(props: NeedsProps) {
     }
     return true;
   };
-  createEffect(on(cardToShow, async (key) => {
-    if (!key) return;
-    // This first runs before the screen is put in the page (lazyScreen),
-    // where nothing can take focus, or before the page is drawn.
+  let gone = false;
+  onCleanup(() => { gone = true; });
+  // Whether the list is in the page and `key` is still to be shown. The list
+  // is out of the page before its screen is put there (lazyScreen) and while a
+  // part of it loads (Suspense), which can take seconds.
+  const drawnFor = async (key: string) => {
     await new Promise<void>(nextTask);
+    for (let i = 0; i < 100 && !gone && cardToShow() === key && !list.isConnected; i++) await new Promise((done) => setTimeout(done, 50));
+    return !gone && cardToShow() === key && list.isConnected;
+  };
+  createEffect(on(cardToShow, async (key) => {
     // Left meanwhile, the next one on screen shows it.
-    if (cardToShow() !== key || !list.isConnected) return;
+    if (!key || !(await drawnFor(key))) return;
     if (!show(key)) {
       await refreshNeeds(props.store);
-      if (cardToShow() !== key || !list.isConnected) return;
+      if (!(await drawnFor(key))) return;
       show(key);
     }
     setCardToShow(null);
