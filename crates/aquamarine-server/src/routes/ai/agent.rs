@@ -7623,19 +7623,28 @@ async fn took_back(
     }))
 }
 
-/// Whether two titles that a model gave are of one thing in the entry.
+/// Whether two titles that a model gave are of one thing in the entry. "email
+/// Sam and email Sam's manager" has the shorter one once more, so it is two.
 fn same_of_entry(entry: &str, one: &str, other: &str) -> bool {
     let line_of = |title: &str| {
         let lines = entry.split('\n').enumerate();
         let found = lines.filter(|(_, line)| holds(line, title));
-        found.min_by_key(|(_, line)| line.len()).map(|(at, _)| at)
+        found.min_by_key(|(_, line)| line.len())
     };
     let words = title_words(one);
     if !words.is_empty() && words == title_words(other) {
         return true;
     }
-    (holds(one, other) || holds(other, one))
-        && line_of(one).is_some_and(|at| line_of(other) == Some(at))
+    let (long, short) = match (holds(one, other), holds(other, one)) {
+        (true, _) => (one, other),
+        (_, true) => (other, one),
+        _ => return false,
+    };
+    let times = |text: &str| {
+        let (text, short) = (title_words(text).join(" "), title_words(short).join(" "));
+        text.matches(&short).count()
+    };
+    line_of(long).is_some_and(|line| line_of(short) == Some(line) && times(line.1) <= times(long))
 }
 
 /// A change of the same run that makes the same thing with the same
