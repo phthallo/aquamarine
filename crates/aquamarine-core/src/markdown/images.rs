@@ -848,18 +848,27 @@ fn pass(
             // A tag in HTML that has no `>` yet takes what comes later for its
             // attributes, and a script or a style sheet takes it for its text.
             // What one of them hid shows once it is text.
-            for edit in rule.tags(block, html) {
+            let mut found = rule.tags(block, html);
+            found.retain(|edit| !in_fence(edit.place.start));
+            let first = found.iter().position(|edit| {
                 let at = edit.place.end - 1;
                 let runs_on = || {
                     is_script(&block[at + 1..])
                         && !holds(&views.hidden[0], range.start + at)
                         && end(range.start + at).is_some_and(|end| end > next)
                 };
-                if !in_fence(edit.place.start) {
-                    let open = || html && is_open_tag(&block[at..]);
-                    behind = behind || goes_on && (open() || runs_on());
-                    edits.extend(behind.then_some(edit));
-                }
+                behind || goes_on && (html && is_open_tag(&block[at..]) || runs_on())
+            });
+            if let Some(first) = first {
+                behind = true;
+                let first = found[first].place.start;
+                // The next pass can uncover one before it too, which loads
+                // nothing when it has no attribute.
+                found.retain(|edit| {
+                    let tag = whole_tag(&block[edit.place.end - 1..]);
+                    edit.place.start >= first || tag.is_none_or(|tag| !tag.attributes.is_empty())
+                });
+                edits.extend(found);
             }
         }
         all.extend(edits.into_iter().map(|edit| Edit {
