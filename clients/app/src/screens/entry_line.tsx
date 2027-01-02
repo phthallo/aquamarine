@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, type JSX, on, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, type JSX, Show } from "solid-js";
 import { CircleCheck, CircleHelp, FilePen, FileText, Folder, Link2, MessageSquare, Workflow } from "lucide-solid";
 import { ApiError } from "../api";
 import { askedWords, followAsked } from "../asked_run";
@@ -248,11 +248,6 @@ export function EntryLine(props: {
   // What the last Undo left in place, and why.
   const kept = () => runs().flatMap((run) => [...store().ai.bulks].flatMap(([key, b]) => (key.startsWith(`${run.id}:`) && b.verb === "undo" && !b.running ? b.failed : [])))
     .filter((f) => store().ai.latest(f.action).status === "applied");
-  // An accepted change goes to its row, and the focus with it.
-  createEffect(on(() => inRows().length, (n, was = 0) => {
-    if (n > was && root?.contains(pressed) && !pressed?.isConnected) root.querySelector<HTMLElement>(".uc-result-act")?.focus({ preventScroll: true });
-  }, { defer: true }));
-  let pressed: Element | null = null;
 
   // The changes of each run that are no rows, for today's own card of them.
   const rest = createMemo(() => {
@@ -303,7 +298,7 @@ export function EntryLine(props: {
   const foot = () => undos().length > 1 || !!reply() || !!guess();
 
   return (
-    <div class="tray-done" ref={root} onPointerDown={(e) => { pressed = e.target as Element; }} onKeyDown={(e) => { pressed = e.target as Element; }}>
+    <div class="tray-done" ref={root}>
       <Results open={props.open} onToggle={() => props.onToggle()} line={line()} of={entry()} listed={list().length > 0}
         rows={<For each={keys()}>{(key) => {
           const row = createMemo<Row>((had) => list().find((r) => r.key === key) ?? had!);

@@ -35,7 +35,9 @@
 /* The AI chat widget (screens/ai_chat_widget.tsx): the conversation scrolls
    over its box, which stays in view. */
 .widget-body.ai-chat { display: flex; flex-direction: column; overflow: hidden; }
-.ai-chat:focus { outline: none; }
+/* On touch and e-ink the box itself keeps the focus once it has been answered
+   in, and a keyboard there needs to show where it is. */
+@media not (pointer: coarse) { :root:not([data-eink="on"]) :is(.ai-chat, .tray-log):focus { outline: none; } }
 .ai-chat > .ai-thread { flex: 1 1 auto; min-height: 0; margin: 0 -12px; padding: 0 12px 8px; overflow: hidden auto; display: flex; flex-direction: column; }
 /* A short conversation starts at the box. An auto margin, as justify-content
    would put the start of a long one out of reach. */
