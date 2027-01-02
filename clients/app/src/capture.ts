@@ -233,7 +233,8 @@ const idsOn = (list: ToRunList) => new Set([...list.asked, ...[...list.waiting, 
 export const uuidOf = (message: Pick<CaptureMessage, "id">) => message.id.replace(/^c-/, "");
 
 // Starts the workflow `id` as the run `runId`, once however often it is sent,
-// and answers the workflow that run is of. Null when the workspace changed.
+// and answers that run and the workflow it is of. The run is a newer entry's when
+// that took this one's place. Null when the workspace changed.
 export async function startAsked(store: Store, id: string, runId: string) {
   const generation = store.generation;
   const { startRunOnce } = await import("./device_workflows");
@@ -245,9 +246,9 @@ export async function startAsked(store: Store, id: string, runId: string) {
   if (store.stale(generation)) return null;
   // A window that read the message first may have started another one.
   const started = workflows.find((w) => w.id === workflow_id) ?? workflow;
-  void import("./needs").then((m) => m.dropToStart(runId));
+  void import("./needs").then((m) => m.dropToStart(run_id));
   void import("./background_notices").then((m) => m.noticeWhenDone(store, started, run_id));
-  return started;
+  return { id: started.id, name: started.name, runId: run_id };
 }
 
 function toRunItem({ id, sent, text, links, shared, quick }: CaptureMessage, { pageId, anchor }: EntryPlace): ToRun {
@@ -702,7 +703,7 @@ export class CaptureChat {
     for (const m of [...this.live.values()]) if (waitsForServer(m) && !m.retrying) void this.retry(m.id);
     this.runWaiting();
     void this.restoreToStart();
-    void this.refreshQueued();
+    void this.refreshAsked();
     if (this.entriesWait) void this.restoreEntries();
     if (this.replies.some((d) => d.back.some((b) => !b.asked))) void import("./unsent_replies").then((m) => m.askAgain(this.store)).catch(() => {});
     void this.readSaved().catch(() => {});
@@ -1869,23 +1870,28 @@ export class CaptureChat {
 
   // Shows what the server says became of the workflow an entry asked for.
   private showAsked(message: CaptureMessage, asked: Pick<WorkflowBlock, "id" | "name">, { workflow, workflow_run_id }: TakenEntry) {
+    if (workflow === "asks") this.waitsThere.set(message.id, workflow_run_id);
     if (workflow !== "answered") return this.offer(message, asked, workflow_run_id, workflow === "started" || workflow === "queued" ? workflow : "ask");
     delete message.workflow;
     this.update(message);
   }
 
   // The server or another device starts what "Waiting to start" stands for, or
-  // it runs out of time and waits for Run.
-  private async refreshQueued() {
+  // it runs out of time and waits for Run. Of the entries that wait for Run the
+  // server keeps the newest, and another device can answer it.
+  private async refreshAsked() {
     const generation = this.store.generation;
     for (const message of [...this.live.values()]) {
       const asked = message.workflow;
-      if (asked?.state !== "queued") continue;
+      const waits = asked?.state === "ask" && this.waitsThere.get(message.id) === asked.runId;
+      if (!asked || !(waits || asked.state === "queued")) continue;
       const kept = await this.store.api.takeJournalEntry(uuidOf(message)).catch(() => null);
       if (!kept || this.store.stale(generation)) return;
-      if (message.workflow === asked && kept.workflow !== "queued") this.showAsked(message, asked, kept);
+      if (message.workflow === asked && kept.workflow !== (waits ? "asks" : "queued")) this.showAsked(message, asked, kept);
     }
   }
+  // The run that Run starts for each message whose workflow waits at the server.
+  private waitsThere = new Map<string, string>();
 
   // Shows the workflow a message asked for, by itself when the message has no
   // entry to show it at.
@@ -2365,8 +2371,9 @@ export class CaptureChat {
     try {
       const started = await startAsked(store, asked.id, asked.runId);
       if (!started) return;
-      put({ id: started.id, name: started.name, state: "started" });
-      const { runId } = asked;
+      const { runId } = started;
+      if (runId !== asked.runId) this.workflowAnswered(runId, true);
+      put({ ...started, state: "started" });
       void this.changeToStart(message.id, (item) => (item?.leftOut ? item : { id: message.id, run: runId, runId, day: this.today, started: started.id }));
     } catch (e) {
       if (store.stale(generation)) return;

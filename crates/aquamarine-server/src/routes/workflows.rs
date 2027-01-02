@@ -2489,7 +2489,8 @@ pub(crate) async fn delete_of_agent(
 /// answers `{ run_id, workflow_id, repeated: true }` with the first one's
 /// workflow, whichever workflow it names itself. A device whose first answer
 /// was lost sends the same `driver` and is given that answer again, until the
-/// run has made a tool call.
+/// run has made a tool call. The id of a journal entry that a newer one took the
+/// place of starts the newer one's run, or answers it as a repeat.
 async fn run_now(
     ctx: Ctx<WorkflowCallsController>,
     State(state): State<AppState>,
@@ -2527,10 +2528,17 @@ async fn run_now(
             "A run its device drives is sent no notes".to_string(),
         ]));
     }
-    let run_id = client_ids::requested(&params)?;
+    let mut run_id = client_ids::requested(&params)?;
     let mut tx = state.pool.begin().await?;
     // Before every other check: a repeat would otherwise be told that the
     // workflow is already running, or that it asks too often.
+    if let (Some(entry), Ok(workflow)) = (run_id, Uuid::parse_str(&id))
+        && !client_ids::made(&mut tx, "ai_runs", ctx.account.id, entry).await?
+    {
+        let owner = (ctx.account.id, ctx.user.id);
+        let newer = journal_runs::newer(&mut tx, owner, entry, workflow).await?;
+        run_id = newer.or(run_id);
+    }
     if let Some(run) = run_id {
         let driver = driven.as_ref().and_then(|d| d.driver.as_deref());
         match started_before(&mut tx, ctx.account.id, ctx.user.id, run, driver).await? {
