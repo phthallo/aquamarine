@@ -868,6 +868,7 @@ pub(super) async fn run(
             "The step could not be run: {message}."
         ))));
     }
+    agent::keep_zone(&mut conn, &ws, false, &tool, &mut args).await?;
     if step.filled {
         toolbox::whole_days(&tool, &mut args, ws.zone);
         if let Some(refused) = clock_words::refused(&mut conn, &ws, user, &tool, &args).await? {
