@@ -52,10 +52,11 @@ export function searchKey(e: KeyboardEvent, find: () => HTMLInputElement | undef
 const rowsIn = (scope: HTMLElement) =>
   [...scope.querySelectorAll<HTMLElement>(ROW)].filter((r) => !r.closest("[hidden], [inert]") && !r.hasAttribute("data-settling") && (r.checkVisibility?.() ?? r.isConnected));
 
-// The pane the keyboard is in: the one holding focus, else `fallback`.
+// The pane the keyboard is in: the one holding focus, also on its bar, else
+// `fallback`.
 export function activePane(fallback: HTMLElement) {
-  const at = document.activeElement;
-  return (at instanceof HTMLElement && at.closest<HTMLElement>(".main, .widget-body")) || fallback;
+  const at = document.activeElement, pane = ".main, .widget-body";
+  return at?.closest<HTMLElement>(pane) ?? at?.closest(".leaf")?.querySelector<HTMLElement>(`.leaf-body :is(${pane})`) ?? fallback;
 }
 
 // Up and Down (or the member's keys, K and J at first) move between rows,
