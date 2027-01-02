@@ -163,7 +163,7 @@ export function createSpeech(box: SpeechBox) {
 
   function begin() {
     const way = ways()[0]
-    if (!way) return
+    if (!way || !box.account()) return
     said = { from: 0, text: "" }
     setWhy()
     if (!way.service) return void beginOnDevice()
