@@ -1327,6 +1327,12 @@ mod tests {
             ("wait for friday", friday),
             ("what to finish by friday", friday),
             ("cakes for friday party", friday),
+            ("course starting friday", friday),
+            (
+                "water plants every other day starting 12 jan",
+                date(2027, 1, 12),
+            ),
+            ("water plants every 3 days starting fri", friday),
         ];
         for (line, due) in cases {
             let r = parsed(line);
