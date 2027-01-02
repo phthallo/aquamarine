@@ -36,7 +36,7 @@ RUN from="$MODEL_PAGE/resolve/$MODEL_REVISION" && \
     { grep -qx 'license: mit' README.md || { echo "the model's page no longer says MIT" >&2; exit 1; }; }
 COPY docker/meaning-model-licence.txt LICENSE
 
-FROM docker.io/library/rust:1.95.0-slim-trixie@sha256:e14e87345b4d5964ddcc3491d27ee046a0f23820f340c3c1e24da6880141f7c0 AS build
+FROM docker.io/library/rust:1.101.0-slim-trixie@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97 AS build
 WORKDIR /src
 COPY rust-toolchain.toml ./
 RUN rustup toolchain install
