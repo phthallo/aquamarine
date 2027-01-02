@@ -4,7 +4,7 @@ import { wasmLoaded, wasmReady } from "../wasm";
 import { mergeLines } from "../text_merge";
 import { holdsEdit, mergeKeepingBoth, mergeWords } from "../word_merge";
 import { withEntriesOf } from "../journal";
-import { CONFLICT_COPY, relink, type Sealable, KEY_WAIT, KEY_LOST, DROPPED, DROPPED_KEPT, type Entry, type ExtensionRecordWrite, type NotesEdit, ExtensionNotReady, isLocal, isCreate, madeIds, names, sameRecord, editsRecord, DELETES, RETRY_FIRST, RETRY_MOST, DRAFTS, withAddedLines, splitEntry, ORIGINAL_GONE, withSkip } from "./shared";
+import { CONFLICT_COPY, relink, type Sealable, KEY_WAIT, KEY_LOST, DROPPED, DROPPED_KEPT, type Entry, type ExtensionRecordWrite, type NotesEdit, ExtensionNotReady, isLocal, isCreate, madeIds, names, sameRecord, editsRecord, DELETES, RETRY_FIRST, RETRY_MOST, DRAFTS, withAddedLines, capturedIds, splitEntry, ORIGINAL_GONE, withSkip } from "./shared";
 import { StoreSync } from "./sync";
 import type { Store } from "../store";
 import { timeEdits } from "../task_times";
@@ -264,6 +264,11 @@ export abstract class StoreOutbox extends StoreSync {
       if ((isCreate(entry) || entry.kind === "page.favorite") && !again) {
         entry.tried = true;
         this.snapshot();
+      }
+      // Its tasks can come from the server before its answer does, so what reads them waits for this.
+      if (entry.kind === "capture") {
+        const capturing = this.capturing = capturedIds(entry.uid, madeIds(entry).length).then((ids) => { this.captured.set(entry.uid, ids); }, () => {})
+          .then(() => { if (this.capturing === capturing) this.capturing = null; });
       }
       try {
         this._sending = entry;
@@ -743,10 +748,15 @@ export abstract class StoreOutbox extends StoreSync {
 
   // The id here of the record that the server has as `id`, while the answer to
   // its create is still out.
-  private unansweredId(id: string) {
-    const create = this.outbox.find((e): e is TaskCreate => e.kind === "task.create" && e.uid === id && e.id !== id);
-    return create?.id;
+  protected unansweredId(id: string) {
+    for (const e of this.outbox) {
+      if (!isCreate(e)) continue;
+      const at = e.kind === "capture" ? this.captured.get(e.uid)?.indexOf(id) ?? -1 : e.uid === id && e.id !== id ? 0 : -1;
+      if (at >= 0) return madeIds(e)[at];
+    }
   }
+  // The ids that the server gives the tasks of each capture sent, by its uid.
+  private captured = new Map<string, string[]>();
 
   // Forgets a deleted task as a subtask, and as a parent.
   protected dropSubtask(id: string) {
