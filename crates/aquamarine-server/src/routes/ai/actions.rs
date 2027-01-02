@@ -2023,7 +2023,7 @@ async fn result_of(
 /// other services follow one by one after the transaction, as nothing uses
 /// what they make. Answers each id's result in the order the ids were sent.
 /// A subtask stays with a task of the set whose undo is refused: the set is
-/// then decided anew with the subtask's undo refused as well.
+/// then decided anew with the subtask's undo refused as well, for the same reason.
 async fn together(
     ctx: &Ctx<ActionsController>,
     state: &AppState,
@@ -2089,9 +2089,9 @@ async fn together_once(
     ids: &[String],
     decision: &str,
     step: impl Fn(&str) -> Step,
-    kept: &[Uuid],
+    kept: &[(Uuid, Value)],
     last: bool,
-) -> Result<Result<DecidedSet, Vec<Uuid>>, ApiError> {
+) -> Result<Result<DecidedSet, Vec<(Uuid, Value)>>, ApiError> {
     let mut named: Vec<Uuid> = Vec::new();
     for id in ids {
         if let Ok(id) = Uuid::parse_str(id)
@@ -2160,8 +2160,7 @@ async fn together_once(
             ));
             continue;
         }
-        if kept.contains(&id) {
-            let error = crate::routes::tasks::EDITED_SINCE;
+        if let Some((_, error)) = kept.iter().find(|(kept, _)| *kept == id) {
             let body = action.json(ctx.zone);
             answers.push((
                 id,
@@ -2231,15 +2230,17 @@ async fn together_once(
         };
         answers.push((id, answer));
     }
-    let undone = |id: &Uuid| {
-        answers
-            .iter()
-            .any(|(found, answer)| found == id && answer["status"] == 200)
+    // Why the undo of a change of the set was refused.
+    let refused = |id: &Uuid| {
+        let answer = answers.iter().find(|(found, _)| found == id);
+        answer.filter(|(_, answer)| answer["status"] != 200)
     };
-    let stay: Vec<Uuid> = under
+    let stay: Vec<(Uuid, Value)> = under
         .iter()
-        .filter(|(sub, task)| undone(sub) && !undone(task))
-        .map(|(sub, _)| *sub)
+        .filter(|(sub, _)| refused(sub).is_none())
+        .filter_map(|(sub, task)| Some((sub, task, &refused(task)?.1["error"])))
+        // The task too, which is refused for its subtask the next time.
+        .flat_map(|(sub, task, why)| [(*sub, why.clone()), (*task, why.clone())])
         .collect();
     if !stay.is_empty() {
         tx.rollback().await?;

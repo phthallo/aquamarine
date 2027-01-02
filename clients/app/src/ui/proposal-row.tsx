@@ -74,12 +74,12 @@ export function undoably<T>(store: Store, actions: AiAction[], accept: () => Pro
     try {
       if (left.length) await undo(left)
     } catch (e) {
-      if (e instanceof Refused) forget()
+      if (e instanceof Refused && !applied().length) forget()
       throw e
     }
     forget()
     return left.length && here() ? partly(left.map((a) => store.ai.latest(a)), namesOf(left)) : NOTHING
-  }, undefined, { dropped: forget, stale: () => !listed || (ended && !applied().length) })
+  }, undefined, { dropped: forget, again: () => applied().length > 0, stale: () => !listed || (ended && !applied().length) })
   // A tab the person may not see comes or changes, so a notice says so.
   if (own.some(makesView)) void running.then(() => {
     const done = applied()
