@@ -123,10 +123,7 @@ fn tasks_from_action_items(env: &Env) -> Outcome {
     let undo = || ws.post(&format!("/ai/actions/{action}/undo"), json!({}));
     let room = aquamarine_contract::id_of(&created[0])?;
     let mine = ws.create("/tasks", json!({ "title": "Mine", "parent_id": room }))?;
-    undo()?.refused(
-        409,
-        "This was edited after the change, so undo would lose that edit.",
-    )?;
+    undo()?.refused(409, &super::ai::holds_subtask("Mine"))?;
     ws.delete(&format!("/tasks/{mine}"))?.status(204)?;
     undo()?.status(200)?;
     let left: i64 = env.scalar(
