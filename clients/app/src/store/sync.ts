@@ -187,6 +187,7 @@ export abstract class StoreSync extends StoreSession {
     this.syncing = true;
     // The lists below don't say that a task was deleted.
     this.parentThere.clear();
+    this.unanswered.clear();
     this.error = null;
     let cursorRead!: () => void;
     this.cursorRead = new Promise((resolve) => { cursorRead = resolve; });
@@ -393,6 +394,7 @@ export abstract class StoreSync extends StoreSession {
       if (!this.cursor) return this.refresh();
     }
     this.syncing = true;
+    this.unanswered.clear();
     const seen = this._changes;
     const wasDown = !!this.error || this.offline;
     let quiet = false;
