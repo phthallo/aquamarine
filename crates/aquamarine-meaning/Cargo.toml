@@ -17,4 +17,4 @@ sha2 = "0.10.9"
 # fancy-regex instead of the default onig, a C library.
 tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-regex"] }
 tokio = { version = "1.54.1", features = ["macros", "net", "rt", "signal", "sync"] }
-tract-onnx = "0.22.7"
+tract-onnx = "0.23.12"
