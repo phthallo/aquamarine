@@ -24,7 +24,7 @@ export function setTitle(store: Store, actions: AiAction[]): string {
     return `${check} to ${page ? noteTitle(page) : "a note"}`;
   }
   const kinds = kindsOf(actions);
-  if (kinds.some((k) => k.verb !== "Add")) return kindSummary(actions, false, ", ");
+  if (kinds.some((k) => k.verb !== "Add")) return kindSummary(actions);
   const parts = kinds.map((k) => `${k.n} ${k.n === 1 ? k.noun : k.many}`);
   const last = parts.pop();
   return `Add ${parts.length ? `${parts.join(", ")} and ` : ""}${last}`;

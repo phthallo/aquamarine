@@ -369,7 +369,7 @@ function Waiting(props: NeedsProps) {
     const undoable = made.filter((a) => a.undoable);
     const asked = askedLine(made[0]);
     const title = setTitle(props.store, made);
-    const text = asked ? `${made[0].tool === "facts_end" ? "Not any more:" : "Removed"} ${asked}` : title === kindSummary(made, false, ", ") ? kindSummary(made, true, ", ") : acceptedText(title);
+    const text = asked ? `${made[0].tool === "facts_end" ? "Not any more:" : "Removed"} ${asked}` : title === kindSummary(made) ? kindSummary(made, true) : acceptedText(title);
     const left = () => undoable.filter((a) => props.store.ai.latest(a).status === "applied");
     settle();
     say({ of: cardKey.changes(actions), text, ...(undoable.length && { undo: () => bulk(`${key}:undo`, left(), "undo"), gone: () => (store(), !left().length) }) });

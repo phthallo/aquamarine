@@ -2435,7 +2435,7 @@ describe("the changes of a client over its limit", () => {
       over(7, "events_delete", { summary: "Delete event “Swap”" }),
       over(8, "books_forget", { summary: "Books: forget “Dune”" })
     ]);
-    expect(title()).toBe("Claude wants to make 8 more changes: complete 5 tasks, publish a note, delete an event and forget a book");
+    expect(title()).toBe("Claude wants to make 8 more changes: complete 5 tasks, publish 1 note, delete 1 event, forget 1 book");
     expect(boxes().map((b) => b.getAttribute("aria-label")).slice(3)).toEqual(["Include Publish note “Plan”", "Include Delete event “Swap”", "Include Forget book “Dune”"]);
     buttonIn(card(), "Show 2 more").click();
     expect(boxes()).toHaveLength(8);

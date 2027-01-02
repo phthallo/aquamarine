@@ -101,7 +101,7 @@ function Needs(props: { cards: Card[] }) {
     setOpen(rest.actions.length ? rest : next[Math.min(i, next.length - 1)]);
     setCards(next);
     setLine({
-      text: verb === "apply" ? (list.length > 1 ? kindSummary(list, true, ", ") : past(said)) : `Dismissed: ${list.length > 1 ? said : waitingWords(STORE, list[0]!).name}`,
+      text: verb === "apply" ? (list.length > 1 ? kindSummary(list, true) : past(said)) : `Dismissed: ${list.length > 1 ? said : waitingWords(STORE, list[0]!).name}`,
       undo: () => { accepted = before.accepted; setOpen(before.open); setCards(before.cards); setLine(null); focus(".accept"); }
     });
     if (focused) focus(next.length ? ".accept" : ".needs-done button");
