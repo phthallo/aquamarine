@@ -1,0 +1,340 @@
+## single 0 off {"event":25,"task":15} {"event":25,"task":15} on {"event":25,"task":15} {"event":25,"task":15}
+## detail 38 off {"event":25,"task":15} {"event":25,"task":15} on {"event":24,"task":14,"journal":2} {"event":24,"task":14,"journal":2}
+"dentist tuesday 9am. Need to fast for 12 hours before" 
+     event » dentist. Need to fast before | 2026-11-10T09:00
+   → event » dentist | 2026-11-10T09:00 | N: Need to fast for 12 hours before
+"lunch with Sam friday 1pm. We need to talk about the trip" 
+     event » lunch with Sam. We need to talk about the trip | 2026-11-06T13:00
+   → event » lunch with Sam | 2026-11-06T13:00 | N: We need to talk about the trip
+"drinks friday 6pm. We'll go to the pub after" 
+     event » drinks. We'll go to the pub after | 2026-11-06T18:00
+   → event » drinks | 2026-11-06T18:00 | N: We'll go to the pub after
+"haircut saturday 2pm. Tina is doing it this time." 
+     event » haircut. Tina is doing it this time. | 2026-11-07T14:00
+   → event » haircut | 2026-11-07T14:00 | N: Tina is doing it this time.
+"call mum friday. I need to tell her about the baby" 
+     task » call mum. I need to tell her about the baby | 2026-11-06
+   → task » call mum | 2026-11-06 | N: I need to tell her about the baby
+"pick up parcel tomorrow. I will need ID" 
+     task » pick up parcel. I will need ID | 2026-11-04
+   → task » pick up parcel | 2026-11-04 | N: I will need ID
+"dinner with jo saturday 7pm. Bring wine" 
+     event » dinner with jo. Bring wine | 2026-11-07T19:00
+   → event » dinner with jo | 2026-11-07T19:00 | N: Bring wine
+"meeting with Dr. Patel thursday 11am. Bring the scans" 
+     event » meeting with Dr. Patel. Bring the scans | 2026-11-05T11:00
+   → event » meeting with Dr. Patel | 2026-11-05T11:00 | N: Bring the scans
+"dentist tuesday 3.30pm. Ask about the crown" 
+     event » dentist. Ask about the crown | 2026-11-10T15:30
+   → event » dentist | 2026-11-10T15:30 | N: Ask about the crown
+"flight to Oslo 12 dec 6:30am. Terminal 2" 
+     event » flight to Oslo. Terminal 2 | 2026-12-12T06:30
+   → event » flight to Oslo | 2026-12-12T06:30 | N: Terminal 2
+"pay rent friday. It went up this month" 
+     task » pay rent. It went up this month | 2026-11-06
+   → task » pay rent | 2026-11-06 | N: It went up this month
+"email Sam monday. He wanted the numbers" 
+     task » email Sam. He wanted the numbers | 2026-11-09
+   → task » email Sam | 2026-11-09 | N: He wanted the numbers
+"party saturday. It starts late" 
+     event » party. It starts late | 2026-11-07T00:00
+   → event » party | 2026-11-07T00:00 | N: It starts late
+"team meeting monday 10am. Agenda is in the doc" 
+     event » team meeting. Agenda is in the doc | 2026-11-09T10:00
+   → event » team meeting | 2026-11-09T10:00 | N: Agenda is in the doc
+"yoga wednesday 6pm. Mat is in the car" 
+     task » yoga. Mat is in the car | 2026-11-04T18:00  [AI journal]
+   → task » yoga | 2026-11-04T18:00 | N: Mat is in the car  [AI journal]
+"buy stamps tomorrow. The big ones" 
+     task » buy stamps. The big ones | 2026-11-04
+   → task » buy stamps | 2026-11-04 | N: The big ones
+"interview friday 5 p.m. Wear the blue shirt" 
+     event » interview.m. Wear the blue shirt | 2026-11-06T17:00
+   → event » interview.m | 2026-11-06T17:00 | N: Wear the blue shirt
+"coffee with Priya thursday 3pm. https://maps.example.com/x.y" 
+     event » coffee with Priya. https://maps.example.com/x.y | 2026-11-05T15:00
+   → event » coffee with Priya | 2026-11-05T15:00 | N: https://maps.example.com/x.y
+"call mum friday. thanks." 
+     task » call mum. thanks. | 2026-11-06
+   → task » call mum | 2026-11-06 | N: thanks.
+"lunch friday 1pm! So excited" 
+     event » lunch! So excited | 2026-11-06T13:00
+   → event » lunch | 2026-11-06T13:00 | N: So excited
+"concert friday 8pm. Doors open at 7pm" 
+     event » concert. Doors open at 7pm | 2026-11-06T20:00
+   → event » concert | 2026-11-06T20:00 | N: Doors open at 7pm
+"physics exam 12 dec. Room 4" 
+     event » physics exam. Room 4 | 2026-12-12T00:00
+   → event » physics exam | 2026-12-12T00:00 | N: Room 4
+"return library books saturday. Two are overdue" 
+     task » return library books. Two are overdue | 2026-11-07
+   → task » return library books | 2026-11-07 | N: Two are overdue
+"renew passport 14 dec. Photos are in the drawer" 
+     task » renew passport. Photos are in the drawer | 2026-12-14
+   → task » renew passport | 2026-12-14 | N: Photos are in the drawer
+"Need to see the dentist. Friday 3pm works" 
+     event » Need to see the dentist. works | 2026-11-06T15:00
+   → event » Need to see the dentist | 2026-11-06T15:00 | N: Friday 3pm works
+"dentist friday. 3pm at the new place" 
+     event » dentist. at the new place | 2026-11-06T15:00
+   → event » dentist | 2026-11-06T15:00 | N: 3pm at the new place
+"wash the car sunday. Use the good sponge #home" 
+     task » wash the car. Use the good sponge | 2026-11-08
+   → task » wash the car | 2026-11-08 | N: Use the good sponge #home
+"gym every tuesday 7am. Leg day" 
+     task » gym. Leg day | 2026-11-10T07:00
+   → task » gym | 2026-11-10T07:00 | N: Leg day
+"dinner at St. Kilda friday 7pm. Jo is driving" 
+     event » dinner at St. Kilda. Jo is driving | 2026-11-06T19:00  [AI journal]
+   → event » dinner at St. Kilda | 2026-11-06T19:00 | N: Jo is driving  [AI journal]
+"call the bank tomorrow 10am. They close early" 
+     task » call the bank. They close early | 2026-11-04T10:00
+   → task » call the bank | 2026-11-04T10:00 | N: They close early
+"Mum's birthday saturday. She wants a cake" 
+     event » Mum's birthday. She wants a cake | 2026-11-07T00:00
+   → event » Mum's birthday | 2026-11-07T00:00 | N: She wants a cake
+"haircut friday 2pm. 45 min" 
+     event » haircut. | 2026-11-06T14:00
+   → event » haircut | 2026-11-06T14:00 | N: 45 min
+"lunch friday 1pm... maybe at the new place" 
+     event » lunch... maybe at the new place | 2026-11-06T13:00
+   → event » lunch | 2026-11-06T13:00 | N: maybe at the new place
+"book dentist friday. Ask for a morning slot" 
+     event » book dentist. Ask for a morning slot | 2026-11-06T00:00
+   → event » book dentist | 2026-11-06T00:00 | N: Ask for a morning slot
+"approx. 2pm friday dentist. Bring the form" 
+     event » approx. dentist. Bring the form | 2026-11-06T14:00
+   → event » approx. dentist | 2026-11-06T14:00 | N: Bring the form
+"dr. Lee tues 3pm. Fasting" 
+     task » dr. Lee. Fasting | 2026-11-10T15:00
+   → task » dr. Lee | 2026-11-10T15:00 | N: Fasting
+"- [ ] call mum friday. Tell her about the baby" 
+     task » call mum. Tell her about the baby | 2026-11-06
+   → task » call mum | 2026-11-06 | N: Tell her about the baby
+"Long week. Dinner with jo friday 7pm. Bring wine" 
+     event » Long week. Dinner with jo. Bring wine | 2026-11-06T19:00
+   → event » Dinner with jo | 2026-11-06T19:00 | N: Long week. Bring wine
+## deadline 42 off {"event":46,"task":3,"journal":1} {"task":45,"event":4,"journal":1} on {"event":46,"task":3,"journal":1} {"task":45,"event":4,"journal":1}
+"meeting notes by friday" 
+     event » meeting notes | 2026-11-06T00:00
+   → task » meeting notes | 2026-11-06
+"slides for the meeting by wed" 
+     event » slides for the meeting | 2026-11-04T00:00
+   → task » slides for the meeting | 2026-11-04
+"order party food by tomorrow" 
+     event » order party food | 2026-11-04T00:00
+   → task » order party food | 2026-11-04
+"print stage meeting: need to order the lanyards by wednesday" 
+     event » print stage meeting: need to order the lanyards | 2026-11-04T00:00
+   → task » print stage meeting: need to order the lanyards | 2026-11-04
+"meeting notes by wendesday" 
+     event » meeting notes | 2026-11-04T00:00
+   → task » meeting notes | 2026-11-04
+"meeting notes before friday" 
+     event » meeting notes before friday | 2026-11-06T00:00
+   → task » meeting notes before friday | 2026-11-06
+"slides for the meeting before wed" 
+     event » slides for the meeting before wed | 2026-11-04T00:00
+   → task » slides for the meeting before wed | 2026-11-04
+"finish the slides for the conference by thursday" 
+     event » finish the slides for the conference | 2026-11-05T00:00
+   → task » finish the slides for the conference | 2026-11-05
+"send meeting agenda by friday to Sam" 
+     event » send meeting agenda to Sam | 2026-11-06T00:00
+   → task » send meeting agenda to Sam | 2026-11-06
+"buy birthday present by saturday" 
+     event » buy birthday present | 2026-11-07T00:00
+   → task » buy birthday present | 2026-11-07
+"book the wedding hotel by 10 jan" 
+     event » book the wedding hotel | 2027-01-10T00:00
+   → task » book the wedding hotel | 2027-01-10
+"birthday card for Jo by friday" 
+     event » birthday card for Jo | 2026-11-06T00:00
+   → task » birthday card for Jo | 2026-11-06
+"party invites by monday" 
+     event » party invites | 2026-11-09T00:00
+   → task » party invites | 2026-11-09
+"class handouts by tomorrow" 
+     event » class handouts | 2026-11-04T00:00
+   → task » class handouts | 2026-11-04
+"lecture notes by sunday" 
+     event » lecture notes | 2026-11-08T00:00
+   → task » lecture notes | 2026-11-08
+"interview questions by thursday" 
+     event » interview questions | 2026-11-05T00:00
+   → task » interview questions | 2026-11-05
+"concert tickets by friday" 
+     event » concert tickets | 2026-11-06T00:00
+   → task » concert tickets | 2026-11-06
+"send lunch order by friday" 
+     event » send lunch order | 2026-11-06T00:00
+   → task » send lunch order | 2026-11-06
+"by friday: meeting notes" 
+     event » meeting notes | 2026-11-06T00:00
+   → task » meeting notes | 2026-11-06
+"by friday finish the meeting notes" 
+     event » finish the meeting notes | 2026-11-06T00:00
+   → task » finish the meeting notes | 2026-11-06
+"meeting minutes due friday" 
+     event » meeting minutes | 2026-11-06T00:00
+   → task » meeting minutes | 2026-11-06
+"meeting notes due by friday" 
+     event » meeting notes | 2026-11-06T00:00
+   → task » meeting notes | 2026-11-06
+"rsvp by friday for the wedding" 
+     event » rsvp for the wedding | 2026-11-06T00:00
+   → task » rsvp for the wedding | 2026-11-06
+"reply by friday about dinner" 
+     event » reply about dinner | 2026-11-06T00:00
+   → task » reply about dinner | 2026-11-06
+"pay by friday for the party" 
+     event » pay for the party | 2026-11-06T00:00
+   → task » pay for the party | 2026-11-06
+"conference abstract by 15 jan" 
+     event » conference abstract | 2027-01-15T00:00
+   → task » conference abstract | 2027-01-15
+"game rules by sat" 
+     event » game rules | 2026-11-07T00:00
+   → task » game rules | 2026-11-07
+"submit the workshop form by friday 5pm" 
+     event » submit the workshop form | 2026-11-06T17:00
+   → task » submit the workshop form | 2026-11-06T17:00
+"meeting notes by friday 5pm" 
+     event » meeting notes | 2026-11-06T17:00
+   → task » meeting notes | 2026-11-06T17:00
+"flight check-in by tomorrow" 
+     event » flight check-in | 2026-11-04T00:00
+   → task » flight check-in | 2026-11-04
+"dentist form by monday #health" 
+     event » dentist form | 2026-11-09T00:00
+   → task » dentist form | 2026-11-09
+"exam revision by sunday !!" 
+     event » exam revision | 2026-11-08T00:00
+   → task » exam revision | 2026-11-08
+"meeting notes by friday. Sam needs them" 
+     event » meeting notes. Sam needs them | 2026-11-06T00:00
+   → task » meeting notes | 2026-11-06 | N: Sam needs them
+"order party food by tomorrow. The vegan one too" 
+     event » order party food. The vegan one too | 2026-11-04T00:00
+   → task » order party food | 2026-11-04 | N: The vegan one too
+"slides for the meeting by wed. Use the new template" 
+     event » slides for the meeting. Use the new template | 2026-11-04T00:00
+   → task » slides for the meeting | 2026-11-04 | N: Use the new template
+"get the meeting room booked by friday" 
+     event » get the meeting room booked | 2026-11-06T00:00
+   → task » get the meeting room booked | 2026-11-06
+"meeting notes by friday for Sam" 
+     event » meeting notes for Sam | 2026-11-06T00:00
+   → task » meeting notes for Sam | 2026-11-06
+"draft for the seminar by tuesday 9am" 
+     event » draft for the seminar | 2026-11-10T09:00
+   → task » draft for the seminar | 2026-11-10T09:00
+"coffee beans by friday" 
+     event » coffee beans | 2026-11-06T00:00
+   → task » coffee beans | 2026-11-06
+"need the party list by friday" 
+     event » need the party list | 2026-11-06T00:00
+   → task » need the party list | 2026-11-06
+"Jo needs the lunch list by wednesday" 
+     event » Jo needs the lunch list | 2026-11-04T00:00
+   → task » Jo needs the lunch list | 2026-11-04
+"catch-up notes by frday" 
+     event » catch-up notes | 2026-11-06T00:00
+   → task » catch-up notes | 2026-11-06
+## several 24 off {"event":15,"task":9} {"task":14,"event":10} on {"event":6,"journal":10,"task":8} {"journal":11,"task":11,"event":2}
+"print stage meeting: need to order the lanyards by wednesday. Tomas said he will book the van. maybe we could repaint the sign one day, not sure" 
+     event » print stage meeting: need to order the lanyards. Tomas said he will book the van. maybe we could repaint the sign one day, not sure | 2026-11-04T00:00
+   → task » print stage meeting: need to order the lanyards | 2026-11-04 | N: Tomas said he will book the van. maybe we could repaint the sign one day, not sure  [AI journal]
+"dentist fri 3pm. need milk" 
+     event » dentist. need milk | 2026-11-06T15:00  [AI journal]
+   → event » dentist | 2026-11-06T15:00 | N: need milk  [AI journal]
+"call mum friday. dinner with jo saturday 7pm" 
+     event » call mum. dinner with jo | 2026-11-06T19:00
+   → task » call mum | 2026-11-06 | N: dinner with jo saturday 7pm
+"lunch with sam friday 1pm. pay rent monday" 
+     event » lunch with sam. pay rent monday | 2026-11-06T13:00  [AI journal]
+   → event » lunch with sam | 2026-11-06T13:00 | N: pay rent monday  [AI journal]
+"buy milk. dinner with jo friday 7pm" 
+     event » buy milk. dinner with jo | 2026-11-06T19:00
+   → event » dinner with jo | 2026-11-06T19:00 | N: buy milk.
+"pay rent friday. Call the plumber. Order the cake" 
+     task » pay rent. Call the plumber. Order the cake | 2026-11-06
+   → task » pay rent | 2026-11-06 | N: Call the plumber. Order the cake
+"team meeting monday 10am. Tomas owes me the forms. the car needs a wash" 
+     event » team meeting. Tomas owes me the forms. the car needs a wash | 2026-11-09T10:00  [AI journal]
+   → event » team meeting | 2026-11-09T10:00 | N: Tomas owes me the forms. the car needs a wash  [AI journal]
+"order lanyards by wednesday. book the van for friday. repaint the sign" 
+     task » order lanyards. book the van for friday. repaint the sign | 2026-11-04
+   → task » order lanyards | 2026-11-04 | N: book the van for friday. repaint the sign
+"essay friday. quiz monday" 
+     task » essay. quiz monday | 2026-11-06
+   → task » essay | 2026-11-06 | N: quiz monday
+"essay friday, quiz monday. also call mum" 
+     task » essay, quiz monday. also call mum | 2026-11-06
+   → task » essay, quiz monday | 2026-11-06 | N: also call mum
+"drinks friday 6pm. email the landlord. buy stamps" 
+     event » drinks. email the landlord. buy stamps | 2026-11-06T18:00  [AI journal]
+   → event » drinks | 2026-11-06T18:00 | N: email the landlord. buy stamps  [AI journal]
+"haircut saturday 2pm. then gym at 5pm" 
+     event » haircut. then gym at 5pm | 2026-11-07T14:00
+   → event » haircut | 2026-11-07T14:00 | N: then gym at 5pm
+"party planning: cake by friday. balloons by saturday" 
+     event » party planning: cake. balloons by saturday | 2026-11-06T00:00
+   → task » party planning: cake | 2026-11-06 | N: balloons by saturday
+"send the invoice monday. Ask Jo about the van. Maybe paint the fence" 
+     task » send the invoice. Ask Jo about the van. Maybe paint the fence | 2026-11-09
+   → task » send the invoice | 2026-11-09 | N: Ask Jo about the van. Maybe paint the fence
+"meeting notes by friday. call mum" 
+     event » meeting notes. call mum | 2026-11-06T00:00  [AI journal]
+   → task » meeting notes | 2026-11-06 | N: call mum  [AI journal]
+"dinner friday 7pm! pick up the suit" 
+     event » dinner! pick up the suit | 2026-11-06T19:00  [AI journal]
+   → event » dinner | 2026-11-06T19:00 | N: pick up the suit  [AI journal]
+"did sam reply? chase friday" 
+     task » did sam reply? chase | 2026-11-06
+   → task » did sam reply? | 2026-11-06 | N: chase friday
+"Sam is moving out. Order boxes by friday. Meeting with the agent monday 10am" 
+     event » Sam is moving out. Order boxes. Meeting with the agent | 2026-11-06T10:00
+   → task » Order boxes | 2026-11-06 | N: Sam is moving out. Meeting with the agent monday 10am
+"workshop saturday 10am. we still need chairs. Priya has the key" 
+     event » workshop. we still need chairs. Priya has the key | 2026-11-07T10:00  [AI journal]
+   → event » workshop | 2026-11-07T10:00 | N: we still need chairs. Priya has the key  [AI journal]
+"water the plants tomorrow. clean the kitchen. fold the laundry" 
+     task » water the plants. clean the kitchen. fold the laundry | 2026-11-04
+   → task » water the plants | 2026-11-04 | N: clean the kitchen. fold the laundry
+"@home fix tap friday. call gran" 
+     task » @home fix tap friday. call gran | 2026-11-06
+   → task » @home fix tap friday | 2026-11-06 | N: call gran
+"physio thursday 4pm. cancel the gym. buy tape" 
+     task » physio. cancel the gym. buy tape | 2026-11-05T16:00  [AI journal]
+   → task » physio | 2026-11-05T16:00 | N: cancel the gym. buy tape  [AI journal]
+"exam monday 9am. study sunday" 
+     event » exam. study sunday | 2026-11-09T09:00  [AI journal]
+   → event » exam | 2026-11-09T09:00 | N: study sunday  [AI journal]
+"we should fix the gate. dentist tuesday 9am. the bins are full" 
+     event » we should fix the gate. dentist. the bins are full | 2026-11-10T09:00  [AI journal]
+   → event » dentist | 2026-11-10T09:00 | N: we should fix the gate. the bins are full  [AI journal]
+## lists 0 off {"journal":8,"task":2} {"journal":8,"task":2} on {"journal":8,"task":2} {"journal":8,"task":2}
+## typos 6 off {"event":9,"task":3} {"event":5,"task":7} on {"event":9,"task":3} {"event":5,"task":7}
+"meeting notes by thrusday" 
+     event » meeting notes | 2026-11-05T00:00
+   → task » meeting notes | 2026-11-05
+"order party food by tomorow" 
+     event » order party food | 2026-11-04T00:00
+   → task » order party food | 2026-11-04
+"haircut saterday 2pm. Tina is doing it" 
+     event » haircut. Tina is doing it | 2026-11-07T14:00
+   → event » haircut | 2026-11-07T14:00 | N: Tina is doing it
+"slides for the meting by wed" 
+     event » slides for the meting | 2026-11-04T00:00
+   → task » slides for the meting | 2026-11-04
+"apointment monday 9am. bring card" 
+     event » apointment. bring card | 2026-11-09T09:00
+   → event » apointment | 2026-11-09T09:00 | N: bring card
+"order the lunch by fridya" 
+     event » order the lunch | 2026-11-06T00:00
+   → task » order the lunch | 2026-11-06
+## journal 1 off {"journal":22,"task":1,"event":1} {"journal":22,"task":2} on {"journal":22,"task":1,"event":1} {"journal":22,"task":2}
+"The week was long and by friday I was tired of every meeting" 
+     event » The week was long and I was tired of every meeting | 2026-11-06T00:00
+   → task » The week was long and I was tired of every meeting | 2026-11-06

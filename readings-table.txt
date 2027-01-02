@@ -1,0 +1,207 @@
+# single
+dentist tuesday 9am
+lunch with Sam friday 1pm
+drinks friday 6pm
+haircut saturday 2pm
+call mum friday
+pick up parcel tomorrow
+team meeting monday 10am
+party saturday
+birthday dinner for Jo on saturday 7pm
+flight to Oslo 12 dec 6:30am
+pay rent friday
+buy stamps tomorrow
+coffee with Priya thursday 3.30pm
+yoga wednesday 6pm
+gym every tuesday 7am
+book dentist friday
+email Sam about the invoice monday
+dr. Lee tues 3pm
+approx. 2pm friday dentist
+dinner at St. Kilda friday 7pm
+meeting with Dr. Patel thursday 11am
+interview 5 p.m. friday
+parents evening thursday 6pm
+physics exam 12 dec
+wash the car sunday
+return library books saturday
+standup mon 9am
+lunch by 1pm friday
+get by friday without coffee
+concert friday 8pm https://example.com/a.b?c=d
+renew passport 14 dec
+water plants tomorrow
+call the bank tomorrow 10am
+movie night friday
+conference mon-fri
+drop by friday for coffee
+Sam will come by friday for dinner
+wedding 9 jan
+breakfast with the team 8am tomorrow
+send flowers to gran friday
+# detail
+dentist tuesday 9am. Need to fast for 12 hours before
+lunch with Sam friday 1pm. We need to talk about the trip
+drinks friday 6pm. We'll go to the pub after
+haircut saturday 2pm. Tina is doing it this time.
+call mum friday. I need to tell her about the baby
+pick up parcel tomorrow. I will need ID
+dinner with jo saturday 7pm. Bring wine
+meeting with Dr. Patel thursday 11am. Bring the scans
+dentist tuesday 3.30pm. Ask about the crown
+flight to Oslo 12 dec 6:30am. Terminal 2
+pay rent friday. It went up this month
+email Sam monday. He wanted the numbers
+party saturday. It starts late
+team meeting monday 10am. Agenda is in the doc
+yoga wednesday 6pm. Mat is in the car
+buy stamps tomorrow. The big ones
+interview friday 5 p.m. Wear the blue shirt
+coffee with Priya thursday 3pm. https://maps.example.com/x.y
+call mum friday. thanks.
+dinner friday 7pm 🎉
+call mum friday. 🎉
+lunch friday 1pm! So excited
+concert friday 8pm. Doors open at 7pm
+physics exam 12 dec. Room 4
+return library books saturday. Two are overdue
+renew passport 14 dec. Photos are in the drawer
+Need to see the dentist. Friday 3pm works
+dentist friday. 3pm at the new place
+wash the car sunday. Use the good sponge #home
+gym every tuesday 7am. Leg day
+dinner at St. Kilda friday 7pm. Jo is driving
+call the bank tomorrow 10am. They close early
+Mum's birthday saturday. She wants a cake
+haircut friday 2pm. 45 min
+lunch friday 1pm... maybe at the new place
+book dentist friday. Ask for a morning slot
+approx. 2pm friday dentist. Bring the form
+dr. Lee tues 3pm. Fasting
+- [ ] call mum friday. Tell her about the baby
+Long week. Dinner with jo friday 7pm. Bring wine
+# deadline
+meeting notes by friday
+slides for the meeting by wed
+order party food by tomorrow
+get by friday without coffee
+lunch by 1pm friday
+print stage meeting: need to order the lanyards by wednesday
+meeting notes by wendesday
+meeting notes before friday
+slides for the meeting before wed
+essay by friday
+report by monday
+invoice by 12 dec
+finish the slides for the conference by thursday
+send meeting agenda by friday to Sam
+buy birthday present by saturday
+book the wedding hotel by 10 jan
+birthday card for Jo by friday
+party invites by monday
+class handouts by tomorrow
+lecture notes by sunday
+interview questions by thursday
+concert tickets by friday
+send lunch order by friday
+by friday: meeting notes
+by friday finish the meeting notes
+meeting minutes due friday
+meeting notes due by friday
+rsvp by friday for the wedding
+reply by friday about dinner
+pay by friday for the party
+pop by friday for lunch
+workshop plan by end of next week
+conference abstract by 15 jan
+game rules by sat
+submit the workshop form by friday 5pm
+meeting notes by friday 5pm
+flight check-in by tomorrow
+dentist form by monday #health
+exam revision by sunday !!
+meeting notes by friday. Sam needs them
+order party food by tomorrow. The vegan one too
+slides for the meeting by wed. Use the new template
+get the meeting room booked by friday
+meeting notes by friday for Sam
+draft for the seminar by tuesday 9am
+coffee beans by friday
+match report by tonight
+need the party list by friday
+Jo needs the lunch list by wednesday
+catch-up notes by frday
+# several
+print stage meeting: need to order the lanyards by wednesday. Tomas said he will book the van. maybe we could repaint the sign one day, not sure
+dentist fri 3pm. need milk
+call mum friday. dinner with jo saturday 7pm
+lunch with sam friday 1pm. pay rent monday
+buy milk. dinner with jo friday 7pm
+pay rent friday. Call the plumber. Order the cake
+team meeting monday 10am. Tomas owes me the forms. the car needs a wash
+order lanyards by wednesday. book the van for friday. repaint the sign
+essay friday. quiz monday
+essay friday, quiz monday. also call mum
+drinks friday 6pm. email the landlord. buy stamps
+haircut saturday 2pm. then gym at 5pm
+party planning: cake by friday. balloons by saturday
+send the invoice monday. Ask Jo about the van. Maybe paint the fence
+meeting notes by friday. call mum
+dinner friday 7pm! pick up the suit
+did sam reply? chase friday
+Sam is moving out. Order boxes by friday. Meeting with the agent monday 10am
+workshop saturday 10am. we still need chairs. Priya has the key
+water the plants tomorrow. clean the kitchen. fold the laundry
+@home fix tap friday. call gran
+physio thursday 4pm. cancel the gym. buy tape
+exam monday 9am. study sunday
+we should fix the gate. dentist tuesday 9am. the bins are full
+# lists
+milk\neggs\nbread
+- [ ] call mum friday\n- [ ] pay rent monday
+- call mum friday\n- pay rent monday
+dentist friday 3pm\nbuy milk
+Monday: gym\nTuesday: swim
+essay by friday\nmeeting notes by monday
+- [ ] call mum friday. Tell her about the baby\n- [ ] pay rent monday
+Shopping:\n- milk\n- eggs
+1. book van\n2. order cake
+lunch friday 1pm\n\nbring wine
+# typos
+meeting tomorow 3pm
+lunch with sam fridy 1pm
+dentst tuesday 9am
+call mum wendesday
+meeting notes by thrusday
+order party food by tomorow
+diner with jo saturday 7pm
+pay rnt friday
+haircut saterday 2pm. Tina is doing it
+slides for the meting by wed
+apointment monday 9am. bring card
+order the lunch by fridya
+# journal
+slept badly, coffee helped
+good day at work
+we had lunch with sam and it was lovely
+dinner last night was so good
+went to the gym at 6
+Long day. Nothing got done. Tired
+I keep thinking about the meeting. It went badly
+buy milk
+feeling better today
+Jo said the party was fun. I missed it
+saw a fox in the garden this morning. Beautiful
+I hope they fix the road by friday. It is loud at night and nobody on the council answers the phone
+The week was long and by friday I was tired of every meeting
+what a match. We won
+finished the report at 5pm. felt good
+Mum called. She is fine
+thinking about moving. Not sure
+the concert was great! home by midnight
+idea: a garden with herbs
+read a chapter of the book. It is slow
+had coffee with Priya yesterday. She has a new job
+rained all day. stayed in
+lovely dinner. Jo cooked
+tired. early night
