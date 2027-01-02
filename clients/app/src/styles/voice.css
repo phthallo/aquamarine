@@ -3,6 +3,7 @@
 /* Shares its size and touch target with Send (styles/app/today.css). */
 .composer-send.voice-speak { background-color: transparent; color: var(--ink-2); }
 @media (hover: hover) and (pointer: fine) { .composer-send.voice-speak:hover { background-color: var(--state-hover); color: var(--ink); } }
+.composer-send.voice-speak:disabled { background-color: transparent; color: var(--ink-3); }
 .composer-send.voice-speak[data-on] { background-color: var(--ink); color: var(--bg); }
 .voice-line { order: -1; flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-height: 32px; padding: 0 6px 0 8px; font-size: var(--text-sm); color: var(--ink-2); }
 .voice-icon { flex: none; display: flex; margin-right: 4px; }

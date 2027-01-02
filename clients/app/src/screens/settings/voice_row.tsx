@@ -3,6 +3,7 @@ import { attempt, notice } from "../../notify";
 import { inTauri } from "../../platform";
 import { agreedTo, saveAnswer, voiceService } from "../../speech";
 import { modelSize, removeModel } from "../../speech_desktop";
+import { useStore } from "../../solid";
 import type { Store } from "../../store";
 import { personKey } from "../../suggest_setting";
 import { Button } from "../../ui/button";
@@ -31,17 +32,20 @@ function ModelRow() {
 
 // Takes back the answer to the write box's question about the browser's
 // service. Without one there is no row. Once shown, the row stays while the
-// page is open, so that it doesn't disappear under the pointer. A browser that
+// page is open for that person, so that it doesn't disappear under the
+// pointer, and is disabled while nobody is known. A browser that
 // listens on the device has the row too, because the box uses the service when
 // the device refuses the language.
 function ServiceRow(props: { store: Store }) {
   const service = voiceService();
-  const person = () => personKey(props.store) ?? "";
+  const store = useStore(props.store);
+  const person = () => personKey(store()) ?? "";
   const agreed = () => !!service && agreedTo(service, person());
-  const shown = createMemo<boolean>((was) => was || agreed(), false);
+  const last = createMemo<string>((was) => (agreed() ? person() : was), "");
+  const shown = () => !!last() && (!person() || person() === last());
   return (
     <Show when={shown() && service}>{(s) => (
-      <SwitchRow label={`Use ${s().name} for voice`} checked={agreed()} onChange={(next) => saveAnswer(s(), person(), next)} />
+      <SwitchRow label={`Use ${s().name} for voice`} checked={agreed()} disabled={!person()} onChange={(next) => saveAnswer(s(), person(), next)} />
     )}</Show>
   );
 }

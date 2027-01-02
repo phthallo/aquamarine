@@ -54,6 +54,8 @@ function createVoice(box: Box): Speech {
       box.changed()
     }
   })
+  // What was asked or said was the last person's.
+  createEffect(on(() => box.account, () => { speech.leave(); speech.dismiss() }, { defer: true }))
   createEffect(on(() => box.holds, () => { kept = undefined; speech.leave(); speech.dismiss() }, { defer: true }))
   const left = () => {
     speech.leave()
@@ -116,7 +118,7 @@ export function Voice(props: Box & { ref: (speech: Speech) => void }) {
   return (
     <>
       <Show when={speech.available()}>
-        <button ref={button} type="button" class="composer-send voice-speak" data-on={listening() ? "" : undefined}
+        <button ref={button} type="button" class="composer-send voice-speak" disabled={!props.account} data-on={listening() ? "" : undefined}
           aria-label={listening() ? "Pause" : "Speak"} title={listening() ? "Pause" : "Speak"} onClick={() => press(speech.toggle)}>
           <Show when={listening()} fallback={<Mic size={16} aria-hidden="true" />}><Pause size={16} fill="currentColor" aria-hidden="true" /></Show>
         </button>
