@@ -14,7 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use comrak::nodes::NodeValue;
+use comrak::nodes::{AstNode, NodeValue};
 use comrak::{Arena, Options, parse_document};
 
 use super::scan;
@@ -41,7 +41,8 @@ impl KnownImages {
     }
 
     fn add(&mut self, stored: &str) {
-        let views = Views::of(stored);
+        let mut shows = Vec::new();
+        let views = Views::read(stored, |root| shows = image_addresses(root));
         for range in blocks(stored) {
             let block = &stored[range.clone()];
             let closes = closes(block);
@@ -56,19 +57,21 @@ impl KnownImages {
             self.blocks
                 .insert((block.to_string(), views.within(&range)));
         }
-        self.addresses.extend(shown_addresses(stored));
+        self.addresses.extend(shown_addresses(stored, shows));
     }
 }
 
 /// The addresses, as written, of the images of `stored` that show, and of
-/// the link definitions that an image can use.
-fn shown_addresses(stored: &str) -> Vec<String> {
-    let (shown, ..) = super::settle(
-        stored.to_string(),
-        true,
-        super::Settle::Comments,
-        super::Kept::AllCode,
-    );
+/// the link definitions that an image can use. `shows` is the addresses that
+/// the parser finds in the images of each block of `stored`.
+fn shown_addresses(stored: &str, mut shows: Vec<Vec<String>>) -> Vec<String> {
+    let commented = ["%%", "<!--"].iter().any(|open| stored.contains(open));
+    let shown = if commented {
+        let all = super::Kept::AllCode;
+        super::settle(stored.to_string(), true, super::Settle::Comments, all).0
+    } else {
+        stored.to_string()
+    };
     let body = &shown[scan::frontmatter_len(&shown).unwrap_or(0)..];
     let written: Vec<Target> = body
         .match_indices("](")
@@ -79,9 +82,6 @@ fn shown_addresses(stored: &str) -> Vec<String> {
         )
         .filter_map(target)
         .collect();
-    if written.is_empty() {
-        return Vec::new();
-    }
     // An image for each definition, so that the parser says which of them an
     // image can use.
     let uses: String = body
@@ -93,10 +93,13 @@ fn shown_addresses(stored: &str) -> Vec<String> {
             Some(format!("![][{}]\n\n", name.join(" ")))
         })
         .collect();
-    let loaded: HashSet<String> = image_addresses(&format!("{uses}{body}"))
-        .into_iter()
-        .flatten()
-        .collect();
+    if commented || !uses.is_empty() {
+        shows = read_addresses(&format!("{uses}{body}"));
+    }
+    let loaded: HashSet<String> = shows.into_iter().flatten().collect();
+    if loaded.is_empty() {
+        return Vec::new();
+    }
     // The parser answers an address without its character references.
     let alone: String = written
         .iter()
@@ -104,17 +107,20 @@ fn shown_addresses(stored: &str) -> Vec<String> {
         .collect();
     written
         .iter()
-        .zip(image_addresses(&alone))
+        .zip(read_addresses(&alone))
         .filter(|(_, read)| read.iter().any(|address| loaded.contains(address)))
         .map(|(target, _)| target.address.to_string())
         .collect()
 }
 
-/// The addresses of the images that the parser finds in each block of `body`.
-fn image_addresses(body: &str) -> Vec<Vec<String>> {
+fn read_addresses(text: &str) -> Vec<Vec<String>> {
     let arena = Arena::new();
-    parse_document(&arena, body, &super::options())
-        .children()
+    image_addresses(parse_document(&arena, text, &super::options()))
+}
+
+/// The addresses of the images that the parser finds in each block of `root`.
+fn image_addresses<'a>(root: &'a AstNode<'a>) -> Vec<Vec<String>> {
+    root.children()
         .map(|block| {
             block
                 .descendants()
@@ -139,21 +145,32 @@ struct Views {
 
 impl Views {
     fn of(text: &str) -> Self {
+        Self::read(text, |_| ())
+    }
+
+    /// `see` gets the parsed text, without its frontmatter.
+    fn read(text: &str, see: impl for<'a> FnOnce(&'a AstNode<'a>)) -> Self {
         // The parser ends a line at a lone carriage return, and its places
         // are read by line feeds.
         let text = &lone_returns_as_feeds(text);
         let frontmatter = 0..scan::frontmatter_len(text).unwrap_or(0);
         let body = frontmatter.end;
-        let html = scan::merge(html_blocks(text, frontmatter.end));
-        let code = super::code_ranges(text, true, super::Kept::AllCode);
+        let arena = Arena::new();
+        let root = parse_document(&arena, &text[body..], &super::options());
+        see(root);
+        let html = scan::merge(html_blocks(root, text, body));
+        let top = top_fences(root, text, body);
+        let (code, mut published) = super::code_in(root, text, body);
         // It keeps less as code and so can pair `%%` differently.
-        let published = super::code_ranges(text, true, super::Kept::Published);
+        if super::opens_raw_html(text) {
+            published.clear();
+        }
         let mut quiet = code;
         quiet.push(frontmatter);
         let quiet = scan::merge(quiet);
         let comments = [&quiet, &published].map(|keeps| super::comments_outside(text, keeps));
         let [app, page] = comments;
-        let fences = plain_fences(text, body, [&app, &page]);
+        let fences = plain_fences(text, top, [&app, &page]);
         Self {
             hidden: [quiet, app, page, html, fences],
         }
@@ -185,12 +202,10 @@ fn lone_returns_as_feeds(text: &str) -> String {
     out
 }
 
-fn html_blocks(text: &str, from: usize) -> Vec<Range<usize>> {
-    let body = &text[from..];
-    let arena = Arena::new();
-    let lines = super::LineStarts::new(body);
-    parse_document(&arena, body, &super::options())
-        .descendants()
+/// The HTML blocks of `text`, whose part from `from` on was parsed as `root`.
+fn html_blocks<'a>(root: &'a AstNode<'a>, text: &str, from: usize) -> Vec<Range<usize>> {
+    let lines = super::LineStarts::new(&text[from..]);
+    root.descendants()
         .filter(|node| matches!(node.data().value, NodeValue::HtmlBlock(_)))
         .map(|node| {
             let range = lines.range(node.data().sourcepos);
@@ -199,17 +214,25 @@ fn html_blocks(text: &str, from: usize) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// The code blocks that every parser reads as code, whole: between two equal
-/// fences at the left margin, after a blank line or at the start of the text.
-/// All other code counts as text here, as some parser shows it as HTML.
-fn plain_fences(text: &str, body: usize, comments: [&[Range<usize>]; 2]) -> Vec<Range<usize>> {
+/// Those of the code blocks `top` that every parser reads as code, whole:
+/// between two equal fences at the left margin, after a blank line or at the
+/// start of the text. All other code counts as text here, as some parser shows
+/// it as HTML.
+fn plain_fences(
+    text: &str,
+    top: Vec<Range<usize>>,
+    comments: [&[Range<usize>]; 2],
+) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    if top.is_empty() {
+        return out;
+    }
     // An exported file has no frontmatter to a plain viewer.
-    let viewer: HashSet<_> = top_fences(text, 0, &Options::default())
-        .into_iter()
-        .collect();
-    let mut out: Vec<Range<usize>> = Vec::new();
+    let arena = Arena::new();
+    let root = parse_document(&arena, text, &Options::default());
+    let viewer: HashSet<_> = top_fences(root, text, 0).into_iter().collect();
     let mut read = 0;
-    for fence in top_fences(text, body, &super::options()) {
+    for fence in top {
         // Comments wholly in the block are left to `without_comments`.
         let in_comment = comments.iter().any(|ranges| {
             ranges[ranges.partition_point(|r| r.end <= fence.start)..]
@@ -237,14 +260,12 @@ fn plain_fences(text: &str, body: usize, comments: [&[Range<usize>]; 2]) -> Vec<
     out
 }
 
-/// The fenced code blocks of `text` from `from` on that are in no other
-/// block, without the end of their last line.
-fn top_fences(text: &str, from: usize, options: &Options) -> Vec<Range<usize>> {
+/// The fenced code blocks of `text` that are in no other block, without the
+/// end of their last line. Its part from `from` on was parsed as `root`.
+fn top_fences<'a>(root: &'a AstNode<'a>, text: &str, from: usize) -> Vec<Range<usize>> {
     let body = &text[from..];
-    let arena = Arena::new();
     let lines = super::LineStarts::new(body);
-    parse_document(&arena, body, options)
-        .children()
+    root.children()
         .filter_map(|node| match &node.data().value {
             NodeValue::CodeBlock(block) if block.fenced => {
                 let range = lines.range(node.data().sourcepos);

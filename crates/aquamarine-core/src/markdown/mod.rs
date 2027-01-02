@@ -29,7 +29,7 @@ pub(crate) mod scan;
 
 use std::ops::Range;
 
-use comrak::nodes::{NodeValue, Sourcepos};
+use comrak::nodes::{AstNode, NodeValue, Sourcepos};
 use comrak::{Arena, Options, parse_document};
 
 pub use date_links::{merge_date_words, merge_date_words_except};
@@ -168,9 +168,18 @@ fn code_sets(text: &str, frontmatter: bool) -> (Vec<Range<usize>>, Vec<Range<usi
     } else {
         0
     };
-    let body = &text[fm_len..];
     let arena = Arena::new();
-    let root = parse_document(&arena, body, &options());
+    let root = parse_document(&arena, &text[fm_len..], &options());
+    code_in(root, text, fm_len)
+}
+
+/// [`code_sets`] of `text`, whose part from `fm_len` on was parsed as `root`.
+fn code_in<'a>(
+    root: &'a AstNode<'a>,
+    text: &str,
+    fm_len: usize,
+) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+    let body = &text[fm_len..];
     let lines = LineStarts::new(body);
     let (mut all, mut published) = (Vec::new(), Vec::new());
     for node in root.descendants() {
