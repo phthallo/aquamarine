@@ -55,7 +55,7 @@ A feed's events replace the previous fetch's: an event removed from the feed goe
 ### What is read from a feed
 
 - `VEVENT`s with `DTSTART`, and `DTEND` or `DURATION`. An all-day event without an end lasts one day; a timed one without an end has no length.
-- Times in UTC, with a `TZID` (IANA, Windows names such as "AUS Eastern Standard Time", or Rails names), or floating. Floating times and a `TZID` that names no known zone (Outlook's "Customized Time Zone") are read in the calendar's `X-WR-TIMEZONE`, else the workspace's timezone. All-day events are days in the workspace's timezone.
+- Times in UTC, with a `TZID` (IANA, Windows names such as "AUS Eastern Standard Time", or Rails names), or floating. Floating times and a `TZID` that names no known zone (Outlook's "Customized Time Zone") are read in the calendar's `X-WR-TIMEZONE`, else the workspace's timezone. All-day events are days in the workspace's timezone, and stay on their days when that timezone changes.
 - Repeats: `RRULE` with any `FREQ`, `INTERVAL`, `COUNT`, `UNTIL` and `BY…` parts, `RDATE` and `EXDATE`. An occurrence changed in the feed (`RECURRENCE-ID`) replaces the one it changes; a cancelled one (`STATUS:CANCELLED`) is left out.
 - `SUMMARY` (cut to 300 characters, "Untitled" when empty), `LOCATION`, `DESCRIPTION`, and Google's `X-GOOGLE-CONFERENCE` as the meeting link.
 - Alarms and attendees are ignored. A file over 5 MB is refused; past 5,000 occurrences in the window the later ones are left out.

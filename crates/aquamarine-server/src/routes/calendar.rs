@@ -1400,6 +1400,25 @@ pub(crate) async fn update_event(
     Ok(serialize(conn, account, &event, zone).await?)
 }
 
+/// Before the workspace's time zone changes from `was`: its all-day events with
+/// no zone of their own were saved as days there, and would be parts of two days
+/// in another zone. A feed's get the new one when it is read again.
+pub(crate) async fn keep_days(
+    conn: &mut PgConnection,
+    account: Uuid,
+    was: Tz,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE calendar_events SET timezone = $2 \
+         WHERE account_id = $1 AND all_day AND timezone IS NULL",
+    )
+    .bind(account)
+    .bind(was.name())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// The end of an event that moves to `starts` and keeps its length. An
 /// all-day event keeps its number of days, which a clock change can make
 /// longer or shorter.
