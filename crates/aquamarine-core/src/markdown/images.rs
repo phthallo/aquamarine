@@ -1045,8 +1045,13 @@ pub fn title_without_new_images(
 ) -> String {
     let mut out = title.to_string();
     let edits = Rule::new(known, &allowed).images(title, false, &|_| [false; 5]);
-    for edit in edits.into_iter().rev().filter(|edit| edit.with.is_empty()) {
-        out.replace_range(edit.place, "");
+    for Edit { place, with, .. } in edits.into_iter().rev() {
+        // A space would show. This one parts the marks from a comment.
+        let start = match with {
+            " " => out[..place.start].trim_end_matches('!').len(),
+            _ => place.start,
+        };
+        out.replace_range(start..place.end, "");
     }
     out
 }
