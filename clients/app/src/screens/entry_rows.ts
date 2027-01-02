@@ -1,7 +1,7 @@
 // What an entry's changes came to, as the words of a row for each record.
 import { CalendarDays, CircleCheck, FileText, Folder, Plug, Puzzle, User, Workflow } from "lucide-solid";
-import { CORE, itemLabel, kindsOf, pastOf, summaryText, targetOf } from "../ai_session";
-import { changeDetail, changedFields, newField, shownFields } from "../change_detail";
+import { CORE, itemLabel, kindsOf, movesShown, pastOf, summaryText, targetOf } from "../ai_session";
+import { changeDetail, changedFields, clockOf, newField, shownFields } from "../change_detail";
 import { doneWords, quoted } from "../done_words";
 import { fmtDay, fmtMinutes, noteTitle, titleDay, workspaceTimeOfDay } from "../format";
 import { closedWord, eventTimesOf, taskWhen } from "../result_words";
@@ -158,8 +158,8 @@ function nameOf(store: Store, action: AiAction) {
 
 // A moved date of a repeating event: the day it gets, and the one it had.
 function movedWords(store: Store, moves: Moves) {
-  const { from, to, at, was, all_day, until } = moves;
-  const day = (ymd: string) => fmtDay(ymd, store.today?.date || undefined);
+  const { from, to, at, was, all_day, until } = movesShown(moves), { today } = clockOf(store);
+  const day = (ymd: string) => fmtDay(ymd, today);
   const span = (times: string[]) => times.map((time) => workspaceTimeOfDay(time)).join(" – ") || "all day";
   const times = at ? span(at) : all_day ? "all day" : "";
   return { state: joined([day(to), times, until ? `until ${day(until)}` : ""]), was: from === to && !was ? [] : [joined([day(from), was ? span(was) : ""])] };

@@ -12,16 +12,17 @@ import { parseRule } from "./recurrence";
 import { repeatText } from "./repeat";
 import { PRIORITIES } from "./task_choices";
 import { wasmLoaded } from "./wasm";
-import { allDayDays, dayOf, validTimezone, zoneCity } from "./zone";
+import { allDayDays, calendarZone, dayOf, validTimezone, zoneCity } from "./zone";
 
 type Clock = { today: string; timeFormat?: string | undefined; zone?: string | undefined };
 type Times = { start: Date | null; end: Date | null; allDay: boolean; zone?: string | undefined; recurrence?: unknown };
 
-const clockOf = (store: Store | undefined, zone = store?.timezone): Clock => ({ today: (zone === store?.timezone && store?.today?.date) || dayOf(new Date(), zone), timeFormat: store?.timeFormat, zone });
+// On the clock of the zone that an open calendar shows, else the workspace's.
+export const clockOf = (store: Store | undefined, zone = calendarZone() ?? store?.timezone): Clock => ({ today: (zone === store?.timezone && store?.today?.date) || dayOf(new Date(), zone), timeFormat: store?.timeFormat, zone });
 
 // The clock a change's times are shown on: a new event's is that of the
 // timezone it names, which is shown beside them.
-export const changeClock = (store: Store, action: AiAction): Clock => clockOf(store, (action.tool === "events_create" && validTimezone(action.arguments.timezone as string | null)) || store.timezone);
+export const changeClock = (store: Store, action: AiAction): Clock => clockOf(store, (action.tool === "events_create" && validTimezone(action.arguments.timezone as string | null)) || undefined);
 
 export function moment(at: Date, clock: Clock) {
   return `${fmtDay(dayOf(at, clock.zone), clock.today)} ${fmtTime(at.toISOString(), clock.timeFormat, clock.zone)}`;
@@ -186,7 +187,7 @@ export function newField(store: Store | undefined, key: string, value: unknown):
     case "page_id": case "record_refs": return `linked to ${shown}`;
     case "original_date": return `in place of ${shown}`;
     case "excluded_dates": return `skips ${shown}`;
-    case "timezone": return value === store?.timezone ? "" : `${shown} time`;
+    case "timezone": return value === store?.timezone && value === clockOf(store).zone ? "" : `${shown} time`;
     case "meeting_url": return "with a meeting link";
     case "notes": return "with notes";
     case "source_text": return `from “${shown}”`;
@@ -209,7 +210,7 @@ export function taskDetail(store: Store | undefined, action: AiAction, leaveOut:
   const args = action.arguments;
   if (action.tool === "tasks_create") {
     const at = workspaceTime(store, args.scheduled_at);
-    const planned = at && dayOf(at, store?.timezone) === args.due_on ? ["due_on"] : [];
+    const planned = at && dayOf(at, clockOf(store).zone) === args.due_on ? ["due_on"] : [];
     const first = TASK_TIMES.filter((key) => ![...leaveOut, ...planned].includes(key));
     return linesOf(first.map((key) => newField(store, key, args[key])), newFields(store, args, new Set([...TASK_TIMES, ...leaveOut])));
   }

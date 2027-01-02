@@ -12,6 +12,7 @@ import { saysDay } from "./ai_refs";
 import { notice, noticePartly } from "./notify";
 import { allowedLabels, noteTextAllowed } from "./suggest_setting";
 import type { RunPiece } from "./live";
+import { calendarZone, dayOf, toInput } from "./zone";
 import { fmtDate, fmtFullDate, isoDate, localDay, noteTitle, quotedDays, titleDay, workspaceTimeOfDay, workspaceToday } from "./format";
 import { serverDay } from "./event_times";
 import { fieldWord } from "./field_labels";
@@ -1571,7 +1572,7 @@ function verbOf(action: Named): [string, string, string] | null {
   // The Reviewer either held another agent's set back or showed it with the
   // set it overlaps (ai/reviewer.rs); its summary starts with which.
   if (action.tool === "needs_hold") return [action.summary.startsWith("Showed") ? "Show" : "Hold back", "change set", "change sets"];
-  const core = action.moves ? [moveVerb(action.moves), "event"] : action.tool === "notes_replace_line" && action.arguments?.remove ? ["Remove", "line"] : schedules(action) ? ["Schedule", "task"] : CORE[action.tool];
+  const core = action.moves ? [moveVerb(movesShown(action.moves)), "event"] : action.tool === "notes_replace_line" && action.arguments?.remove ? ["Remove", "line"] : schedules(action) ? ["Schedule", "task"] : CORE[action.tool];
   if (core) return [core[0], core[1], plural(core[1])];
   if (action.remote) return null;
   const match = action.summary.match(/^([^:“]+):\s*([^“(]*)/);
@@ -1747,15 +1748,31 @@ export function titleDate(ymd: string): string {
   return (workspaceToday().slice(0, 4) === ymd.slice(0, 4) ? fmtDate : fmtFullDate)(localDay(ymd));
 }
 
+// The server names a move's days and times on the workspace's clock. Where a
+// calendar shows another zone they are on that one.
+export function movesShown(moves: Moves): Moves {
+  const zone = calendarZone(), { old, new: next, at: _at, was, ...rest } = moves;
+  if (!zone || (!old && !next)) return moves;
+  const day = (at: string) => dayOf(new Date(at), zone);
+  const clock = (times: [string, string]) => times.map((at) => toInput(new Date(at), zone).slice(11)) as [string, string];
+  const days = ([start, end]: [string, string]) => Date.parse(day(end)) - Date.parse(day(start));
+  if (old) rest.from = day(old[0]);
+  if (!next) return { ...rest, ...(was && old && { was: clock(old) }) };
+  rest.to = day(next[0]);
+  const same = old && days(old) === days(next) && `${clock(old)}` === `${clock(next)}`;
+  return same ? rest : { ...rest, at: clock(next), was: old ? clock(old) : [] };
+}
+
 // A date that keeps its day and times has only other fields changed.
 const moveVerb = ({ from, to, at, all_day }: Moves) => (from !== to || at || all_day ? "Move" : "Change");
 
 // "Move “Toy library swap” from today to Sun 27 Dec", with the times where
 // they change. The server words it the same (`move_title` in change_titles.rs).
-function moveTitle(moves: Moves, title: unknown): string {
+function moveTitle(of: Moves, title: unknown): string {
+  const moves = movesShown(of), zone = calendarZone();
   const renamed = str(title);
   const name = moves.title || renamed;
-  const day = (ymd: string) => (ymd === workspaceToday() ? "today" : titleDate(ymd));
+  const day = (ymd: string) => (ymd === (zone ? dayOf(new Date(), zone) : workspaceToday()) ? "today" : titleDate(ymd));
   const from = day(moves.from);
   const times = moves.at ? moves.at.map(workspaceTimeOfDay).join("–") : moves.all_day ? "all day" : "";
   const where = moves.from === moves.to
