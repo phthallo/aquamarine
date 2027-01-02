@@ -227,6 +227,7 @@ export abstract class StoreOutbox extends StoreSync {
       for (const e of this.outbox) if (e.sealed?.device) this._unopenable.add(e);
     }
     if (this.outbox.some((e) => e.refused === KEY_WAIT)) await this.releaseKeyWaits();
+    if (this.listRefused()) this.changed();
     const asked = new Set<Entry>();
     const firstSent = new Map<Entry, number>();
     const held = new Set<Entry>();
@@ -317,6 +318,7 @@ export abstract class StoreOutbox extends StoreSync {
         // attempt whose answer was lost.
         if (e.status === 410 && isCreate(entry)) {
           const deleted = this.outbox.some((o) => o.kind === "task.delete" && o.id === entry.id);
+          if (!deleted) this.sayLost(this.outbox.filter((o) => editsRecord(o) && "id" in o && madeIds(entry).includes(o.id)));
           this.dropCreate(entry, deleted ? undefined : []);
           this.dropNoteOf(entry);
           await this.revert(entry, generation);
@@ -377,8 +379,7 @@ export abstract class StoreOutbox extends StoreSync {
           }
           const lost = this.outbox.filter((other) => other === entry || sameRecord(other, entry));
           this.outbox = this.outbox.filter((other) => !lost.includes(other));
-          for (const other of lost) this._whenRefused.get(other)?.();
-          this.dispatchEvent(new CustomEvent("refused", { detail: entry.kind === "ext_record" ? e.message : "This task was deleted, so your change wasn't saved." }));
+          this.sayLost(lost, entry.kind === "ext_record" ? e.message : undefined);
           await this.revert(entry, generation);
           continue;
         }
@@ -400,6 +401,7 @@ export abstract class StoreOutbox extends StoreSync {
         else if (!draft) this.dispatchEvent(new CustomEvent("refused", { detail: refusal.message }));
         if (draft) {
           entry.refused = refusal.message;
+          this.listRefused();
           this.snapshot();
           this.changed();
           continue;
@@ -441,6 +443,13 @@ export abstract class StoreOutbox extends StoreSync {
       this.snapshot();
       this.changedFor(entry);
     }
+  }
+
+  // Says once that changes to a record deleted elsewhere go.
+  private sayLost(lost: Entry[], detail = "This task was deleted, so your change wasn't saved.") {
+    if (!lost.length) return;
+    for (const entry of lost) this._whenRefused.get(entry)?.();
+    this.dispatchEvent(new CustomEvent("refused", { detail }));
   }
 
   private retryLater(entry: Entry) {
@@ -565,6 +574,24 @@ export abstract class StoreOutbox extends StoreSync {
     this.tasks.set(create.id, { ...task, parent_id: null });
   }
 
+  // Lists each refused subtask that no list here has under its task, as the
+  // draft it is. Answers whether there was one.
+  private listRefused() {
+    let listed = false;
+    for (const e of this.outbox) {
+      if (e.kind !== "task.create" || e.refused == null || !e.attrs.parent_id || this.deleteHeld(e)) continue;
+      const parent = e.attrs.parent_id;
+      if ([...this.subtasks.values()].some((list) => list.some((t) => t.id === e.id))) continue;
+      if (this.outbox.some((o) => o.kind === "task.delete" && (o.id === e.id || o.id === parent))) continue;
+      const list = this.subtasks.get(parent);
+      if (!list) this.partLists.add(parent);
+      // The first copy, when the server had made one.
+      this.subtasks.set(parent, [...(list ?? []).filter((t) => t.id !== e.uid), this.queuedTask(e)]);
+      listed = true;
+    }
+    return listed;
+  }
+
   // A subtask not saved yet as the writes queued for it leave it. With no list
   // of its parent's here, only the queue has its state, and a list kept from
   // before a crash can lack some of them.
@@ -628,7 +655,7 @@ export abstract class StoreOutbox extends StoreSync {
     if (create.kind === "capture") return madeIds(create).some((id) => this.tasks.has(id));
     const id = create.id;
     if (this.outbox.some((e) => e.kind === "task.delete" && e.id === id)) return false;
-    return this.tasks.has(id) || [...this.subtasks.values()].some((list) => list.some((t) => t.id === id));
+    return this.tasks.has(id) || (create.kind === "task.create" && !!create.attrs.parent_id);
   }
 
   // The server refused the write: the local record goes back to the
@@ -793,10 +820,12 @@ export abstract class StoreOutbox extends StoreSync {
         // One with a write still waiting keeps the local version.
         const waiting = (this.subtasks.get(parentId) ?? []).filter((t) => this.outbox.some((e) => "id" in e && e.id === t.id));
         const held = new Set<string | undefined>(waiting.map((t) => t.id));
+        this.partLists.delete(parentId);
         this.subtasks.set(parentId, [...subtasks.filter((t) => !held.has(t.id) && !held.has(this.unansweredId(t.id)) && !this.heldBack(t.id)), ...waiting]);
         this.snapshot();
       } catch (e) {
         if (!(e instanceof ApiError && e.unreachable)) throw e;
+        if (this.partLists.has(parentId)) return null;
       }
     }
     return this.subtasks.get(parentId) ?? (isLocal(parentId) ? [] : null);
