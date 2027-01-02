@@ -1760,13 +1760,13 @@ fn outline(body: &str) -> String {
     out.join("\n")
 }
 
-const CANVAS_BODY: &str =
+pub(super) const CANVAS_BODY: &str =
     "this note is a canvas; change its cards with notes_add_card and notes_edit_canvas";
-const NOT_CANVAS: &str = "this note is not a canvas";
-const BAD_CANVAS: &str = "this canvas cannot be read";
-const SEALED_READ: &str =
+pub(super) const NOT_CANVAS: &str = "this note is not a canvas";
+pub(super) const BAD_CANVAS: &str = "this canvas cannot be read";
+pub(super) const SEALED_READ: &str =
     "this note is end-to-end encrypted; read it whole on a device that holds the key";
-const SEALED_CHANGE: &str =
+pub(super) const SEALED_CHANGE: &str =
     "this note is end-to-end encrypted; change it on a device that holds the key";
 
 /// A new card for `canvas_body` at the free spot nearest its cards, as

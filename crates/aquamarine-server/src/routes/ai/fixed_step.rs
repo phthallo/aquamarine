@@ -614,8 +614,8 @@ pub(crate) fn mark(context: &mut Value) {
 /// holds them when the run is performed, and `saves` as the run was started.
 pub(super) struct Step {
     pub(super) tool: String,
-    arguments: Value,
-    saves: bool,
+    pub(super) arguments: Value,
+    pub(super) saves: bool,
     servers: Vec<Uuid>,
     /// For arguments that can hold outside text the run read, or what a model
     /// made of it: the rules for a model's own call then.
@@ -648,6 +648,9 @@ impl Step {
 pub(super) struct Failed {
     pub(super) message: String,
     pub(super) cause: Option<Cause>,
+    /// The step's tool was not called, because of what the run or any workflow
+    /// of the member may do.
+    pub(super) not_made: bool,
 }
 
 impl From<String> for Failed {
@@ -655,6 +658,7 @@ impl From<String> for Failed {
         Self {
             message,
             cause: None,
+            not_made: false,
         }
     }
 }
@@ -665,6 +669,14 @@ impl Failed {
         Self {
             message,
             cause: Some(Cause::Step),
+            not_made: false,
+        }
+    }
+
+    fn not_made(self) -> Self {
+        Self {
+            not_made: true,
+            ..self
         }
     }
 
@@ -752,7 +764,7 @@ pub(super) async fn run(
     let mut conn = pool.acquire().await?;
     let tool = match resolve(&mut conn, account, user, &step.tool, &step.servers).await? {
         Ok(tool) => tool,
-        Err(message) => return Ok(Err(Failed::as_saved(format!("{message}.")))),
+        Err(message) => return Ok(Err(Failed::as_saved(format!("{message}.")).not_made())),
     };
     let sent = step.arguments.as_object().cloned().unwrap_or_default();
     if let Some(problem) = arguments_problem(&tool, &sent) {
@@ -771,7 +783,7 @@ pub(super) async fn run(
         match verdict.rule {
             Rule::Block => {
                 let why = why.unwrap_or_else(|| "This run can't send anything out.".into());
-                return Ok(Err(Failed::as_saved(format!("Not done. {why}"))));
+                return Ok(Err(Failed::as_saved(format!("Not done. {why}")).not_made()));
             }
             Rule::Ask => {
                 saves = false;
@@ -859,7 +871,7 @@ pub(super) async fn run(
     if step.filled {
         toolbox::whole_days(&tool, &mut args, ws.zone);
         if let Some(refused) = clock_words::refused(&mut conn, &ws, user, &tool, &args).await? {
-            return Ok(Err(refused.into()));
+            return Ok(Err(Failed::from(refused).not_made()));
         }
     }
     let older = if tool.server.is_none() {

@@ -63,6 +63,7 @@ pub mod onboarding;
 mod origins;
 pub(crate) mod own_collections;
 mod own_style;
+pub(crate) mod past_failures;
 pub mod people;
 mod person_details;
 mod pictures;

@@ -742,6 +742,13 @@ async fn update(
         .execute(&mut *tx)
         .await?;
     }
+    if reset_oauth
+        || header_changed
+        || server.header_name != before.header_name
+        || (server.enabled && !before.enabled)
+    {
+        super::past_failures::reconnected(&mut tx, server.id).await?;
+    }
     let json = settings::one_server(&mut tx, server.id, ctx.zone).await?;
     tx.commit().await?;
     Ok(Json(json))

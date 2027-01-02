@@ -2242,6 +2242,15 @@ earlier run read encrypted records or untrusted text. A run without
 `tasks_list`, such as one that a client without `read:tasks` started, and a
 try get no block (case `ai/workflows-earlier-results`).
 
+Any run of a workflow, also one that a device drives, is given an
+`<earlier_failures>` block (`told` in `routes/ai/past_failures.rs`) when calls
+failed in earlier runs: at most 5 lines, newest first, such as
+`notes_get on note <id> "<title>": the note has no heading with that text, 2026-12-17`.
+For a device it ends the offer's `instructions`. The rows are in
+`workflow_failures`, written when a run ends from what its calls were answered
+with. A try and a limited run get no block and write no rows (case
+`past-failures/told-and-cleared`).
+
 Runs that changes and outside asks start have two daily budgets
 (`Budget`, `next_batch`, `limit_of`): limited runs, those a limited
 writer's changes or an outside ask started, unless the ask came without
