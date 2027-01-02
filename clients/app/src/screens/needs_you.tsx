@@ -531,6 +531,25 @@ function Waiting(props: NeedsProps) {
     pane!.style.setProperty("--foot-under", `${under}px`);
     pane!.style.setProperty("--foot", `${under + foot.offsetHeight}px`);
   };
+  // The newest question under an entry that has no card here: which person was
+  // meant, or whether to run a workflow. The cards give way to it where the note
+  // would be folded, and in a short tile only their heading stays (`data-asked`).
+  const QUESTION = ".tray-entry.waiting .tray-asked, .tray-done .uc-results[data-asks] .uc-choices";
+  const questionInNote = () => [...tray()?.querySelectorAll(QUESTION) ?? []].at(-1) ?? null;
+  // The one that has a short tile, and the page that is watched for them.
+  let inTile: Element | null = null, asksIn: Element | null = null, question: Element | null = null;
+  // One comes under an entry, or is answered.
+  const asks = new MutationObserver(() => {
+    const was = question;
+    if (was === (question = questionInNote())) return;
+    if (was && !was.matches(QUESTION) && untrack(lead)?.el === was) turn(null);
+    else fit();
+  });
+  onCleanup(() => asks.disconnect());
+  const toQuestion = (el: Element) => {
+    const log = logOf(), from = el.closest(".uc-results") ?? el;
+    if (log) log.scrollTop += from.getBoundingClientRect().top - log.getBoundingClientRect().top;
+  };
   const place = () => {
     const columns = list.closest<HTMLElement>(".today-timeline");
     const short = !columns?.hasAttribute("data-columns");
@@ -539,6 +558,18 @@ function Waiting(props: NeedsProps) {
     const all = [...list.querySelectorAll<HTMLElement>("[data-need]")];
     for (const c of all) foldCard(c, !!on && c !== on.el && c !== on.open);
     columns?.toggleAttribute("data-lead", !!on && !on.card);
+    const question = compact() && !props.hidden && !all.some(inUse) ? questionInNote() : null;
+    const asked = question !== spared ? question : null;
+    const here = short ? asked : null, before = inTile;
+    inTile = here;
+    columns?.toggleAttribute("data-asked", !!here);
+    if (columns && columns !== asksIn) asks.observe(asksIn = columns, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    // The cards' list is hidden, so there is nothing to measure.
+    if (here) {
+      columns!.removeAttribute("data-note");
+      if (here !== before) toQuestion(here);
+      return;
+    }
     const height = compact() && !props.hidden && list.getClientRects().length ? columns!.clientHeight : 0;
     const composer = columns?.querySelector<HTMLElement>(":scope > .today-tray > .composer");
     if (columns) [columns, ...all, ...(composer ? [composer] : [])].forEach(watchSize);
@@ -572,7 +603,11 @@ function Waiting(props: NeedsProps) {
     const status = list.querySelector(":scope > .needs-status");
     const wanted = Math.min(used || (status?.scrollHeight ?? 0), LEAST);
     if (on ? !on.card : wanted <= room - note) columns!.removeAttribute("data-note");
-    else columns!.dataset.note = !short ? "fold" : wanted <= room - (composer?.offsetHeight ?? 0) - NOTE_HEAD ? "head" : "box";
+    else if (!on && asked) {
+      setLead({ el: asked, card: false, open: null, n: fewest(), most: most(cards().map((c) => c.offsetHeight)) });
+      place();
+      toQuestion(asked);
+    } else columns!.dataset.note = !short ? "fold" : wanted <= room - (composer?.offsetHeight ?? 0) - NOTE_HEAD ? "head" : "box";
   };
 
   // The thing whose folded cards the member opened. They stay open until
@@ -804,6 +839,11 @@ function Waiting(props: NeedsProps) {
       }
       const card = current();
       if (card) focused = { card, at: cards().indexOf(card) };
+      // In a short tile the write box brings back a question that gave way to a card.
+      if (spared && !page().hasAttribute("data-columns") && at.closest(".today-tray > .composer")) {
+        spared = null;
+        fit();
+      }
     };
     const listeners = new AbortController();
     const { signal } = listeners;
@@ -837,7 +877,7 @@ function Waiting(props: NeedsProps) {
       cancelAnimationFrame(frame);
       size?.disconnect();
       sizes?.disconnect();
-      for (const name of ["data-note", "data-lead"]) list.closest(".today-timeline")?.removeAttribute(name);
+      for (const name of ["data-note", "data-lead", "data-asked"]) list.closest(".today-timeline")?.removeAttribute(name);
       if (!props.store.stale(generation)) sendAll();
     });
   });
@@ -855,6 +895,7 @@ function Waiting(props: NeedsProps) {
       return true;
     }
     if (props.hidden) return false;
+    if (page().hasAttribute("data-asked")) { spared = questionInNote(); fit(); }
     const undo = last()?.of === key ? list.querySelector<HTMLElement>(".needs-done button") : null;
     if (listed() && (live().has(key) || isHeld(key))) go(key);
     else {
