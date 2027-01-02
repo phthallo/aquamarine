@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, vi } from "vitest";
+import { describe, it, expect, afterEach, onTestFinished, vi } from "vitest";
 import { ApiError } from "../src/api";
 import { Store } from "../src/store";
 import { memoryStorage } from "./fake_server.js";
@@ -76,5 +76,20 @@ describe("an upload that reports its progress", () => {
     stop.abort();
     await expect(sent).rejects.toBeInstanceOf(ApiError);
     expect(aborted).toHaveBeenCalledOnce();
+  });
+
+  it("goes on for as long as the file moves, and stops once it has stood still", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { sent, request } = upload({});
+    const ended = vi.fn();
+    sent.catch(ended);
+    for (let loaded = 1; loaded <= 5; loaded++) {
+      await vi.advanceTimersByTimeAsync(200_000);
+      request.upload.onprogress!({ lengthComputable: true, loaded, total: 10 });
+    }
+    expect(ended).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(ended).toHaveBeenCalledOnce();
   });
 });
