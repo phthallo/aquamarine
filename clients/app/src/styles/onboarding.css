@@ -26,7 +26,10 @@
   .gate.with-picture .card { width: 100%; }
   .gate.with-picture > .gate-band { height: auto; padding: 0 calc(16px + var(--safe-right)) 8px calc(16px + var(--safe-left)); overflow: visible; }
   .gate.with-picture > .gate-band > .gate-art { display: none; }
-  .gate.with-picture .gate-actions { bottom: var(--kb-inset, 0px); }
+  /* The room for the system's bar is below the actions only while they are
+     at the screen's foot, where the strip under them covers what scrolls by. */
+  .gate.with-picture .gate-actions { bottom: max(var(--kb-inset, 0px), var(--safe-bottom)); padding-bottom: 12px; }
+  .gate.with-picture .gate-actions::after { content: ""; position: absolute; inset: 100% 0 auto; height: var(--safe-bottom); background: var(--bg); }
   .gate.with-picture .gate-actions > .onb-back { flex: none; }
 }
 
