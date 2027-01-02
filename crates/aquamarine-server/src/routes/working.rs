@@ -18,7 +18,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use super::activity::limit_of;
-use super::ai::change_titles::{LINES_SQL, with_field_words, with_plain_lines};
+use super::ai::change_titles::{LINES_SQL, with_field_words, with_plain_lines, with_schedule};
 use super::ai::moved_dates::{MOVES, SHOWN};
 use super::ai::workspace::handoff::HandOff;
 use super::ai::workspace::in_place::InPlace;
@@ -93,7 +93,8 @@ fn title_of(prompt: &str) -> String {
 /// A change's summary, cut to a row's width. The fields are put in words
 /// first, as the app can't read a code that the cut left half of.
 fn summary_of(tool: &str, summary: &str, lines: &Value) -> String {
-    title_of(&with_field_words(&with_plain_lines(tool, summary, lines)))
+    let summary = with_schedule(tool, with_plain_lines(tool, summary, lines), lines);
+    title_of(&with_field_words(&summary))
 }
 
 /// The record a run works on: the note the member asked in, the task another
@@ -293,7 +294,8 @@ async fn index(
         };
         let step = |step: &Value| {
             let text = |at: usize| step[at].as_str().unwrap_or("");
-            with_plain_lines(text(0), text(1), &step[2]).into_owned()
+            let summary = with_plain_lines(text(0), text(1), &step[2]);
+            with_schedule(text(0), summary, &step[2]).into_owned()
         };
         let lines: Vec<String> = lines.iter().rev().map(step).collect();
         item["steps"] = json!(lines);

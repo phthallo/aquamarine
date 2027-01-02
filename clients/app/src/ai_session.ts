@@ -13,6 +13,7 @@ import { notice, noticePartly } from "./notify";
 import { allowedLabels, noteTextAllowed } from "./suggest_setting";
 import type { RunPiece } from "./live";
 import { fmtDate, fmtFullDate, isoDate, localDay, noteTitle, quotedDays, titleDay, workspaceTimeOfDay, workspaceToday } from "./format";
+import { serverDay } from "./event_times";
 import { fieldWord } from "./field_labels";
 import { plainText } from "./markdown";
 import { proseDates } from "./note_dates";
@@ -1546,6 +1547,16 @@ type Named = Pick<AiAction, "tool" | "remote" | "summary" | "moves"> & { argumen
 // added one leaves; Activity keeps its Undo.
 export const isTalk = (action: Named) => action.tool === "people_log_interaction" && !!action.workflow_name;
 
+// Whether a change gives a task a day or a time and does nothing else. A list
+// of finished runs sends no arguments, but the server's words say it
+// (change_titles.rs `with_schedule`).
+function schedules({ tool, summary, arguments: args }: Named): boolean {
+  if (tool !== "tasks_update") return false;
+  if (!args) return summary.startsWith("Schedule ");
+  const keys = Object.keys(args).filter((key) => key !== "id");
+  return keys.length > 0 && keys.every((key) => (key === "due_on" || key === "scheduled_at") && serverDay(args[key]));
+}
+
 // The verb and the kind of record an action works on, for one and for
 // several: ["Add", "task", "tasks"]. An extension's summary reads
 // "People: log interaction “2026-12-18”" or "Study: courses add “Biology”";
@@ -1555,7 +1566,7 @@ function verbOf(action: Named): [string, string, string] | null {
   // The Reviewer either held another agent's set back or showed it with the
   // set it overlaps (ai/reviewer.rs); its summary starts with which.
   if (action.tool === "needs_hold") return [action.summary.startsWith("Showed") ? "Show" : "Hold back", "change set", "change sets"];
-  const core = action.moves ? [moveVerb(action.moves), "event"] : action.tool === "notes_replace_line" && action.arguments?.remove ? ["Remove", "line"] : CORE[action.tool];
+  const core = action.moves ? [moveVerb(action.moves), "event"] : action.tool === "notes_replace_line" && action.arguments?.remove ? ["Remove", "line"] : schedules(action) ? ["Schedule", "task"] : CORE[action.tool];
   if (core) return [core[0], core[1], plural(core[1])];
   if (action.remote) return null;
   const match = action.summary.match(/^([^:“]+):\s*([^“(]*)/);
@@ -1579,7 +1590,7 @@ export function groupLabel(all: AiAction[]) {
   if (!first) return "";
   if (n === 1) return "1 change";
   if (first.remote) return `${n} changes in ${first.server || "another service"}`;
-  const verb = verbOf(first);
+  const verb = verbOf(actions.find((a) => !schedules(a)) ?? first);
   if (!verb || !sameKind(actions)) return `${n} changes`;
   return `${verb[0]} ${n} ${verb[2]}`;
 }
@@ -1597,7 +1608,7 @@ export const PAST: Record<string, string> = {
   Add: "added", Create: "made", Change: "changed", Edit: "edited", Complete: "completed", Reopen: "reopened", Delete: "deleted", Remove: "removed",
   Move: "moved", Archive: "archived", Publish: "published", Unpublish: "unpublished", Start: "started",
   Pause: "paused", Resume: "resumed", Unschedule: "unscheduled", Restore: "restored", Advance: "advanced", Defer: "deferred", Stop: "stopped",
-  Log: "logged", Settle: "settled", Import: "imported", Plan: "planned", Merge: "merged", "Hold back": "held back", Show: "showed", Send: "sent", "Hand off": "handed off", Draft: "drafted", Mark: "marked", Check: "checked", Write: "written"
+  Log: "logged", Settle: "settled", Import: "imported", Plan: "planned", Schedule: "scheduled", Merge: "merged", "Hold back": "held back", Show: "showed", Send: "sent", "Hand off": "handed off", Draft: "drafted", Mark: "marked", Check: "checked", Write: "written"
 };
 
 // "added", for "6 added · Undo all". A change saved at once was never
@@ -1687,7 +1698,10 @@ function mergeDays(summary: string) {
 // An older one, and one that only this device can read, quotes the Markdown.
 // Only what is exactly that is replaced, so no words are read twice
 // (change_titles.rs `with_plain_lines`).
-function summaryOf({ tool, summary, arguments: args }: Named) {
+function summaryOf(action: Named) {
+  const { tool, arguments: args } = action;
+  let { summary } = action;
+  if (schedules(action)) return summary.replace(/^Change /, "Schedule ");
   if (tool === "tasks_merge") return mergeDays(summary);
   if (/^(notes|facts)_/.test(tool)) for (const key of ["text", "line", "by", "heading", "section"]) {
     const text = (str(args?.[key]) ?? "").trim(), first = text.split("\n")[0]!;
@@ -1703,7 +1717,7 @@ function summaryOf({ tool, summary, arguments: args }: Named) {
 const UNKNOWN: Record<string, string> = { task: "task", event: "event", project: "project", page: "note" };
 // An update's fields, which the server lists by their codes ("project id"),
 // read in the app's words. The server does the same (change_titles.rs).
-const UPDATE = /^(Change (?:task|event|project) “.*?”: )([^“”:]+?)(, title to “.*)?$/s;
+const UPDATE = /^((?:Change|Schedule) (?:task|event|project) “.*?”: )([^“”:]+?)(, title to “.*)?$/s;
 const namedSummary = (summary: string) =>
   summary.replace(UPDATE, (_all, subject: string, fields: string, title = "") =>
     subject + fields.split(", ").map((field) => fieldWord(field.replace(/ /g, "_"))).join(", ") + title)
@@ -1793,7 +1807,7 @@ export function kindsOf(actions: AiAction[]) {
   for (const action of actions) {
     const [verb, noun, many] = verbOf(action) ?? ["Accept", "change", "changes"];
     const key = `${verb} ${noun}`;
-    const id = /^(Change|Edit)$/.test(verb) && noun !== "line" ? action.arguments?.id : null;
+    const id = /^(Change|Edit|Schedule)$/.test(verb) && noun !== "line" ? action.arguments?.id : null;
     if (id && seen.has(`${key} ${id}`)) continue;
     if (id) seen.add(`${key} ${id}`);
     const kind = kinds.get(key) ?? { verb, noun, many, n: 0 };

@@ -146,10 +146,12 @@ fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a valid pattern")
 }
 
-/// The arguments of change `a` that `with_plain_lines` reads.
+/// The arguments of change `a` that `with_plain_lines` and `with_schedule`
+/// read.
 pub(crate) const LINES_SQL: &str = "jsonb_build_object('text', a.arguments -> 'text', \
     'line', a.arguments -> 'line', 'by', a.arguments -> 'by', \
-    'heading', a.arguments -> 'heading', 'section', a.arguments -> 'section')";
+    'heading', a.arguments -> 'heading', 'section', a.arguments -> 'section', \
+    'due_on', a.arguments -> 'due_on', 'scheduled_at', a.arguments -> 'scheduled_at')";
 
 /// A stored summary with the words of a note that it quotes as the note shows
 /// them. Older ones quote the Markdown. Only what is exactly the Markdown of
@@ -188,6 +190,31 @@ pub(crate) fn with_plain_lines<'a>(tool: &str, summary: &'a str, args: &Value) -
     summary
 }
 
+/// The summary of a change that gives a task a day or a time and does nothing
+/// else, as "Schedule task …". Taking a day or time away is still a change.
+/// The app does the same (`schedules` in clients/app/src/ai_session.ts).
+pub(crate) fn with_schedule<'a>(tool: &str, summary: Cow<'a, str>, args: &Value) -> Cow<'a, str> {
+    static TIMES: LazyLock<Regex> = LazyLock::new(|| {
+        regex(r"(?s)^Change (task “.*”: (?:due on|scheduled at|due on, scheduled at))$")
+    });
+    let Some(found) = TIMES.captures(&summary).filter(|_| tool == "tasks_update") else {
+        return summary;
+    };
+    let fields = found[1].rsplit("”: ").next().unwrap_or_default();
+    let sets = |key: &str| {
+        args[key]
+            .as_str()
+            .is_some_and(|at| time::parse_date(at).is_some())
+    };
+    if fields
+        .split(", ")
+        .all(|field| sets(&field.replace(' ', "_")))
+    {
+        return Cow::Owned(format!("Schedule {}", &found[1]));
+    }
+    summary
+}
+
 fn words(change: &Change, before: Option<&Before>, look: &Look) -> String {
     static TUNED: LazyLock<Regex> =
         LazyLock::new(|| regex(r"^(.+?)(?: ·|,) dismissed \d+ times in \d+ days$"));
@@ -195,6 +222,7 @@ fn words(change: &Change, before: Option<&Before>, look: &Look) -> String {
         return move_title(moves, change.arguments, look);
     }
     let summary = with_plain_lines(change.tool, change.summary, change.arguments);
+    let summary = with_schedule(change.tool, summary, change.arguments);
     let change = &Change {
         summary: &summary,
         ..*change
@@ -257,7 +285,9 @@ fn field_word(key: &str) -> String {
 /// in the app's words.
 pub(crate) fn with_field_words(summary: &str) -> Cow<'_, str> {
     static UPDATE: LazyLock<Regex> = LazyLock::new(|| {
-        regex(r"(?s)^(Change (?:task|event|project) “.*?”: )([^“”:]+?)(, title to “.*)?$")
+        regex(
+            r"(?s)^((?:Change|Schedule) (?:task|event|project) “.*?”: )([^“”:]+?)(, title to “.*)?$",
+        )
     });
     UPDATE.replace(summary, |found: &regex::Captures| {
         let words = |field: &str| field_word(&field.replace(' ', "_"));
@@ -392,7 +422,10 @@ fn change_line(change: &Change, before: Option<&Before>, look: &Look) -> String 
         _ => None,
     };
     if let Some(day) = day {
-        let subject = subject.strip_prefix("Change ").unwrap_or(subject);
+        let subject = ["Change ", "Schedule "]
+            .iter()
+            .find_map(|verb| subject.strip_prefix(verb))
+            .unwrap_or(subject);
         let subject = ["task ", "event "]
             .iter()
             .find_map(|kind| subject.strip_prefix(kind))
