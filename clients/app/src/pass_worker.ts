@@ -1,8 +1,8 @@
-// Runs the rules that read every note (device_passes.ts, folder_habits.ts)
+// Runs the rules that read every note (device_passes.ts, folder_habits.ts, close_matches.ts)
 // beside the page, which some thousand notes would hold up for many seconds.
-import init, { filing_places, filing_settled, note_pass } from "./wasm_runs/aquamarine_wasm_runs.js";
+import init, { close_matches, filing_places, filing_settled, note_pass } from "./wasm_runs/aquamarine_wasm_runs.js";
 
-const CALLS = { note_pass, filing_places, filing_settled };
+const CALLS = { close_matches, note_pass, filing_places, filing_settled };
 
 self.onmessage = async ({ data }: MessageEvent<{ wasm: string; call: keyof typeof CALLS; args: unknown[] }>) => {
   try {

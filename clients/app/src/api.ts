@@ -529,7 +529,8 @@ export class Api {
     if (active && active.record) query.record = active.record;
     return this.get<{ cursor: number; changes: Change[]; more?: boolean; reset?: boolean }>("/changes", query);
   }
-  search(q: string, filters: SearchFilters = {}) { return this.get<SearchResults>("/search", { q, ...filterParams(filters) }); }
+  // `close`: when nothing matches, what comes close.
+  search(q: string, filters: SearchFilters = {}, close = false) { return this.get<SearchResults>("/search", { q, ...filterParams(filters), ...(!close && { close: "0" }) }); }
 
   // Files added to notes. `query` is the name, or a sealed file's
   // ciphertext and key version.

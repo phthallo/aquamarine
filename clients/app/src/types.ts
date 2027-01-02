@@ -528,6 +528,8 @@ export interface SearchResults {
   records: SearchRecord[];
   // Not from an older server.
   messages?: FoundMessage[];
+  // Nothing matches, and these come close (close_matches.ts).
+  close?: boolean;
 }
 
 // A message in a channel, whose author's name and `snippet`, a line of it around
