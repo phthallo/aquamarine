@@ -7316,7 +7316,7 @@ fn write_offsets(args: &mut Map<String, Value>, keys: &[&str], zone: Tz) {
 
 /// Writes an all-day event's midnights as days alone: with the offset of
 /// another zone than the event's, midnight is in the middle of its day.
-fn write_days(args: &mut Map<String, Value>) {
+pub(super) fn write_days(args: &mut Map<String, Value>) {
     for key in ["starts_at", "ends_at"] {
         if let Some(Value::String(text)) = args.get_mut(key)
             && text.get(11..16) == Some("00:00")

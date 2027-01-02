@@ -1217,7 +1217,9 @@ pub(super) async fn save(
     .bind(time::now())
     .execute(&mut *conn)
     .await?;
-    if preferences::get(&workspace, "timezone") != preferences::get(&workspace_before, "timezone") {
+    let was = preferences::get(&workspace_before, "timezone");
+    if preferences::get(&workspace, "timezone") != was {
+        calendar::keep_days(conn, account, time::zone_of(&workspace_before)).await?;
         super::workflow_starts::rezone(conn, account).await?;
     }
     if state.preferences != before.preferences || state.onboarded_at != before.onboarded_at {

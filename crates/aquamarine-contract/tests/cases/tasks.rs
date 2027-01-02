@@ -1495,6 +1495,7 @@ fn autoplan(env: &Env) -> Outcome {
         ("Pacific/Kiritimati", 1, 1, "", None, vec![1]),
         ("Etc/GMT+12", 1, 2, "", None, vec![1, 2]),
         ("no zone", 1, 1, "", None, vec![1]),
+        ("moved", 1, 1, "", None, vec![1]),
         ("no length", 1, 1, "", None, vec![1]),
         (
             "America/New_York",
@@ -1530,7 +1531,7 @@ fn autoplan(env: &Env) -> Outcome {
         // As they were saved before events had a zone, and before the end was
         // the day after.
         let change = match zone {
-            "no zone" => "timezone = NULL",
+            "no zone" | "moved" => "timezone = NULL",
             "no length" => "ends_at = starts_at",
             _ => "title = title",
         };
@@ -1540,6 +1541,13 @@ fn autoplan(env: &Env) -> Outcome {
             ))
             .bind(ws.account_id),
         )?;
+        if zone == "moved" {
+            ws.patch(
+                "/me",
+                json!({ "preferences": { "timezone": "America/New_York" } }),
+            )?
+            .ok()?;
+        }
         for n in 0..4 {
             let plan = json!({ "from": day(n), "to": day(n), "preview": true });
             let resp = ws.post("/tasks/autoplan", plan)?;
