@@ -83,7 +83,7 @@ export function undoably<T>(store: Store, actions: AiAction[], accept: () => Pro
   // A tab the person may not see comes or changes, so a notice says so.
   if (own.some(makesView)) void running.then(() => {
     const done = applied()
-    if (done.length && here()) notice({ text: done.length > 1 ? doneText(done) : summaryText(done[0]).replace(/^(Add|Change)\b/, (verb) => (verb === "Add" ? "Added" : "Changed")), action: { label: "Undo", run: () => void takeBack() } })
+    if (done.length && here()) notice({ text: done.length > 1 ? doneText(done) : summaryText(done[0]).replace(/^(Add|Change|Schedule)\b/, (verb) => (verb === "Add" ? "Added" : `${verb}d`)), action: { label: "Undo", run: () => void takeBack() } })
   }, () => {})
   return running
 }

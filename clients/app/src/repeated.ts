@@ -17,6 +17,7 @@ const TELLS = /^(?:(?:ok|okay|done|sure)[,:]? )?(?:i've|i have|i)(?: also)? /;
 const MORE: Record<string, string[]> = {
   Add: ["create", "created", "creating", "put", "set", "scheduled", "schedule", "scheduling", "planned", "planning"],
   Change: ["move", "moved", "moving", "reschedule", "rescheduled", "rescheduling", "update", "updated", "updating"],
+  Schedule: ["change", "changed", "changing", "move", "moved", "moving", "reschedule", "rescheduled", "rescheduling", "set", "update", "updated", "updating"],
   Plan: ["schedule", "scheduled", "scheduling", "move", "moved", "moving"], Delete: ["remove", "removed", "removing"]
 };
 
