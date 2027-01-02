@@ -1478,9 +1478,11 @@ describe("outbox", () => {
     it.each([
       ["and the feed tells while the create is put off", true, false],
       ["and the create is answered 410", false, false],
-      ["with a restart between each step", true, true]
-    ])("is saved by Try again when the server had a first copy, %s", async (_, putOff, restart) => {
+      ["with a restart between each step", true, true],
+      ["and was given a time once done, with no list of its task here", false, false, true]
+    ])("is saved by Try again when the server had a first copy, %s", async (_, putOff, restart, timed = false) => {
       const at = await open();
+      if (timed) at.store.subtasks.clear();
       const step = async () => { if (restart) await at.relaunch(); };
       at.lose = true;
       const { id } = await at.store.createTask({ title: "Glue", parent_id: "p" });
@@ -1489,6 +1491,7 @@ describe("outbox", () => {
       at.server.state.down = true;
       await at.store.updateTask(id, { title: "Glue sticks" });
       await at.store.completeTask(id);
+      if (timed) await at.store.updateTask(id, { scheduled_at: "2026-11-05T09:00:00Z" });
       await at.store.flush();
       await step();
       at.server.state.down = false;
@@ -1610,15 +1613,16 @@ describe("outbox", () => {
       expect([at.everywhere("Glue"), at.store.pending, at.store.tasks.has("p"), at.told]).toEqual([undone ? 1 : 0, undone ? 1 : 0, false, []]);
     });
 
-    it.each(["a day later", "after a reset", "after signing in again"])("becomes a draft with its reason once a full refresh runs %s, for each subtask of each deleted task", async (when) => {
+    it.each([["a day later", 503], ["after a reset", 503], ["after signing in again", 503], ["after a reset", 403]])("becomes a draft with its reason once a full refresh runs %s, for each subtask of each deleted task, each asked for once while that answers %s", async (when, code) => {
       const at = await open(["p", "q", "kept"], { encrypted: when === "a day later" });
       for (const [title, id] of [["One", "p"], ["Two", "p"], ["Three", "p"], ["Four", "q"], ["Five", "kept"]]) await at.refusedUnder(title, id);
       at.gone("p", false);
       at.gone("q", false);
+      const lookups = /** @type {string[]} */ ([]);
       // The list stops at 5000 tasks, so a task it lacks can still be there.
       at.answer = (method, path) => {
         if (method === "GET" && path === "/tasks") return Response.json([]);
-        if (/^\/tasks\/(p|q|kept)$/.test(path)) return status(503);
+        if (/^\/tasks\/(p|q|kept)$/.test(path)) { lookups.push(path); return status(code); }
       };
       const next = async () => { await at.store.idle(); await at.store.sync(); await at.store.idle(); };
       if (when === "a day later") {
@@ -1639,6 +1643,10 @@ describe("outbox", () => {
       }
       await next();
       expect([at.drafts(), at.store.pending]).toEqual([[], 5]);
+      lookups.length = 0;
+      await next();
+      // A sync sends twice, and each time stops asking at the first 503.
+      expect(lookups).toEqual(["/tasks/p", "/tasks/q", "/tasks/kept"].slice(0, code === 503 ? 2 : 3));
 
       const lookup = at.answer;
       at.answer = (method, path) => (path === "/tasks" ? lookup(method, path) : undefined);

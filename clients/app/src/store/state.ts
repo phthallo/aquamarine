@@ -1,4 +1,4 @@
-import { Api, Superseded } from "../api";
+import { Api, type ApiError, Superseded } from "../api";
 import type { AnswerSheet, Account, Calendar, CalendarEvent, FocusSession, Me, Member, Notification, Page, PageKind, Project, Routine, Task, Today } from "../types";
 import type { Store } from "../store";
 import { fmtTime, setDateFormat, setWorkspaceClock } from "../format";
@@ -520,6 +520,9 @@ export abstract class StoreState extends EventTarget {
   // Whether the server still has a task that unsent subtasks are under, as
   // it last said. Asked again after a full refresh or a restart.
   protected parentThere = new Map<string, boolean>();
+  // The tasks the server gave no answer about since the last sync began, with
+  // the error.
+  protected unanswered = new Map<string, ApiError>();
 
   // The open workspace's members, kept in the next snapshot so a start with
   // no network still knows whether the workspace is shared. Empty until
