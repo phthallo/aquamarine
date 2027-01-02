@@ -28,3 +28,4 @@
 - 2027-01-02T13:30Z night: merged #657; opened #658 (search-chip) and #659 (capture-batch).
 - 2027-01-02T13:32Z night: merged #658 and #659.
 - 2027-01-02T13:45Z night: CI and Image passed on main for #658 and #659. own-links has no report yet.
+- 2027-01-02T14:15Z night: nothing to do. No new report; own-links has a build (84d3825be, 12:58Z) but still no report branch.
