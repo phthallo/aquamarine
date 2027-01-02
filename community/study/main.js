@@ -468,7 +468,8 @@ async function reconcileAll() {
 const synced = async (a, course, zone, undo, on) => ({ ...(await syncTask(a, wantedTask(a, course), undo, on)), ...(await syncEvent(a, course, zone, undo, on)) });
 
 // Whether a pass has nothing to write for an assessment, going by the lists it
-// has read: the same steps, stopped at the first write.
+// has read: the same steps, stopped at the first write. With `events` null its
+// event is left out.
 async function settled(a, course, zone, events) {
   let writes = false;
   const write = async () => {
@@ -921,11 +922,34 @@ aquamarine.views.register({
   }
 });
 
+// The changes in Lists that the widget last started a pass for. It draws at
+// every change in the app, so one that a pass could not take over, such as
+// offline, doesn't start another each time.
+let followed = "[]";
+
+// Starts a pass when a task was ticked or moved in Lists. Only a task changed
+// after its record counts: this device can have the record as another one just
+// saved it, and the task still as it was. A missing task is made on a visit, as
+// each device that shows the widget would make one.
+async function follow(assessments, zone) {
+  const changed = [];
+  for (const a of assessments) {
+    if (await settled(a, null, zone, null)) continue;
+    const task = await taskOrNull(a.data.task_id);
+    if (task && !(Date.parse(task.updated_at) <= Date.parse(a.updated_at))) changed.push([a.id, a.data, task.status, task.due_on]);
+  }
+  const now = JSON.stringify(changed);
+  if (now === followed) return;
+  followed = now;
+  if (changed.length) await reconcile();
+}
+
 aquamarine.widgets.register({
   kind: "coming-up",
   name: "Coming up",
   async render() {
     const [courses, assessments, { zone }] = await Promise.all([listAll(COURSES), listAll(ASSESSMENTS), workspaceInfo()]);
+    follow(assessments, zone).catch(() => {});
     const today = dayIn(new Date(), zone);
     const byId = new Map(courses.map((c) => [c.id, c]));
     const soon = assessments.filter((a) => open(a.data) && byId.has(a.data.course_id) && DAY.test(a.data.due || "") && a.data.due >= today).sort(byDue).slice(0, 5);
