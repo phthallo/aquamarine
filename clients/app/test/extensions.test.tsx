@@ -6027,6 +6027,43 @@ describe("note references", () => {
     localStorage.clear();
   }, 15000);
 
+  it("shows what a sentence says of a new person, saves it in one write and takes it all back with one Undo", async () => {
+    const contacts = [{ type: "email", value: "nadia@example.org" }];
+    const { server, store } = await community("people", (path, body) => {
+      if (path === "/ai/settings") return { ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" };
+      if (path !== "/ai/suggestions") return [];
+      const p = (body as AiSuggestionRequest).paragraphs[0];
+      if (!p.text.startsWith("Nadia Petrov")) return { suggestions: [] };
+      return { suggestions: [{ paragraph_id: p.id, span: [0, 12], kind: "person", fields: { title: "Nadia Petrov", name: "Nadia Petrov", birthday: "--05-03", contacts, job: "potter" }, blanks: [], confidence: 0.8, label: "person Nadia Petrov" }] };
+    });
+    const people = () => server.state.records.filter((r: any) => r.collection === "people");
+    server.me.user.ai_enabled = true;
+    server.state.pages.push({ id: "n1", title: "Week", body: "", updated_at: "2026-11-01T10:00:00Z" });
+    await store.refresh();
+    // The AI's alone: the device reads a plan in the day.
+    saveSuggestions(store, false);
+    const { screen, view, typeAtEnd } = await sourceEditor(store, { page: vi.fn(), go: vi.fn() } as unknown as Nav, "n1");
+    const text = "Nadia Petrov is a potter, born 3 May, nadia@example.org\n";
+    typeAtEnd(text);
+
+    await vi.waitFor(() => expect(proposals(screen.el).map((d) => d.ariaLabel)).toEqual(["Add person: Nadia Petrov"]), { timeout: 5000 });
+    proposals(screen.el)[0].click();
+    expect([...document.querySelectorAll(".suggest-menu .sg-note")].map((n) => n.textContent)).toEqual(["3 May · nadia@example.org · potter"]);
+    choose("Add to People");
+    await vi.waitFor(() => expect(view.state.doc.toString()).toContain("[@Nadia Petrov](aquamarine:people/"));
+    expect(people().map((r: any) => r.data)).toEqual([{ name: "Nadia Petrov", birthday: "--05-03", contacts, job: "potter" }]);
+    const undo = await vi.waitFor(() => {
+      const line = screen.el.querySelector(".suggest-line")!;
+      expect(line.textContent).toBe("Added Undo");
+      return line.querySelector("button")!;
+    });
+    undo.click();
+    await vi.waitFor(() => expect(people()).toEqual([]));
+    expect(view.state.doc.toString()).toBe(text);
+    screen.dispose!();
+    localStorage.clear();
+  }, 15000);
+
   it("offers a lower-case name inside a task's words as a new person when no one in People has it", async () => {
     const { server, store } = await community("people", (path, body) => {
       if (path === "/ai/settings") return { ai_enabled: true, ready: true, providers: [], servers: [], ai_instructions: "" };
