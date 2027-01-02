@@ -94,6 +94,9 @@ export interface CaptureMessage {
   refused?: boolean;
   // Try again is writing it to the note.
   retrying?: boolean;
+  // It was given up before its checkbox lines were made tasks, so Try again
+  // makes them.
+  unmade?: true | undefined;
   // Where the AI filed the entry besides the daily note, until undone.
   filed?: Filed | null;
   // The links the AI put on the entry's words, until undone: the names of
@@ -188,7 +191,7 @@ const WAITING = "it goes in once the server can be reached.";
 export function waitsForServer(message: CaptureMessage) {
   return message.failed === WAITING;
 }
-interface Kept { id: string; text: string; sent: string; day: string | null; failed: string }
+interface Kept { id: string; text: string; sent: string; day: string | null; failed: string; unmade?: true | undefined }
 interface KeptList { captures: Kept[]; removed: string[]; plain: boolean }
 // Where the entries held while filing is set to Suggest are kept, sealed
 // under this id while notes are encrypted. Only today's are kept.
@@ -404,6 +407,7 @@ export class CaptureChat {
     this.removed.clear();
     this.writing.clear();
     this.writes.clear();
+    this.unhandled.clear();
     this.making.clear();
     this.lastWrite = Promise.resolve();
     this.abandoned.clear();
@@ -445,6 +449,8 @@ export class CaptureChat {
   // the kept list meanwhile.
   private writing = new Set<string>();
   private writes = new Map<string, Promise<void>>();
+  // Messages sent whose checkbox lines are not read yet, by id.
+  private unhandled = new Set<string>();
   private lastWrite: Promise<unknown> = Promise.resolve();
   // Messages whose checkbox lines are not tasks yet, and their entries. Not
   // the phone's, which stay listed until they are.
@@ -487,7 +493,7 @@ export class CaptureChat {
       const known = new Set(this.live.keys());
       const back = kept.captures.filter((k) => !known.has(k.id)).map((k): CaptureMessage => ({
         id: k.id, text: k.text, chip: false, pageId: null, written: null, leftOut: false, sent: new Date(k.sent), run: null,
-        plain: false, tasks: 0, quick: [], error: null, day: k.day, failed: k.failed
+        plain: false, tasks: 0, quick: [], error: null, day: k.day, failed: k.failed, unmade: k.unmade
       }));
       for (const m of back) this.live.set(m.id, m);
       this.messages = [...back.map((m) => ({ ...m })), ...this.messages];
@@ -654,7 +660,7 @@ export class CaptureChat {
         const removed = new Set([...stored.removed, ...this.removed]);
         this.dropRemoved(removed);
         const ours: Kept[] = [...this.live.values()].filter((m) => m.failed && !this.writing.has(m.id))
-          .map((m) => ({ id: this.keepId(m), text: m.text, sent: m.sent.toISOString(), day: m.day, failed: m.failed! }));
+          .map((m) => ({ id: this.keepId(m), text: m.text, sent: m.sent.toISOString(), day: m.day, failed: m.failed!, unmade: m.unmade }));
         const mine = new Set(ours.map((k) => k.id));
         const captures = [...stored.captures.filter((k) => !removed.has(k.id) && !mine.has(k.id)), ...ours]
           .sort((a, b) => a.sent.localeCompare(b.sent)).slice(-KEPT_MAX);
@@ -746,6 +752,7 @@ export class CaptureChat {
           return;
         }
         if (!this.store.stale(generation)) await this.journal(message, generation);
+        if (message.unmade && message.written) await this.makeLeft(message, generation).catch(failed);
       } finally {
         this.writing.delete(id);
         message.retrying = false;
@@ -958,6 +965,7 @@ export class CaptureChat {
     const { generation } = this.store;
     // Counted as being written from now, so a leave before its turn keeps it.
     if (!message.chip) this.writing.add(message.id);
+    this.unhandled.add(message.id);
     const next = () => this.handle(message, generation);
     this.queue = this.queue.then(next, next);
     return this.queue;
@@ -1520,6 +1528,7 @@ export class CaptureChat {
     }
     if (!message.chip && !message.written) await this.journal(message, generation);
     if (left()) return;
+    this.unhandled.delete(message.id);
     if (message.prompt === "") {
       // Nothing for the AI to read: one from the phone comes off its list.
       await this.startRun(message);
@@ -2052,6 +2061,22 @@ export class CaptureChat {
     };
   }
 
+  // Makes the tasks of a message that was given up before, now that it is in
+  // its note. As then, without the AI.
+  private async makeLeft(message: CaptureMessage, generation: number) {
+    message.unmade = undefined;
+    if (!taskLines(message.text).length) return;
+    const from = { pageId: message.pageId!, anchor: entryAnchor(message.written!) };
+    await this.whileMaking(message, from, async () => {
+      const add = await this.readLines(message, { ...from, entry_read: false });
+      if (this.store.stale(generation) || this.abandoned.has(message.id)) return;
+      const { ids, failed } = await add();
+      message.plain = true;
+      message.tasks += ids.length;
+      if (failed) throw failed.reason;
+    });
+  }
+
   // Runs `work`, which makes the tasks of the message's checkbox lines. A
   // leave waits for it, and then makes them itself (abandonWrites).
   private async whileMaking<T>(message: CaptureMessage, from: JournalSource | undefined, work: () => Promise<T>) {
@@ -2246,6 +2271,7 @@ export class CaptureChat {
     for (const m of left) {
       this.abandoned.add(m.id);
       this.writing.delete(m.id);
+      if (this.unhandled.has(m.id)) m.unmade = true;
       m.failed ??= "Not written: you left this workspace before it was saved.";
       this.update(m);
     }
