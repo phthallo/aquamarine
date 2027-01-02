@@ -43,6 +43,8 @@
 /* Extension tabs. Extensions bring no CSS of their own, so these classes are the vocabulary they build with. */
 .ext-view-body[aria-busy="true"] { cursor: progress; }
 .ext-frame { display: block; width: 100%; border: 0; background: transparent; }
+/* "+N more" under the last whole row of a widget on e-ink (frame.js). */
+.ext-rest { position: fixed; color: var(--ink-3); font-size: var(--text-xs); line-height: 1.6; }
 .widget-body.ext-frame-host > .ext-frame-slot { flex: 1; min-height: 0; display: flex; }
 .widget-body.ext-frame-host > .ext-frame-slot[hidden] { display: none; }
 .widget-body.ext-frame-host .ext-frame { flex: 1; height: 100%; }
