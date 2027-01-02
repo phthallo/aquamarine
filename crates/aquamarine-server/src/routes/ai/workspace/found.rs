@@ -381,7 +381,9 @@ async fn ranked(
 }
 
 /// [`ranked`] for the search that people type in, where `sql` can also read
-/// the `tag` that narrows it, as `$2`.
+/// the `tag` that narrows it, as `$2`. Without one nothing else is bound: a
+/// connection keeps one prepared statement for the same text, and [`ranked`]
+/// can send that text with the workspace alone.
 pub(in crate::routes) async fn close(
     conn: &mut PgConnection,
     account: Uuid,
@@ -390,7 +392,10 @@ pub(in crate::routes) async fn close(
     tag: Option<&str>,
     limit: usize,
 ) -> Result<Notes, sqlx::Error> {
-    let rows = sqlx::query(sql).bind(account).bind(tag);
+    let mut rows = sqlx::query(sql).bind(account);
+    if let Some(tag) = tag {
+        rows = rows.bind(tag);
+    }
     scan(rows.fetch(conn), query, limit).await
 }
 
