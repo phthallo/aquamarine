@@ -23,17 +23,17 @@
 .ink-boxes-layer { z-index: calc(var(--z-raised) + 2); }
 /* No height of its own, so the hours keep their space. */
 .calendar-ink-corner { position: sticky; bottom: 0; flex: none; height: 0; z-index: calc(var(--z-raised) + 3); }
-.calendar-ink-corner .ink-tools { position: absolute; top: auto; right: 12px; bottom: 12px; float: none; margin: 0; }
-
-/* An extension view's tools sit on their own line above the frame. */
-.ext-ink-tools { float: none; width: fit-content; margin: 0 0 4px auto; }
+.calendar-ink-corner .ink-tools { position: absolute; top: auto; right: 12px; bottom: 12px; margin: 0; }
 
 /* The copy a textarea's text is measured through. */
 .ink-mirror { position: absolute; visibility: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; border-color: transparent; }
 
-.ink-tools { position: sticky; top: 0; z-index: var(--z-raised); display: flex; justify-content: flex-end; gap: 2px; float: right; margin: 0 0 4px 8px; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+/* On a line of its own, above the first words. */
+.ink-tools { position: sticky; top: 0; z-index: var(--z-raised); display: flex; gap: 2px; width: fit-content; margin: 0 0 4px auto; padding: 2px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); }
+/* Turning a page would leave it over the first lines there. */
+[data-paged] .ink-tools { position: static; }
 
-.ink-loose { clear: both; margin-top: var(--space); padding-top: 8px; border-top: 1px solid var(--line); }
+.ink-loose { margin-top: var(--space); padding-top: 8px; border-top: 1px solid var(--line); }
 .ink-loose h3 { display: flex; align-items: baseline; gap: 6px; margin: 0 0 6px; }
 .ink-loose-count { font-weight: 400; font-variant-numeric: tabular-nums; }
 .ink-loose ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
