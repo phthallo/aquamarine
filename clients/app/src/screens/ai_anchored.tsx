@@ -207,6 +207,11 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
   // as Today's write box (whose width it then takes) or a canvas's zoom
   // control and pen tools; those carry data-bottom-chrome.
   let box: HTMLDivElement | undefined;
+  // The write box it is lined up with gets its own width a moment after its
+  // pane does.
+  let under: Element | null = null;
+  const sized = typeof ResizeObserver === "function" ? new ResizeObserver(() => lift()) : undefined;
+  onCleanup(() => sized?.disconnect());
   const lift = () => {
     if (!box) return;
     for (const p of PILL_PLACE) box.style.removeProperty(p);
@@ -217,12 +222,19 @@ export function AnchoredAi(props: { store: Store; nav: Navigate; route: () => st
     let composer: DOMRect | undefined;
     for (const bar of uncovered(document.querySelectorAll("[data-bottom-chrome], .today-tray, .ai-chat, .calendar-proposals .ai-proposal-bar"))) {
       // Today's tray is a whole column on wide screens; only its box is low.
-      const own = bar.querySelector(".composer")?.getBoundingClientRect();
+      const write = bar.querySelector(".composer");
+      const own = write?.getBoundingClientRect();
       const b = own ?? bar.getBoundingClientRect();
       if (!b.width || b.right <= r.left || b.left >= r.right || b.bottom <= r.top || b.top >= innerHeight) continue;
       top = Math.min(top, b.top);
       right = Math.max(right, b.right);
-      composer ??= own;
+      if (own && !composer) {
+        composer = own;
+        if (under !== write) {
+          sized?.disconnect();
+          sized?.observe((under = write!));
+        }
+      }
     }
     if (top === Infinity) return;
     // Lined up with the box or bar it sits on.

@@ -799,7 +799,7 @@ describe("page", () => {
     const total = q<HTMLButtonElement>(el, ".rich-host .line-total-button");
     expect(total.textContent).toBe("$10.00");
     total.click();
-    expect([...total.parentElement!.querySelectorAll(".line-total-lines li")].map((li) => li.textContent)).toEqual(["2 * $3$6.00", "$4$4.00"]);
+    expect([...document.querySelectorAll(".line-total-lines li")].map((li) => li.textContent)).toEqual(["2 * $3$6.00", "$4$4.00"]);
     // Amounts in two sections: the note's total sits above its first line.
     const noteRow = (host: string) => el.querySelector(`${host} .line-totals-note`)?.textContent ?? null;
     expect(noteRow(".rich-host")).toBe("$16.00");

@@ -2,6 +2,7 @@ import { plainLine, type Block } from "../suggestions";
 import { calculate, deviceLocale, mentionsCurrency, type CalcOptions, type Calculation, type LineValue, type Quantity } from "../line_values/calc";
 import { checklistCounts, noteTotals } from "../line_values/totals";
 import { isCurrency, valueText } from "../line_values/ai_values";
+import { anchor } from "../ui/anchored";
 
 // Answers at the end of calculation lines, and the answer offered after a
 // trailing "=", for both editors (see suggest.ts, which draws them). They
@@ -175,7 +176,6 @@ export function totalElement(t: PlacedTotal) {
   button.setAttribute("aria-expanded", "false");
   const list = document.createElement("ul");
   list.className = "line-total-lines";
-  list.hidden = true;
   for (const line of t.lines) {
     const item = document.createElement("li");
     const text = document.createElement("span");
@@ -186,12 +186,29 @@ export function totalElement(t: PlacedTotal) {
     list.append(item);
   }
   button.addEventListener("mousedown", (e) => e.preventDefault());
+  let shut: (() => void) | undefined;
+  // On the body while it shows, over the AI cards that lie over a full screen
+  // pane. It goes when its total leaves the screen.
+  const show = () => {
+    document.body.append(list);
+    const release = anchor(button, list, "bottom-end");
+    const seen = typeof IntersectionObserver === "function" ? new IntersectionObserver((all) => { if (!all.at(-1)!.isIntersecting) shut?.(); }) : undefined;
+    seen?.observe(button);
+    button.setAttribute("aria-expanded", "true");
+    shut = () => {
+      shut = undefined;
+      seen?.disconnect();
+      release();
+      list.remove();
+      button.setAttribute("aria-expanded", "false");
+    };
+  };
   button.addEventListener("click", (e) => {
     e.preventDefault();
-    list.hidden = !list.hidden;
-    button.setAttribute("aria-expanded", String(!list.hidden));
+    if (shut) shut();
+    else show();
   });
-  el.append(button, list);
+  el.append(button);
   return el;
 }
 
