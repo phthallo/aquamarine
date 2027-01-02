@@ -8407,6 +8407,9 @@ fn capture_lines(env: &Env) -> Outcome {
     const MUM_MILK: &str = "- [ ] call mum\n- [ ] buy milk";
     const PARTY: &str = "- [ ] plan party\n- [ ] buy milk";
     const NESTED: &str = "- [ ] plan party\n  - [ ] invite friends";
+    // "buy milk tomorrow", and "buy milk".
+    const JAPANESE: &str = "明日牛乳を買う";
+    const JAPANESE_MUM: &str = "- [ ] 明日牛乳を買う\n- [ ] call mum";
     let services = super::sources::Services::start()?;
     let member = |local: bool| -> Result<Workspace, String> {
         let ws = enabled(env)?;
@@ -8450,7 +8453,7 @@ fn capture_lines(env: &Env) -> Outcome {
         &'static [(&'static str, Option<usize>, Option<usize>)],
         &'static [&'static str],
     );
-    let cases: [Told; 7] = [
+    let cases: [Told; 9] = [
         (
             MILK_MUM,
             ["buy milk", "call mum"],
@@ -8518,6 +8521,23 @@ fn capture_lines(env: &Env) -> Outcome {
                 ("Invite friends", None, Some(0)),
             ],
             &["plan party"],
+        ),
+        // No number, and only some of the line's words or none.
+        (
+            JAPANESE_MUM,
+            [JAPANESE, "call mum"],
+            &[0],
+            false,
+            &[("牛乳を買う", None, None)],
+            &["call mum"],
+        ),
+        (
+            JAPANESE_MUM,
+            [JAPANESE, "call mum"],
+            &[0, 1],
+            false,
+            &[("Buy milk", None, None)],
+            &[],
         ),
     ];
     let mut wrong = Vec::new();
@@ -8770,6 +8790,44 @@ fn capture_lines(env: &Env) -> Outcome {
         .ok()?;
     }
     settled(&ws, "a device's run", &["Ring dad", "Ring mum"])?;
+
+    // The member renames a line's task before the model sends it.
+    let ws = member(true)?;
+    let mum = ws.create("/tasks", json!({ "title": "call mum" }))?;
+    let read = |ws: &Workspace, prompt: &str, ids: Value| {
+        ws.create(
+            "/ai/runs",
+            json!({ "prompt": prompt, "context": { "capture": true, "quick_task_ids": ids } }),
+        )
+    };
+    let call = |ws: &Workspace, run: &str, title: &str| {
+        let (name, arguments) = make(title, None, None);
+        ws.post(
+            &format!("/ai/runs/{run}/tool_calls"),
+            json!({ "calls": [{ "id": title, "name": name, "arguments": arguments }] }),
+        )?
+        .ok()
+    };
+    let run = read(&ws, "- [ ] call mum tomorrow", json!([mum]))?;
+    ws.patch(&format!("/tasks/{mum}"), json!({ "title": "Ring mum" }))?
+        .ok()?;
+    call(&ws, &run, "Call mum")?;
+    settled(&ws, "a renamed task", &["Ring mum"])?;
+
+    // What the model made from a plain line stays undone in that entry. The
+    // same words in a new entry are a new task.
+    let ws = member(true)?;
+    let run = read(&ws, JAPANESE, json!([]))?;
+    call(&ws, &run, JAPANESE)?;
+    let made = ws.get(&format!("/ai/runs/{run}"))?;
+    let made = made.at("/actions/0/id").as_str().unwrap_or_default();
+    ws.post(&format!("/ai/actions/{made}/undo"), json!({}))?
+        .ok()?;
+    call(&ws, &run, JAPANESE)?;
+    call(&ws, &run, "牛乳を買う")?;
+    settled(&ws, "a plain line's undone task", &[])?;
+    call(&ws, &read(&ws, JAPANESE, json!([]))?, JAPANESE)?;
+    settled(&ws, "the same line in a new entry", &[JAPANESE])?;
 
     // Subtasks of the party: two lines with the same words keep a task each,
     // the parent's id counts in capitals too, and a call that comes again after

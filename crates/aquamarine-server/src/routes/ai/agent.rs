@@ -28,6 +28,7 @@ use serde_json::{Map, Value, json};
 use sqlx::postgres::PgRow;
 use sqlx::{Connection, PgConnection, PgPool, Row};
 use tokio::sync::{oneshot, watch};
+use unicode_general_category::{GeneralCategory, get_general_category};
 use uuid::Uuid;
 
 use super::actions::{ActionStatus, service_text};
@@ -5093,6 +5094,8 @@ fn from_journal(context: &Map<String, Value>, args: &mut Map<String, Value>) {
 const QUICK_GONE: &str =
     "The task the app saved from this checkbox line was removed. Don't make it again.";
 
+const TOOK_BACK: &str = "The user took this back while you read the entry. Don't make it again.";
+
 /// What a capture run's `tasks_create` does when the app already saved the
 /// message's checkbox lines as tasks (`quick_task_ids`).
 #[derive(Debug, PartialEq)]
@@ -5211,7 +5214,24 @@ async fn quick_task(
             (title, made.get(toolbox::LINE).and_then(line_number))
         })
         .collect();
-    let Some(at) = pair_quick(&titles, &lines, claimed, &title, line, under, &turn) else {
+    // Whether `title` can be what the line says, as the app or a model reads it.
+    let has = |at: usize, title: &str| {
+        lines.get(at).is_some_and(|line| {
+            holds(line.text, title)
+                || title_words(&crate::routes::captures::title_of(line.text, ws))
+                    == title_words(title)
+        })
+    };
+    let renamed = |at: usize| titles[at].is_some_and(|now| !lines.is_empty() && !has(at, now));
+    let paired = pair_quick(&titles, &lines, claimed, &title, line, under, &turn);
+    let paired = paired.or_else(|| {
+        let used = |at: usize| claimed.iter().any(|(line, _)| *line == at);
+        let open = |at: usize| titles[at].is_some() && (used(at) || !renamed(at));
+        let removed = |at: usize| titles[at].is_none();
+        line.is_none()
+            .then(|| taken_back_line(&run.prompt, &lines, &title, under, &has, &open, &removed))?
+    });
+    let Some(at) = paired else {
         return Ok(Quick::Create);
     };
     let Some(task) = &saved[at] else {
@@ -5221,6 +5241,10 @@ async fn quick_task(
         return Ok(Quick::Same(task.id));
     }
     let mut changes = quick_changes(task, args, ws.zone);
+    // The member's own name for it stays.
+    if renamed(at) {
+        changes.remove("title");
+    }
     // `tasks_update` refuses all of a change that has a parent it can't take.
     let takes = match parent_id {
         Some(id) if task.parent_id == Some(id) => false,
@@ -5314,6 +5338,65 @@ fn title_words(text: &str) -> Vec<String> {
         .filter(|w| !w.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+/// Whether the words of `title` stand together in `text`. Where a script has
+/// no capitals, a title can start or end inside what `title_words` takes for
+/// one word, as many of those put no space between words.
+fn holds(text: &str, title: &str) -> bool {
+    let (text, title) = (title_words(text).join(" "), title_words(title).join(" "));
+    let inside = |before: Option<char>, after: Option<char>| {
+        let (Some(before), Some(after)) = (before, after) else {
+            return false;
+        };
+        let kind = get_general_category(after);
+        let cased = |c: char| {
+            c.is_alphanumeric() && get_general_category(c) != GeneralCategory::OtherLetter
+        };
+        matches!(
+            kind,
+            GeneralCategory::NonspacingMark | GeneralCategory::SpacingMark
+        ) || (cased(before) && cased(after))
+    };
+    !title.is_empty()
+        && text.match_indices(&title).any(|(at, found)| {
+            let (before, after) = (&text[..at], &text[at + found.len()..]);
+            !inside(before.chars().next_back(), title.chars().next())
+                && !inside(title.chars().next_back(), after.chars().next())
+        })
+}
+
+/// The line of a task that has neither a number nor the line's words: one
+/// whose task the member removed or renamed (`open` is false for the rest),
+/// when it has the task's title and the message's other text doesn't. When the
+/// message is only lines whose tasks were all removed, it is from one of them.
+fn taken_back_line(
+    prompt: &str,
+    lines: &[Line],
+    title: &str,
+    under: Option<Option<usize>>,
+    has: &dyn Fn(usize, &str) -> bool,
+    open: &dyn Fn(usize) -> bool,
+    removed: &dyn Fn(usize) -> bool,
+) -> Option<usize> {
+    let other = |line: &&str| !line.trim().is_empty() && checkbox_lines(line).is_empty();
+    let mut others = prompt.split('\n').filter(other).peekable();
+    let only_lines = others.peek().is_none();
+    if others.any(|line| holds(line, title)) {
+        return None;
+    }
+    let fits = |at: &usize| match under {
+        None => true,
+        Some(parent) => parent.is_some_and(|parent| is_under(lines, parent, *at)),
+    };
+    (0..lines.len())
+        .filter(fits)
+        .filter(|at| !open(*at) && has(*at, title))
+        .min_by_key(|at| (!removed(*at), lines[*at].text.len()))
+        .or_else(|| {
+            let all = only_lines && under.is_none() && (0..lines.len()).all(removed);
+            (all && !lines.is_empty()).then_some(0)
+        })
 }
 
 /// The checkbox line the model's task is from: the one it numbered, or one
@@ -5884,6 +5967,13 @@ async fn handle(
                 None => return Ok(result(&call.id, QUICK_GONE, true)),
             },
         }
+    }
+    if tool.server.is_none()
+        && capture(&run.context)
+        && near_tasks::CHECKED.contains(&tool.action_tool().as_str())
+        && took_back(conn, run, &tool.action_tool(), &args, ws.zone).await?
+    {
+        return Ok(result(&call.id, TOOK_BACK, false));
     }
     if tool.server.is_none()
         && let Some(problem) =
@@ -7485,6 +7575,61 @@ async fn markdown_link_folders(
         }
     }
     Ok(Some(folders))
+}
+
+/// Whether the member took back what this call of a capture run makes: this
+/// run, or the failed one that it tries again, made it with `tool`, and the
+/// change was undone or its record deleted. That is so when both titles have
+/// the same words, or are of one line of the entry and one holds the other.
+/// Two days or two parents make two things.
+async fn took_back(
+    conn: &mut PgConnection,
+    run: &Run,
+    tool: &str,
+    args: &Map<String, Value>,
+    zone: Tz,
+) -> Result<bool, sqlx::Error> {
+    let made: Vec<Value> = sqlx::query_scalar(
+        "SELECT a.arguments FROM ai_actions a WHERE a.ai_run_id IN ( \
+           SELECT $1 UNION ALL SELECT r.id FROM ai_runs r WHERE $2::text IS NOT NULL \
+           AND r.user_id = $4 AND (r.id::text = $2 OR r.context ->> 'retry_of' = $2)) \
+         AND a.tool = $3 \
+         AND (a.status = 'undone' OR (a.status = 'applied' AND a.result ->> 'id' IS NOT NULL \
+           AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = (a.result ->> 'id')::uuid) \
+           AND NOT EXISTS (SELECT 1 FROM calendar_events e WHERE e.id = (a.result ->> 'id')::uuid)))",
+    )
+    .bind(run.id)
+    .bind(run.context.get("retry_of").map(params::to_s))
+    .bind(tool)
+    .bind(run.user_id)
+    .fetch_all(conn)
+    .await?;
+    let title = |args: &Map<String, Value>| args.get("title").map(params::to_s).unwrap_or_default();
+    let parent = |args: &Map<String, Value>| {
+        let id = args.get("parent_id").filter(|id| params::present(id));
+        id.map(params::to_s)
+    };
+    let day = |args: &Map<String, Value>| near_tasks::day_in(args, zone);
+    Ok(made.iter().filter_map(Value::as_object).any(|old| {
+        let two_days = day(old).is_some_and(|old| day(args).is_some_and(|new| new != old));
+        let two_parents = parent(old).is_some_and(|old| parent(args).is_some_and(|new| new != old));
+        !two_days && !two_parents && same_of_entry(&run.prompt, &title(old), &title(args))
+    }))
+}
+
+/// Whether two titles that a model gave are of one thing in the entry.
+fn same_of_entry(entry: &str, one: &str, other: &str) -> bool {
+    let line_of = |title: &str| {
+        let lines = entry.split('\n').enumerate();
+        let found = lines.filter(|(_, line)| holds(line, title));
+        found.min_by_key(|(_, line)| line.len()).map(|(at, _)| at)
+    };
+    let words = title_words(one);
+    if !words.is_empty() && words == title_words(other) {
+        return true;
+    }
+    (holds(one, other) || holds(other, one))
+        && line_of(one).is_some_and(|at| line_of(other) == Some(at))
 }
 
 /// A change of the same run that makes the same thing with the same
