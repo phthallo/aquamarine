@@ -1166,6 +1166,22 @@ describe("capture chat checkbox lines with the AI on", () => {
     store.stop();
   });
 
+  it("puts a lone checkbox line back in the note when Undo deletes its task, and Redo takes it out again", async () => {
+    const { store, server } = await quickChat();
+    clearUndo();
+    const inNote = () => server.state.pages[0].body.split("[ ] buy milk").length - 1;
+    await store.captureChat.send("[ ] buy milk");
+    await store.flush();
+    expect([server.state.tasks.length, inNote()]).toEqual([1, 0]);
+    await undoLast();
+    await store.flush();
+    expect([server.state.tasks.length, inNote()]).toEqual([0, 1]);
+    await redoLast();
+    await store.flush();
+    expect([server.state.tasks.length, inNote()]).toEqual([1, 0]);
+    store.stop();
+  });
+
   it("keeps the parser's task when the AI run fails", async () => {
     const { store, server } = await quickChat([], "fails");
     await store.captureChat.send("- [ ] call mum");
