@@ -914,7 +914,7 @@ fn several_days(args: &Map<String, Value>, zone: Tz) -> bool {
 }
 
 /// The day that the arguments of one of [`CHECKED`] give.
-fn day_in(args: &Map<String, Value>, zone: Tz) -> Option<NaiveDate> {
+pub(super) fn day_in(args: &Map<String, Value>, zone: Tz) -> Option<NaiveDate> {
     let starts = args.get("starts_at");
     let due = args.get("due_on").or(starts).map(params::to_s);
     let at = args.get("scheduled_at").or(starts).map(params::to_s);
