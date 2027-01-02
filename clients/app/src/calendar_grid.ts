@@ -44,11 +44,13 @@ export function lanes<T>(items: Timed<T>[], hourHeight = HOUR_HEIGHT): Placed<T>
 // overlaps nothing is always drawn.
 // With `until`, the end of the column, a block holds its lane for its real
 // time, however tall it is drawn, and ends where the next one under it starts.
-// Without it, `ends` are the ends of the hours drawn together: a short block
+// It is never lower than `line`, so its name is whole.
+// `ends` are the ends of the hours drawn together: a short block
 // that would run past the one after it is drawn up against that end. So is the
 // start of one that goes on past the last of them, into the next day.
-export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HEIGHT, least = MIN_BLOCK_HEIGHT, until?: Date, ends: Date[] = []): { placed: Placed<T>[]; more: More<T>[] } {
-  const drawnMs = until ? LEAST_MS : (least / hourHeight) * 3600000;
+export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HEIGHT, least = MIN_BLOCK_HEIGHT, until?: Date, ends: Date[] = [], line = 0): { placed: Placed<T>[]; more: More<T>[] } {
+  const drawnMs = until ? Math.max(LEAST_MS, (line / hourHeight) * 3600000) : (least / hourHeight) * 3600000;
+  const pageEnd = (item: Timed<T>) => ends.find((at, i) => at > item.start && (at >= item.end || i === ends.length - 1));
   const result: Placed<T>[] = [];
   const more: More<T>[] = [];
   let cluster: { timed: Timed<T>; lane: number }[] = [];
@@ -66,7 +68,7 @@ export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HE
     laneEnds = [];
   };
   for (const item of [...items].sort((a, b) => a.start.getTime() - b.start.getTime())) {
-    const end = until ? undefined : ends.find((at, i) => at > item.start && (at >= item.end || i === ends.length - 1));
+    const end = until && !line ? undefined : pageEnd(item);
     const s = Math.min(item.start.getTime(), end ? end.getTime() - drawnMs : Infinity);
     const timed = s < item.start.getTime() ? { ...item, from: new Date(s) } : item;
     if (laneEnds.length && laneEnds.every((le) => le <= s)) flush();
@@ -81,15 +83,15 @@ export function fitLanes<T>(items: Timed<T>[], max: number, hourHeight = HOUR_HE
     for (const block of result) {
       // A capped one leaves room for the "+N" buttons.
       const starts = [...result.filter((other) => under(block, other)), ...(block.capped ? [] : more)].map((other) => other.start.getTime());
-      block.next = new Date(Math.min(until.getTime(), ...starts.filter((at) => at > block.start.getTime() && at >= block.end.getTime())));
+      block.next = new Date(Math.min((line && pageEnd(block) || until).getTime(), ...starts.filter((at) => at > block.start.getTime() && at >= block.end.getTime())));
     }
   }
   return { placed: result, more };
 }
 
 function drawnHeight(block: Timed<unknown> & { next?: Date }, hourHeight: number, least: number) {
-  if (block.from) return least;
-  const pixels = (to: Date) => (Math.max(0, to.getTime() - block.start.getTime()) / 3600000) * hourHeight;
+  if (block.from && !block.next) return least;
+  const pixels = (to: Date) => (Math.max(0, to.getTime() - (block.from ?? block.start).getTime()) / 3600000) * hourHeight;
   return Math.max(pixels(block.end), Math.min(least, block.next ? pixels(block.next) : Infinity));
 }
 

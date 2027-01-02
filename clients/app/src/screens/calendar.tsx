@@ -137,6 +137,8 @@ const gutter = () => 48 * textScale();
 // The least height of a block on a touch screen, a finger's target.
 const TOUCH_BLOCK = 44;
 const EINK_BLOCK = 48;
+// A line of text in a block there.
+const TOUCH_LINE = 16;
 // All-day items shown per day before "+N more".
 const ALLDAY_SHOWN = 3;
 function fittingMode(mode: Mode, width: number): Mode {
@@ -577,7 +579,7 @@ export function CalendarView(props: { store: Store; nav: Nav; date?: string | un
   type Fitted = ReturnType<typeof fitLanes<Item>>;
   const fitted = createMemo<Map<string, Fitted>>((last) => new Map(items().map((c) => {
     const ends = pageEnds().map((row) => slotAt(c.day.date, row, hours()[0] ?? 0, 1, zone()));
-    const { placed, more } = fitLanes(c.timed, maxLanes(), hourHeight(), least(), coarse() ? ends.at(-1) : undefined, ends);
+    const { placed, more } = fitLanes(c.timed, maxLanes(), hourHeight(), least(), coarse() ? ends.at(-1) : undefined, ends, (eink() ? EINK_LINE : TOUCH_LINE) * textScale());
     const before = last.get(c.day.date);
     const hidden = before?.more.flatMap((m) => m.hidden);
     return [c.day.date, { placed: reuse(before?.placed, placed), more: more.map((m) => ({ ...m, hidden: reuse(hidden, m.hidden) })) }];

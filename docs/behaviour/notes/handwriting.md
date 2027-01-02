@@ -21,7 +21,7 @@ The user opens a note in read mode on a Supernote and underlines "Lunch with Ann
 |---|---|
 | Pen | Writes, whatever the Pen button says. Its eraser end erases. While the pen hovers the surface, the page does not scroll under it, so a stroke is not cut off. |
 | Pen on a link, button, field or the ink toolbar | Does what it would do without ink. |
-| Mouse | Selects text and follows links as before. With the Pen button pressed it writes with the left button; the toolbar it shows has Pen, Eraser and Undo. |
+| Mouse | Selects text and follows links as before. With the Pen button pressed it writes with the left button; the toolbar it shows has Pen, Eraser and Undo. It has a line of its own above the note's first words and stays in view as the note scrolls. On an e-ink display, where the note turns by pages, it stays on the first page. |
 | Finger | Scrolls and taps as before. It never writes. |
 
 - The live stroke is drawn as the pointer moves, from every point the device reports (coalesced events), with no predicted points. On a Supernote with Fast pen ink on, the device's own pen drawing shows the live stroke and the app draws the group once the pen rests.
