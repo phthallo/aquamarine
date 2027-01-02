@@ -67,7 +67,7 @@ The app sends changed paragraphs at settle points: Enter, the end of a sentence,
 
 A paragraph is not sent when:
 - it was already there when the note opened;
-- its text was already answered. Answers are kept on the device by the paragraph's text, and notes with the same date share them. A note without a date keeps its own. When a paragraph is typed there again after the note is reopened, only an answer from the same day counts, because "friday" may mean another day by then. While the note stays open it uses the answers it has, even past midnight;
+- its text was already answered. Answers are kept on the device by the paragraph's text, and notes with the same date share them. A note without a date keeps its own. When a paragraph that names a day or a time, or is under a line that does, is typed there again after the note is reopened, only an answer from the same day counts, because "friday" may mean another day by then. Any other paragraph uses its kept answer on later days too. While the note stays open it uses the answers it has, even past midnight;
 - it is under 12 characters, or under 3 when it sits under other lines (see below);
 - it is a line ending in ":" with lines under it, which is read only as context for them;
 - it is a checked item ("- [x] call Sam") or a struck-out line ("~~call Sam~~"). These get no suggestions from the device either, and the server proposes nothing for them.

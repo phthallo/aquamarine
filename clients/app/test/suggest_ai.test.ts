@@ -377,8 +377,9 @@ describe("AiSuggester", () => {
 
   it.each([
     ["without a date is asked again on a later day", null, "Renew the parking permit friday.", "2026-12-25", 3],
+    ["without a date is answered from the device when it names no day", null, "Renew the parking permit.", "2026-12-25", 2, "2026-12-18"],
     ["with a date is answered from the device on a later day", "2026-12-14", "Return the library books friday.", "2026-12-18", 1]
-  ])("a line typed again in a note %s", async (_, anchor, text, later, requests) => {
+  ])("a line typed again in a note %s", async (_, anchor, text, later, requests, again = later) => {
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 14, 23, 50) });
     const request = vi.fn(async (_: AiSuggestionRequest) => ({ suggestions: [answer({ fields: { title: "Call", due_on: request.mock.calls.length === 1 ? "2026-12-18" : "2026-12-25" } })] }));
     const typed = block(text);
@@ -403,7 +404,7 @@ describe("AiSuggester", () => {
 
     const retyped = open("a", []);
     type(retyped);
-    await vi.waitFor(() => expect(days(retyped)).toEqual([later]));
+    await vi.waitFor(() => expect(days(retyped)).toEqual([again]));
     expect(request).toHaveBeenCalledTimes(requests);
   });
 
