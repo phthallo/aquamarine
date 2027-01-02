@@ -309,6 +309,10 @@ const taskSource = (a, course) => ({
 const sameEvent = (e, w) => e.title === w.title && Date.parse(e.starts_at) === Date.parse(w.starts_at) &&
   Date.parse(e.ends_at) === Date.parse(w.ends_at) && !e.all_day && (e.location || null) === w.location;
 
+// The task that a pass made for each assessment, for a deletion that read the
+// record before the pass put the task's id there.
+const madeTasks = new Map();
+
 async function taskOrNull(id) {
   if (!id) return null;
   return aquamarine.tasks.get(id).catch(() => null);
@@ -341,6 +345,7 @@ async function syncTask(a, wanted, undo, on) {
   if (!task) {
     const made = await on.tasks.create({ title: wanted.title, due_on: wanted.due_on, record_id: wanted.record_id, source: wanted.source });
     undo.push(() => aquamarine.tasks.delete(made.id));
+    madeTasks.set(a.id, made.id);
     const done = scored || d.done === true;
     // Ticking fails offline. The task's id is saved anyway, because without it
     // each pass would make another task.
@@ -556,8 +561,10 @@ async function deleteAssessment(a) {
   await aquamarine.records.delete(ASSESSMENTS, a.id);
   const sessions = await removeSessions(a);
   for (const e of await aquamarine.calendar.list({ record_id: a.id }).catch(() => [])) await aquamarine.calendar.delete(e.id).catch(() => {});
-  const task = await taskOrNull(a.data.task_id);
-  if (task && task.status !== "done") await aquamarine.tasks.delete(task.id).catch(() => {});
+  for (const id of new Set([a.data.task_id, madeTasks.get(a.id)])) {
+    const task = await taskOrNull(id);
+    if (task && task.status !== "done") await aquamarine.tasks.delete(task.id).catch(() => {});
+  }
   return { a, sessions };
 }
 
