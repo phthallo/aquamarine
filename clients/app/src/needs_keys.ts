@@ -14,6 +14,11 @@ export function mergedInto(action: AiAction): string | null {
 
 export const setKey = (action: AiAction) => mergedInto(action) ?? action.run_id ?? action.burst_id ?? action.id;
 
+// Whether Needs you asks about a waiting change today. A tuning proposal, and
+// a change to another service, has no note to show in, so it always asks.
+export const asksInNeeds = (store: Store, a: AiAction) =>
+  (!a.suggest_only || a.tool === "workflows_tune" || a.remote) && (!a.review?.held || !!mergedInto(a)) && awake(store, `changes:${setKey(a)}`);
+
 // The keys of this device's own suggestions in `laterDismissed`, which wait
 // the same way so that each dismiss has its Undo.
 export const laterKey = {

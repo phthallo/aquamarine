@@ -1,7 +1,7 @@
 //! Keeps a workflow's notifications true after they were sent.
 //!
-//! A `workflow_review` notification says how many of the workflow's changes
-//! wait, over all its runs, and is marked read when none does. The member
+//! A `workflow_review` notification says that changes of the workflow wait in
+//! Needs you, of all its runs, and is marked read when none does. The member
 //! sees at most one unread per workflow; while a newer one is held back,
 //! the one they see stays. A `workflow_auto` notification is marked read
 //! once the workflow has left Auto, which undoing one of the changes it is
@@ -51,7 +51,8 @@ pub(crate) fn waits_sql() -> String {
 /// What a workflow's review notification says.
 pub(crate) struct Review {
     pub(crate) title: String,
-    /// Up to three of the changes, those of the newest run first.
+    /// Up to three of the changes, those of the newest run first, then how
+    /// many more wait.
     pub(crate) body: String,
 }
 
@@ -94,10 +95,8 @@ pub(crate) async fn review(
     let Some((.., count)) = waiting.first() else {
         return Ok(None);
     };
-    let title = match count {
-        1 => format!("{name} has 1 change to review"),
-        n => format!("{name} has {n} changes to review"),
-    };
+    // `SENTENCES` in clients/app/src/notification_rows.ts reads this.
+    let title = format!("{name} in Needs you");
     let mut changes = Vec::new();
     for (account, tool, summary, arguments, remote, server, moves, _) in &waiting {
         let change = Change {
@@ -110,6 +109,10 @@ pub(crate) async fn review(
         };
         // Read on a later day too, so it doesn't say "today".
         changes.push(change_titles::title(conn, *account, &preferences, &change, false).await?);
+    }
+    let more = count - changes.len() as i64;
+    if more > 0 {
+        changes.push(format!("and {more} more"));
     }
     let body = changes.join(", ");
     Ok(Some(Review { title, body }))

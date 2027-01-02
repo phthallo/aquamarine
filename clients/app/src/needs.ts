@@ -15,16 +15,15 @@ import { eventTimes } from "./event_times";
 import { isClosed } from "./task_status";
 import { askLater, type AskLater } from "./ask_later";
 import { laterDismissed } from "./later_dismissed";
-import { asksItself, asMoment, awake, cardKey, laterKey, mergedInto, putOff, setKey, takeBack, todayOf } from "./needs_keys";
+import { asksInNeeds, asksItself, asMoment, awake, cardKey, laterKey, mergedInto, putOff, setKey, takeBack, todayOf } from "./needs_keys";
 
 // Proposed changes, one set per run; an MCP client's change is a set alone,
 // except those over its limit, which are one set.
 // A Suggest workflow's show only where they apply, as change marks. Sets the
 // Reviewer held back are left out (`heldSets`), except a merged one, which
 // joins the set it was merged into.
-export function proposalSets(store: Store): AiAction[][] {
+export function proposalSets(store: Store, hidden = laterDismissed()): AiAction[][] {
   const sets = new Map<string, AiAction[]>();
-  const hidden = laterDismissed();
   // A set's first change says whose it is, so those merged into it go last.
   const proposals = store.ai.proposals.concat(store.ai.toServices).sort((a, b) => Number(!!mergedInto(a)) - Number(!!mergedInto(b)));
   for (const action of proposals) {
@@ -34,15 +33,23 @@ export function proposalSets(store: Store): AiAction[][] {
       if (!shownReplies().some((r) => r.id === action.id) && !closedWith(store, action.reply.task_id)) sets.set(action.id, [action]);
       continue;
     }
-    // A tuning proposal, and a change to another service, has no note to show
-    // in, so it always asks.
-    if (action.suggest_only && action.tool !== "workflows_tune" && !action.remote) continue;
-    if (action.review?.held && !mergedInto(action)) continue;
+    if (!asksInNeeds(store, action)) continue;
     const key = setKey(action);
     sets.set(key, [...(sets.get(key) ?? []), action]);
   }
   return [...sets].filter(([key]) => awake(store, `changes:${key}`)).map(([, set]) => (set[0].burst_id ? set.sort(oldestFirst) : set));
 }
+
+// The sets with one of these changes that have a card in Needs you, the newest
+// first. One whose dismiss can still be undone counts, as the Undo is there.
+export function cardSets(store: Store, of: (action: AiAction) => boolean): AiAction[][] {
+  const at = (set: AiAction[]) => set.map((a) => a.created_at).sort().at(-1)!;
+  return proposalSets(store, new Set()).filter((set) => set.some(of)).sort((a, b) => at(b).localeCompare(at(a)));
+}
+
+// Those of a run, whose own list can be newer than what this device holds.
+export const runSets = (store: Store, run: Pick<AiRun, "actions">) =>
+  cardSets(store, (a) => run.actions.some((given) => given.id === a.id && given.status === "proposed"));
 
 // The replies that a task's card shows, which Needs you then leaves out. Of two
 // cards with the same one, the later has it.
@@ -462,6 +469,24 @@ export const [cardToShow, setCardToShow] = createSignal<string | null>(null);
 export function showCard(key: string) {
   setCardToShow(key);
   openNeeds();
+}
+
+// How long a press waits for the server, which knows what was decided on
+// another device. After that it goes by what this one holds.
+const PRESS_MS = 1000;
+
+// Opens the newest of the sets that `find` answers as its card, or `other` when
+// it was answered meanwhile. `go` goes to Today.
+export async function openSet(store: Store, find: () => AiAction[][], go: () => void, other: (run?: string) => void) {
+  const { generation } = store;
+  const run = find()[0]?.[0]?.run_id;
+  if (!store.offline) await Promise.race([store.ai.loadProposals(true), new Promise((done) => setTimeout(done, PRESS_MS))]);
+  if (store.stale(generation)) return;
+  const [set] = find();
+  if (!set) return other(run ?? undefined);
+  setCardToShow(cardKey.changes(set));
+  setTodayTab("needs");
+  go();
 }
 
 // The question Today's box is answering: an extension's, or with `answer` one

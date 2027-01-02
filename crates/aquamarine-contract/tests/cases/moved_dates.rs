@@ -863,7 +863,7 @@ fn counted_once(env: &Env) -> Outcome {
     let title = "Move “Toy library swap” from Thu 16 Jan 2031 to Sat 18 Jan 2031";
     is(
         &json!(listed(&ws, "workflow_review")?),
-        json!([["Swap planner has 1 change to review", title, false]]),
+        json!([["Swap planner in Needs you", title, false]]),
         "the notification",
     )?;
     let needs = ws.get("/needs")?;
