@@ -39,6 +39,8 @@ import { rectAnchor } from "~/ui/anchored";
 import type { ReferenceElement } from "@floating-ui/dom";
 import { noteTitle } from "~/format";
 import { Check, Copy, ExternalLink, FileText, RotateCcw } from "lucide-solid";
+import { useStore } from "../solid";
+import { refreshTaskIcons } from "~/ui/record_card";
 import { candidate, offerMenu } from "../menu_target";
 import type { Action } from "../actions/action";
 import { imageActions } from "../editor/image_view";
@@ -280,6 +282,7 @@ export function RichEditor(props: { store?: Store | undefined; body: string; onB
     const ref = parseAnyRef(href);
     return ref && props.references ? props.references.saved(ref.extensionId, ref.recordId, saved) : { text: saved, icon: null };
   };
+  if (props.store) createEffect(on(useStore(props.store), () => { if (view) refreshTaskIcons(view.dom, savedPill); }, { defer: true }));
   // Auto makes no records from lines that a replacement changed.
   const find = richFinder((node) => savedPill(node.attrs.href, node.attrs.label).text, (change) => suggestions.outside(change));
   const options = {

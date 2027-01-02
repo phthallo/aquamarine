@@ -8,7 +8,8 @@ import { openRecord } from "./open_reference";
 import { NEW_PAGE } from "./shared_fields";
 import { recordSuggestions } from "../extensions/enhance";
 import { EXTENSION_ICONS } from "../extensions/icons";
-import type { Backlink, Pill } from "../links";
+import { coreIcon, parseCoreRef, type Backlink, type Pill } from "../links";
+import { useStore } from "../solid";
 import { LINK_KINDS, linkPill, linkedFrom } from "../link_search";
 import { ChipCombobox, type ChipOption, type ChipView } from "~/ui/chip-combobox";
 
@@ -17,6 +18,7 @@ const REF = /^([a-z0-9][a-z0-9-]{1,63})\/([\w-]{1,64})$/;
 // `self` is the record's own ref, which it cannot link. `newNote` is the title
 // of the note that NEW_PAGE stands for, where the record can get one.
 export function RecordLinksField(props: { store: Store; id: string; self?: string | undefined; newNote?: (() => string) | undefined; value: string[]; onChange: (refs: string[]) => void; onOpen: (ref: string) => void }) {
+  const store = useStore(props.store);
   // A ref maps to null once it is known to be unavailable.
   const [chips, setChips] = createSignal(new Map<string, ChipView | null>());
   const iconNamed = (name: string | null | undefined) => (name && Object.hasOwn(EXTENSION_ICONS, name) ? EXTENSION_ICONS[name] : null);
@@ -46,7 +48,8 @@ export function RecordLinksField(props: { store: Store; id: string; self?: strin
   const chip = (ref: string): ChipView => {
     if (ref === NEW_PAGE) return { label: `New: ${props.newNote?.().trim() || "Untitled"}`, icon: Plus };
     const known = chips().get(ref);
-    if (known) return known;
+    const core = known && parseCoreRef(ref);
+    if (known) return core ? { ...known, icon: iconNamed(coreIcon(store(), core.kind, core.id)) } : known;
     return chips().has(ref) ? { label: "Unavailable", class: "chip unavailable" } : { label: "Loading" };
   };
 

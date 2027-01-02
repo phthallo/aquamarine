@@ -6,10 +6,11 @@ import { Dynamic } from "solid-js/web";
 import type { LucideProps } from "lucide-solid";
 import type { Store } from "../store";
 import type { Nav } from "../screens/shell";
-import { parseCoreRef, referencePill, savedPill, type Pill } from "../links";
+import { coreIcon, parseCoreRef, referencePill, savedPill, type Pill } from "../links";
 import { hostFor } from "../extensions/hosts";
 import { EXTENSION_ICONS, iconElement } from "../extensions/icons";
 import { openRecord } from "../screens/open_reference";
+import { useStore } from "../solid";
 
 // "<extension>/<record id>" split at its first slash.
 function parts(ref: string): [string, string] {
@@ -40,6 +41,16 @@ export function fillPill(el: HTMLElement, pill: Pill | null, saved: string) {
   else el.textContent = pill?.text ?? saved;
 }
 
+// Draws the icons of the task links in `root` again where the task was
+// completed or reopened since, as the note editor draws a link only once.
+export function refreshTaskIcons(root: HTMLElement, pillOf: (href: string, saved: string) => Pill) {
+  for (const el of root.querySelectorAll<HTMLElement>('a.ref[data-ref^="aquamarine/task-"]')) {
+    const was = el.querySelector(".ref-icon");
+    const icon = was && iconElement(pillOf(`aquamarine:${el.dataset.ref}`, el.dataset.label ?? "").icon);
+    if (icon && icon.innerHTML !== was.innerHTML) was.replaceWith(icon);
+  }
+}
+
 // A linked record as a chip that opens it: the saved name at once, then the
 // record's current name, or the missing style when it cannot be read.
 // `record` is "<extension>/<record id>"; Solid keeps `ref` for elements.
@@ -49,6 +60,8 @@ export function RecordCard(props: { store: Store; nav: Pick<Nav, "go">; record: 
     const [e, r] = parts(ref);
     return referencePill(props.store, e, r, label).catch(() => null);
   });
+  const store = useStore(props.store);
+  const icon = () => { const core = parseCoreRef(props.record); return core ? coreIcon(store(), core.kind, core.id) : pill()?.icon; };
   const pill = (): Pill | null => (live.state === "ready" ? live() ?? null : first());
   return (
     <a href="#" class={`ref record-card${pill() ? "" : " missing"}${props.class ? ` ${props.class}` : ""}`} data-ref={props.record}
@@ -59,7 +72,7 @@ export function RecordCard(props: { store: Store; nav: Pick<Nav, "go">; record: 
         openRecord(props.store, props.nav, extensionId, recordId, props.label);
         props.onOpen?.();
       }}>
-      <Show when={named(pill()?.icon)}>{(icon) => <span class="ref-icon"><Dynamic component={icon()} size={16} aria-hidden="true" /></span>}</Show>
+      <Show when={pill() && named(icon())}>{(icon) => <span class="ref-icon"><Dynamic component={icon()} size={16} aria-hidden="true" /></span>}</Show>
       {pill()?.text ?? props.label}
     </a>
   );
