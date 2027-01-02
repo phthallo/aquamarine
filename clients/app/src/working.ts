@@ -60,6 +60,9 @@ export interface FinishedItem {
   made: number;
   proposed: number;
   waiting: number;
+  // The cards these are on, by the id in their key. Missing from an older
+  // server's answer.
+  cards?: string[];
   // Those of `made` that a device has yet to save, and the changes undone and
   // dismissed. Missing from an older server's answer.
   saving?: number;

@@ -10,7 +10,9 @@ import { cardsOf, nextSource, ServerUnreadable, SourceCards, sourcesOf, sourcesP
 import { Button } from "~/ui/button";
 import { Switch, SwitchControl, SwitchThumb } from "~/ui/switch";
 import { useStore } from "../../solid";
-import { causeOf, runState } from "../../run_result";
+import { causeOf, IN_NEEDS, runState } from "../../run_result";
+import { cardKey, cardSets, openNeeds, openSet, runSets } from "../../needs";
+import { cardTitle, setWords } from "../../needs_rows";
 import { ApiError } from "../../api";
 import { attempt, deleteNote, errorText, notice } from "../../notify";
 import { noteTitle } from "../../format";
@@ -34,6 +36,8 @@ import { FALLBACK_DAYS, fallbackOn, reaches, waitsForCopy } from "../../workflow
 import { autoSinceText, levelHint, LEVELS, setLevel as moveToLevel, turnWorkflow, type Level } from "../../workflow_levels";
 import { Segmented } from "~/ui/segmented";
 import { Facts } from "~/ui/facts";
+import { ResultRow } from "~/ui/result-row";
+import { WRITERS } from "~/ui/work-row";
 
 // The server pauses a workflow after this many failed runs in a row.
 const FAILURES_TO_PAUSE = 3;
@@ -83,9 +87,10 @@ const waitingText = (n: number) => `${n.toLocaleString()} ${n === 1 ? "change" :
 // days and times are on the workspace's clock, as `run_at` is. `needsAi`: the
 // workflow follows instructions and AI is off, so its next start would fail.
 // `waits`: it waits for a desktop app to give the server a key copy.
+// `inNeeds`: its changes have a card in Needs you.
 // A failed run's error is shown in the runs list, not here.
-function workflowHint(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string, waits = false) {
-  const hint = sentences(hintParts(w, names, needsAi, timeFormat, tz));
+function workflowHint(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string, waits = false, inNeeds = false) {
+  const hint = sentences(hintParts(w, names, needsAi, timeFormat, tz, inNeeds));
   const device = deviceSentence(w, waits);
   return device ? `${hint}. ${device}` : hint;
 }
@@ -93,8 +98,8 @@ function workflowHint(w: Workflow, names: Names, needsAi: boolean, timeFormat?: 
 const sentences = (parts: string[]) => parts.map((p) => p.replace(/^./, (c) => c.toUpperCase()).replace(/\.$/, "")).join(". ");
 
 // An extension's workflow names the extension first, in sentences.
-function extensionHint(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string, waits = false) {
-  const parts = [`From ${w.extension?.name ?? w.extension?.id}`, ...hintParts(w, names, needsAi, timeFormat, tz), deviceSentence(w, waits)].filter((p): p is string => !!p);
+function extensionHint(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string, waits = false, inNeeds = false) {
+  const parts = [`From ${w.extension?.name ?? w.extension?.id}`, ...hintParts(w, names, needsAi, timeFormat, tz, inNeeds), deviceSentence(w, waits)].filter((p): p is string => !!p);
   return `${sentences(parts)}.`;
 }
 
@@ -125,7 +130,7 @@ export function WorkflowSwitch(props: { store: Store; workflow: Workflow; aiOff:
   );
 }
 
-function hintParts(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string): string[] {
+function hintParts(w: Workflow, names: Names, needsAi: boolean, timeFormat?: string, tz?: string, inNeeds = false): string[] {
   const run = w.last_run;
   const key = w.key && keyHint(w.key, tz).replace(/^./, (c) => c.toLowerCase());
   const why = pausedWhy(w);
@@ -137,7 +142,7 @@ function hintParts(w: Workflow, names: Names, needsAi: boolean, timeFormat?: str
     : run.status === "running" ? "running"
     : run.status === "failed" ? `failed ${at()}`
     : run.status === "cancelled" ? `stopped ${at()}`
-    : w.waiting ? waitingText(w.waiting)
+    : w.waiting ? (inNeeds ? IN_NEEDS : waitingText(w.waiting))
     : null;
   const ran = w.enabled && run && !status ? `ran ${at()}` : null;
   const starts = w.starts ?? [];
@@ -1198,7 +1203,7 @@ export function Workflows(props: {
 
   const running = (w: Workflow) => w.last_run?.status === "running";
   const aiOff = (w: Workflow) => !props.enabled && usesModel(w);
-  const hintOf = (w: Workflow) => (w.extension ? extensionHint : workflowHint)(w, names, aiOff(w), store().timeFormat, store().timezone, waits(w));
+  const hintOf = (w: Workflow) => (w.extension ? extensionHint : workflowHint)(w, names, aiOff(w), store().timeFormat, store().timezone, waits(w), setsOf(w).length > 0);
   // What the row says under the name, when something needs the member.
   const attention = (w: Workflow) => {
     if (proposed(w)) return `Proposed by ${w.proposed_by}`;
@@ -1210,6 +1215,9 @@ export function Workflows(props: {
     return parts.map(capital).join(". ");
   };
   const toReview = (w: Workflow) => (!proposed(w) && w.waiting) || 0;
+  // The cards in Needs you that have its changes.
+  const setsOf = (w: Workflow) => (toReview(w) ? cardSets(store(), (a) => (a.workflow_id ? a.workflow_id === w.id : a.workflow_name === w.name)) : []);
+  const openCard = (w: Workflow) => openSet(props.store, () => setsOf(byId(w.id) ?? w), openNeeds, (run) => { void refresh(); review(w, run); });
   const startsText = (w: Workflow) => startsPhrase(w.starts ?? [], store().timeFormat, names.records);
   const lastRun = (w: Workflow) => {
     const run = w.last_run;
@@ -1244,8 +1252,12 @@ export function Workflows(props: {
           <span class="hint workflows-under">
             <Facts of={[(running(w()) || failed(w())) && lastRunText(w), startsText(w())]} />
           </span>
-          <Show when={toReview(w())}>{(n) => (
-            <Button variant="link" class="workflows-review" aria-label={`${waitingText(n())}, ${w().name}`} onClick={() => review(w())}>{waitingText(n())}</Button>
+          <Show when={setsOf(w()).map((set) => cardTitle(store(), set)).join(", ")} fallback={
+            <Show when={toReview(w())}>{(n) => (
+              <Button variant="link" class="workflows-review" aria-label={`${waitingText(n())}, ${w().name}`} onClick={() => review(w())}>{waitingText(n())}</Button>
+            )}</Show>
+          }>{(title) => (
+            <span class="hint workflows-attention">{title()} <Button variant="link" aria-label={`${IN_NEEDS}: ${title()}, ${w().name}`} onClick={() => void openCard(w())}>{IN_NEEDS}</Button></span>
           )}</Show>
           <Show when={editing()?.id === id ? unsaved() : (w(), kept.get(id))}><span class="hint workflows-attention">{UNSAVED}</span></Show>
           <Show when={attention(w())}>{(text) => <span class="hint workflows-attention">{text()}</span>}</Show>
@@ -1295,6 +1307,19 @@ export function Workflows(props: {
       <Show when={waitingForDevice(w)}><p class="hint">{DEVICE_REPLY}</p></Show>
       <For each={listedRuns()} fallback={<Show when={!waitingForDevice(w) && !runs().length}><EmptyState size="line" title="No runs yet" /></Show>}>{(r) => {
         const state = () => runState(store(), r);
+        // By the card's key, so that a row keeps the focus over a sync.
+        const cards = createMemo(() => new Map(runSets(store(), r).map((set) => [cardKey.changes(set), set])));
+        const keys = createMemo(() => [...cards().keys()], [], { equals: (a, b) => a.join() === b.join() });
+        const shown = createMemo(() => {
+          const there = new Set([...cards().values()].flat().map((a) => a.id)), run = unrepeated(r);
+          return there.size ? { ...run, actions: run.actions.filter((a) => !there.has(a.id)) } : run;
+        });
+        const cardRows = () => <For each={keys()}>{(key) => {
+          const set = createMemo((last: AiAction[]) => cards().get(key) ?? last, untrack(cards).get(key)!);
+          const title = () => cardTitle(store(), set());
+          const open = () => openSet(props.store, () => runSets(props.store, r).filter((s) => cardKey.changes(s) === key), openNeeds, () => void refresh());
+          return <ResultRow icon={setWords(store(), set())?.icon ?? WRITERS.workflow.icon} tone="ask" name={title()} action={{ label: IN_NEEDS, name: `${IN_NEEDS}: ${title()}`, run: () => void open() }} />;
+        }}</For>;
         return (
           // Read once, so a row stays open while its last change is decided.
           <details class="run-row" open={untrack(() => unfolded.get(r.id) ?? state().open)} onToggle={(e) => unfolded.set(r.id, e.currentTarget.open)}>
@@ -1302,7 +1327,7 @@ export function Workflows(props: {
               <span class="ai-run-when">{startedAt(r, w)}</span>
               <span class="run-state" data-tone={state().tone}>{state().text}<Show when={r.status === "failed" && unrepeated(r).error}>{(error) => <span class="run-cause">{state().also ? ". " : ": "}{causeOf(error())}</span>}</Show></span>
             </summary>
-            <AiRunView run={unrepeated(r)} store={props.store} bare detail={limits(r, w)} workflow={w.id}
+            <AiRunView run={shown()} first={keys().length ? cardRows : undefined} store={props.store} bare detail={limits(r, w)} workflow={w.id}
               retry={running(w) || needsSave(w).disabled ? undefined : () => void run(w, r.id)} />
           </details>
         );

@@ -5,6 +5,7 @@ import { Store } from "../src/store";
 import { fakeAi, fakeServer, memoryStorage } from "./fake_server.js";
 import { render } from "solid-js/web";
 import { follow, followClicked, Notifications } from "../src/screens/notifications";
+import { cardToShow, setCardToShow, setTodayTab, todayTab } from "../src/needs";
 import { workflowsScreen } from "../src/screens/workflows_screen";
 import type { Nav } from "../src/screens/shell";
 import type { OnboardingUpdate } from "../src/types";
@@ -239,11 +240,11 @@ describe("notifications popover", () => {
     const dispose = render(() => <Notifications store={store} nav={{ go: vi.fn(), task: vi.fn() } as unknown as Nav} />, el);
     onTestFinished(() => { dispose(); el.remove(); store.stop(); });
     const rows = () => noticeRows(el).map((r) => [words(r), unread(r), r.hasAttribute("data-strong")]);
-    const waiting = [["News 1 to review", false, true], ["Tidy Limited access", true, true], ["Let Sort save without asking?", false, true]];
+    const waiting = [["News in Needs you", false, true], ["Tidy Limited access", true, true], ["Let Sort save without asking?", false, true]];
     await vi.waitFor(() => expect(rows()).toEqual([...waiting, ["Ana Ruiz joined", true, false]]));
     await vi.waitFor(() => expect(part(noticeRows(el)[0], "detail")).toBe("Take bins out"));
-    // The bell counts what is new, the offer too. The tab has no mark of its own.
-    expect(store.attentionCount).toBe(3);
+    // The bell counts what is new, without the offer and the review, which Needs you counts. The tab has no mark of its own.
+    expect(store.attentionCount).toBe(2);
     expect(el.querySelector("[role=tab][data-tab=waiting]")!.getAttribute("aria-label")).toBeNull();
 
     buttonIn(el, "Mark all read")!.click();
@@ -253,9 +254,40 @@ describe("notifications popover", () => {
     await store.flush();
     expect(rows()).toEqual([waiting[0], ["Tidy Limited access", false, true], waiting[2]]);
     expect(buttonIn(el, "Keep limited")).toBeDefined();
-    expect(store.attentionCount).toBe(1);
+    expect(store.attentionCount).toBe(0);
     openChanges(el);
     expect(noticeRows(el).map(words)).toEqual(["Ana Ruiz joined"]);
+  });
+
+  it("opens a review's card in Needs you, or its run once another device answered it", async () => {
+    const add = (id: string, run_id: string, created_at: string) => ({ id, tool: "tasks_create", summary: `Add task “${id}”`, arguments: { title: id }, workflow_name: "News", workflow_id: "w1", run_id, created_at });
+    const server = fakeServer({ notifications: [
+      { id: "n1", kind: "workflow_review", title: "News in Needs you", body: "Add a task", path: "/a1/settings/ai?workflow=w1", read_at: null, created_at: "2026-12-10T08:00:00Z", waits: true, change_ids: ["x1", "x2", "x3"] }
+    ] });
+    const ai = fakeAi(server, [add("x1", "r1", "2026-12-09T08:00:00Z"), add("x2", "r2", "2026-12-10T08:00:00Z"), add("x3", "r2", "2026-12-10T08:00:00Z")], { saved: true });
+    const store = new Store(memoryStorage({ server: "https://s", token: "tok", account: "a1" }), { fetch: ai.fetch });
+    await store.refresh();
+    const nav = { go: vi.fn(), task: vi.fn() };
+    const el = document.createElement("div");
+    document.body.append(el);
+    const dispose = render(() => <Notifications store={store} nav={nav as unknown as Nav} />, el);
+    onTestFinished(() => { dispose(); el.remove(); store.stop(); setCardToShow(null); setTodayTab("timeline"); });
+    await vi.waitFor(() => expect(noticeRows(el).map((r) => [words(r), part(r, "detail")])).toEqual([["News in Needs you", "Add 2 tasks, x1"]]));
+    expect(store.attentionCount).toBe(0);
+    const press = () => noticeRows(el)[0].querySelector("button")!.click();
+    press();
+    await vi.waitFor(() => expect(nav.go).toHaveBeenLastCalledWith("today"));
+    expect([cardToShow(), todayTab()]).toEqual(["changes:r2", "needs"]);
+
+    setCardToShow(null);
+    await followClicked(store, nav, "/a1/settings/ai?workflow=w1");
+    expect(cardToShow()).toBe("changes:r2");
+
+    setCardToShow(null);
+    for (const id of ["x1", "x2", "x3"]) await ai.fetch(`https://s/api/v1/ai/actions/${id}/reject`, { method: "POST", headers: { Authorization: "Bearer tok" } });
+    press();
+    await vi.waitFor(() => expect(nav.go).toHaveBeenLastCalledWith("workflows?workflow=w1&run=r2"));
+    expect(cardToShow()).toBeNull();
   });
 
   it("words a reminder as past once its event has started, below what needs the person, uncounted and still unread", async () => {

@@ -1,5 +1,6 @@
 // What came of a run, in the same words wherever a run is listed.
 import { sentText } from "./ai_session";
+import { runSets } from "./needs";
 import type { Store } from "./store";
 import type { AiAction, AiRun, FailureCause, RunFailure } from "./types";
 
@@ -52,6 +53,8 @@ export interface RunFacts {
   // Its changes by what became of them, without the notifications it sent.
   // `saving` are those of `made` that a device has yet to save.
   proposed: number;
+  // Those of `proposed` have a card in Needs you.
+  inNeeds?: boolean | undefined;
   failed: number;
   made: number;
   saving: number;
@@ -73,10 +76,12 @@ export const changes = (n: number) => `${n} change${n === 1 ? "" : "s"}`;
 export const asSentence = (error: string) => (/[.!?…]$/.test(error) ? error : `${error}.`);
 
 export const NO_CHANGES = "No changes";
+// In place of a count, where the changes are decided on a card there.
+export const IN_NEEDS = "In Needs you";
 
 // The first of these that applies.
 export function runResult(run: RunFacts): RunResult {
-  const review = run.proposed ? `${run.proposed} to review` : undefined;
+  const review = run.proposed ? (run.inNeeds ? IN_NEEDS : `${run.proposed} to review`) : undefined;
   const failed = run.failed ? `${run.failed} failed` : undefined;
   const open = [review, failed].filter(Boolean).join(", ");
   const sent = run.sent ? sentText(run.sent) : undefined;
@@ -108,6 +113,7 @@ export function runState(store: Store, r: AiRun): { text: string; result: string
     retrying: r.retrying,
     asks: r.asks,
     proposed,
+    inNeeds: proposed > 0 && runSets(store, r).length > 0,
     failed: count((a) => a.status === "failed"),
     made: count((a) => saved(a) && !told(a)),
     saving: count((a) => a.status === "proposed" && saved(a) && !told(a)),

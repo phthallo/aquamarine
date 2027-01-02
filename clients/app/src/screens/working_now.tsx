@@ -13,7 +13,8 @@ import { textScale } from "../text_size";
 import { shownSummary } from "../ai_session";
 import { changeText } from "../done_words";
 import { asSentence, changes, NO_CHANGES, runResult, type RunResult } from "../run_result";
-import { laterKey, setCardToShow, setTodayTab } from "../needs";
+import { cardKey, cardSets, laterKey, openSet, setCardToShow, setTodayTab } from "../needs";
+import { cardTitle } from "../needs_rows";
 import { attempt } from "../notify";
 import { isStopping, moreWorking, stopWork, watchWorking, working, writerName, type FinishedItem, type WorkItem } from "../working";
 import { FinishedRow, WorkList, WorkRow } from "~/ui/work-row";
@@ -129,26 +130,31 @@ function List(props: { store: Store; nav: Nav; items: WorkItem[]; steps?: number
   );
 }
 
-const resultOf = (item: FinishedItem) => runResult({ saving: 0, undone: 0, dismissed: 0, ...item, failed: item.failed ?? 0 });
+// The cards in Needs you that have its changes.
+const setsOf = (store: Store, item: FinishedItem) =>
+  item.waiting ? cardSets(store, (a) => (item.cards ? item.cards.includes(cardKey.changes([a]).slice("changes:".length)) : a.run_id === item.id)) : [];
+const resultOf = (item: FinishedItem, inNeeds = false) => runResult({ saving: 0, undone: 0, dismissed: 0, ...item, inNeeds, failed: item.failed ?? 0 });
 
 // The conversations that wait for an answer, which have not finished.
 const waits = (items: FinishedItem[]) => items.filter((item) => item.asks);
 // Those with something to review come first.
 const over = (items: FinishedItem[]) => { const rest = items.filter((item) => !item.asks); return [...rest.filter((item) => item.proposed), ...rest.filter((item) => !item.proposed)]; };
 
-// What came of a run that ended, with the change or the error for a second
-// line. What else came of it follows an error and stands before a change.
-function outcomeOf(item: FinishedItem): { result: string; tone?: RunResult["tone"]; detail?: string | undefined; also?: string; more?: number } {
-  const { text, tone, also } = resultOf(item);
+// What came of a run that ended, with the change, its card in Needs you or the
+// error for a second line. What else came of it follows an error and stands
+// before a change.
+function outcomeOf(store: Store, item: FinishedItem): { result: string; tone?: RunResult["tone"]; detail?: string | undefined; also?: string; more?: number } {
+  const sets = setsOf(store, item);
+  const { text, tone, also } = resultOf(item, sets.length > 0);
   const change = item.status !== "failed" && item.change;
-  const line = change ? changeText(change, !item.proposed && !item.failed && !item.saving) : plainText(item.summary);
+  const line = change && sets[0] ? cardTitle(store, sets[0]) : change ? changeText(change, !item.proposed && !item.failed && !item.saving) : plainText(item.summary);
   const error = item.status === "failed" && line;
   return {
     // A run that left nothing says nothing.
     result: text === NO_CHANGES ? "" : text,
     ...(tone && { tone }),
     ...(error && also ? { detail: asSentence(error), also } : { detail: [also, line].filter(Boolean).join(". ") }),
-    ...(change && { more: (item.proposed || item.failed || item.made) - 1 })
+    ...(change && { more: (sets.length || item.proposed || item.failed || item.made) - 1 })
   };
 }
 
@@ -166,20 +172,26 @@ function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[]; on
   const store = useStore(props.store);
   const now = useNow();
   const rows = () => props.items.map((run) => ({ id: rowId(run), group: run.group_id, run }));
+  const toCard = (item: FinishedItem, other: () => void) => void openSet(props.store, () => setsOf(props.store, item), () => props.nav.go("today"), other);
   const open = (item: FinishedItem) => {
     props.onOpen?.();
     const run = item.status === "failed" ? `run=${item.id}` : "";
-    if (item.workflow_id && !item.asks) return props.nav.go(`workflows?workflow=${item.workflow_id}${run && `&${run}`}`);
+    const workflow = (at: string) => props.nav.go(`workflows?workflow=${item.workflow_id}${at && `&${at}`}`);
+    if (item.workflow_id && !item.asks) return !run && setsOf(props.store, item).length ? toCard(item, () => workflow(`run=${item.id}`)) : workflow(run);
     const thread = props.store.ai.threads.find((t) => t.runs.some((r) => r.id === item.id));
     // An open conversation has the buttons of what waits in it.
     if (thread && props.nav.aiReply?.(thread.id)) return;
-    if (item.waiting || item.asks) {
-      setCardToShow(item.asks ? laterKey.question(item.id) : null);
+    if (item.asks) {
+      setCardToShow(laterKey.question(item.id));
       setTodayTab("needs");
       return props.nav.open("today");
     }
-    if (thread && props.nav.aiThread) props.nav.aiThread(thread.id);
-    else props.nav.go(`settings/history?run=${item.id}`);
+    const past = () => {
+      if (thread && props.nav.aiThread) props.nav.aiThread(thread.id);
+      else props.nav.go(`settings/history?run=${item.id}`);
+    };
+    if (item.waiting) return toCard(item, past);
+    past();
   };
   return (
     <WorkList class="uc-work-ended-list" items={rows()} after={() => props.after?.()}>
@@ -187,7 +199,7 @@ function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[]; on
         const item = () => row().run;
         // Several runs share no record. A workflow's quiet row keeps its
         // name when a second run joins it.
-        const shared = () => (item().runs ?? 1) > 1 || (item().workflow_id && outcomeOf(item()).tone === "quiet");
+        const shared = () => (item().runs ?? 1) > 1 || (item().workflow_id && resultOf(item()).tone === "quiet");
         const title = () => (shared() ? plainText(item().title) : titleOf(store(), item()));
         const by = () => item().writer.name;
         return (
@@ -197,7 +209,7 @@ function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[]; on
             runs={item().runs}
             facts={by() && by() !== title() ? [by()!] : []}
             when={(now(), fmtRelative(item().at))}
-            {...outcomeOf(item())}
+            {...outcomeOf(store(), item())}
             onOpen={() => open(item())}
           />
         );
@@ -268,7 +280,7 @@ export function WorkingWidget(props: WidgetProps) {
   };
   // The heading line and "+N more" are each as tall as a small button.
   const line = () => px("--btn-h-sm");
-  const endedRow = (item: FinishedItem) => px(outcomeOf(item).detail ? "--uc-ended-two" : "--uc-ended-one");
+  const endedRow = (item: FinishedItem) => px(outcomeOf(store(), item).detail ? "--uc-ended-two" : "--uc-ended-one");
   // At least one, under the running rows, and no more than leave room for one.
   const asks = () => {
     const { items, asks } = all();

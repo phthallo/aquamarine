@@ -1130,7 +1130,9 @@ export interface AiAction {
   // the run had read encrypted data and the change is not encrypted.
   wait_reason?: string | null;
   // The workflow whose run made the change; left out for any other run.
+  // `workflow_id` is missing from an older server's answer.
   workflow_name?: string;
+  workflow_id?: string;
   // "Booking request from <name>" for a booking page's request, whose run
   // is no conversation.
   booking?: string;

@@ -195,9 +195,9 @@ describe("Working now widget", () => {
       ["You asked", "AI", "1 change", "5 min ago", "Dentist: place to Harris Street"]
     ]);
     expect(el.textContent).not.toContain("Nothing running");
+    // This device holds no card with its changes, so its conversation opens.
     fireEvent.click(rows[0]);
-    expect(nav.open).toHaveBeenCalledWith("today");
-    expect(todayTab()).toBe("needs");
+    await vi.waitFor(() => expect(nav.go).toHaveBeenLastCalledWith("settings/history?run=f1"));
     fireEvent.click(rows[1]);
     expect(nav.go).toHaveBeenLastCalledWith("workflows?workflow=w1&run=f2");
     fireEvent.click(rows[2]);

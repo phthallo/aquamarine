@@ -34,7 +34,7 @@ import { acceptedLast } from "../notification_rows";
 import { accessNeeds, asksToAnswer, browserNeeds, cardKey, cardToShow, change, channelNeeds, dismissQuestion, dropPaused, dropRemoteQuestion, dropToStart, heldSets, laterDismissed, laterKey, leftOffItems, lists, offersOf, openQuestions, proposalSets, putBack, putOff, putOffCount, quoteTitle, rankedCards, refreshNeeds, PEOPLE, remoteQuestions, setCardToShow, showCard, setTrayAnswering, sheetNeeds, takeBack, todayOf, trayAnswering, unlessGone, workflowsToStart, type AccessNeed, type AskedAbout, type BrowserNeed, type ChannelNeed, type Decided, type PausedWorkflow, type RankedCard, type RemoteQuestion, type Saved, type SheetNeed, type ToStart } from "../needs";
 import { overdueWords } from "../views/slipped";
 import { addLeftOff, TITLE_OPEN, undoLeftOff } from "../left_off";
-import { agentStatus, askedOn, askerOf, heldKey, needRows, noteName, projectOfSet, projectOfTask, setLabel, setWords, sourceOf, type AgentStatus, type Mark, type NeedRow } from "../needs_rows";
+import { agentStatus, askedOn, askerOf, cardTitle, heldKey, needRows, noteName, projectOfSet, projectOfTask, setWords, sourceOf, type AgentStatus, type Mark, type NeedRow } from "../needs_rows";
 import { setTitle, tuning } from "../needs_titles";
 import { answerInChannel, answerQuestion, hasWords, replyTo, type Answered } from "../question_reply";
 import { channelsOf, GENERAL, type Reply as ChannelReply } from "../channels";
@@ -62,7 +62,6 @@ import { InstructionsDiff } from "~/ui/instructions-diff";
 import { Stepper } from "~/ui/stepper";
 import { WRITERS } from "~/ui/work-row";
 import { timePassed } from "../event_times";
-import { ownTitle } from "../own_changes";
 import { TimePassed } from "~/ui/proposal-row";
 import { heldReason } from "~/ui/proposal-item";
 import { Choices, ResultList } from "~/ui/result-row";
@@ -1300,7 +1299,7 @@ function ProposalCard(props: { store: Store; nav: Nav; actions: AiAction[] }) {
   return (
     <section class="needs-card needs-set" data-need data-named={words() ? "" : undefined} data-asks={asks() ? "" : undefined} tabindex="-1" aria-busy={busy()} ref={(el) => { keyed(key)(el); setCard(el); }}>
       <Show when={first().booking}>{(from) => <p class="needs-from">{from()}</p>}</Show>
-      <ChangeSet label={(alone() && ownTitle(actions()[0])) || words()?.name || setLabel(props.store, actions())} results={props.actions.length > 1 || burst()}
+      <ChangeSet label={cardTitle(store(), actions(), before())} results={props.actions.length > 1 || burst()}
         under={<><Show when={words()}>{(now) => <SetValue words={now()} />}</Show><ProjectLine name={words() && says(words()!, project()) ? undefined : project()} /><Show when={!burst() && !first().booking}><p class="needs-from">From {sourceOf(first())}</p></Show></>} arrivals={burst() ? "unticked" : undefined} refused={refused} actions={here()} leads={there().length ? <Leads place={place} actions={there()} /> : undefined} busy={busy()} decide={decide} layout="foot" ticks="quiet" kept={needs.ticks(key)} primary={!needs.compact()} list={rows()} trailing={whyLink()} passed={(a, at) => timePassed(store(), a, at)}
         verbs={asks() ? { accept: first().tool === "facts_end" ? "Not any more" : "Remove", dismiss: "Keep", dismissFirst: true } : first().tool === TOOL_OFFER ? { accept: "Always allow", dismiss: "Keep asking" } : isResults(props.actions) ? { accept: "Add to canvas", dismiss: "Discard" } : undefined} buttonsFirst={isResults(props.actions)}
         status={<Show when={why()}>
@@ -1361,7 +1360,7 @@ function HeldCard(props: { store: Store; set: AiAction[] }) {
   return (
     <section class="needs-card" data-need tabindex="-1" aria-busy={returning()} ref={keyed(heldKey(props.set))}>
       <p class="needs-from">{sourceOf(props.set[0])}</p>
-      <p class="needs-question">{words()?.name ?? setLabel(props.store, props.set)}</p>
+      <p class="needs-question">{cardTitle(store(), props.set)}</p>
       <Show when={words()}>{(now) => <SetValue words={now()} />}</Show>
       <ProjectLine name={projectOfSet(store(), props.set)} />
       <Show when={props.set.length > 1}><ResultList><For each={props.set}>{(a) => <ChangeRow store={props.store} action={a} mixed above={projectOfSet(store(), props.set) ? ["project_id"] : undefined} marked={false} class="needs-change" />}</For></ResultList></Show>

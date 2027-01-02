@@ -334,6 +334,7 @@ async fn finished(
         needs::cards_sql(),
         needs::awake_sql("changes", &format!("({})", needs::card_sql()), today)
     );
+    let card = needs::card_sql();
     let asks = format!(
         "{} AND {}",
         needs::question_sql(),
@@ -406,6 +407,7 @@ async fn finished(
              count(*) FILTER (WHERE k.failed) AS failed, \
              count(*) FILTER (WHERE k.proposed) AS proposed, \
              count(*) FILTER (WHERE k.waiting) AS waiting, \
+             array_agg(DISTINCT k.card::text) FILTER (WHERE k.waiting) AS cards, \
              (array_agg(jsonb_build_object('tool', k.tool, 'remote', k.remote, 'summary', k.summary, 'lines', k.lines, \
                  'moves', k.moves) \
                  ORDER BY k.proposed DESC, k.failed DESC, k.status = 'proposed' DESC, k.created_at, k.id) \
@@ -415,7 +417,7 @@ async fn finished(
                ({status} = 'applied' OR {saving}) AND a.tool <> $5 AS made, \
                (a.status = 'applied' OR {saving}) AND a.tool = $5 AS sent, \
                a.status = 'failed' AS failed, \
-               a.status = 'proposed' AND NOT {saving} AS proposed, {waiting} AS waiting \
+               a.status = 'proposed' AND NOT {saving} AS proposed, {waiting} AS waiting, ({card}) AS card \
              FROM ended e JOIN ai_actions a ON a.ai_run_id = e.id AND {SHOWN} WHERE e.chain = g.chain \
                AND (g.workflow_id IS NOT NULL OR e.id = g.id \
                  OR (a.status = 'proposed' AND NOT {saving}))) k) c \
@@ -475,6 +477,8 @@ async fn finished(
             "failed": row.try_get::<i64, _>("failed")?,
             "proposed": row.try_get::<i64, _>("proposed")?,
             "waiting": row.try_get::<i64, _>("waiting")?,
+            // The cards in Needs you that these are on, by the id in their key.
+            "cards": row.try_get::<Option<Vec<String>>, _>("cards")?.unwrap_or_default(),
             "change": change,
             "summary": if status == "failed" { title_of(cause(error.as_deref().unwrap_or(""))) } else { String::new() },
         }));

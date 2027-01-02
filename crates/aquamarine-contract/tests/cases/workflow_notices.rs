@@ -95,6 +95,29 @@ fn counted(env: &Env, workflow: &str) -> Outcome {
     )
 }
 
+/// The unread reviews, newest first, each with how many changes it waits for.
+fn expect_reviews(ws: &Workspace, after: &str, expected: &[(&str, usize)]) -> Outcome {
+    expect_unread(
+        ws,
+        after,
+        &expected.iter().map(|(title, _)| *title).collect::<Vec<_>>(),
+    )?;
+    let list = ws.get("/notifications")?;
+    let waiting: Vec<usize> = list
+        .body
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|n| n["kind"] == json!(REVIEW) && n["read_at"].is_null())
+        .map(|n| n["change_ids"].as_array().map_or(0, Vec::len))
+        .collect();
+    if waiting == expected.iter().map(|(_, n)| *n).collect::<Vec<_>>() {
+        Ok(())
+    } else {
+        Err(format!("{after}: {waiting:?} wait, not {expected:?}"))
+    }
+}
+
 /// The titles of the unread ones, newest first.
 fn unread(ws: &Workspace, kind: &str) -> Result<Vec<Value>, String> {
     Ok(listed(ws, kind)?
@@ -132,11 +155,15 @@ fn review(env: &Env) -> Outcome {
     let ws = with_model(env)?;
     let garden = asking(&ws, "Garden")?;
     let first = proposes(&ws, &garden, &["Water", "Weed"])?;
-    expect_unread(&ws, "one run", &["Garden has 2 changes to review"])?;
+    expect_reviews(&ws, "one run", &[("Garden in Needs you", 2)])?;
     let second = proposes(&ws, &garden, &["Prune", "Mow"])?;
-    expect_unread(&ws, "two runs", &["Garden has 4 changes to review"])?;
+    expect_reviews(&ws, "two runs", &[("Garden in Needs you", 4)])?;
+    let body = listed(&ws, REVIEW)?[0][1].to_string();
+    if !body.ends_with(", and 1 more\"") {
+        return Err(format!("of four changes the notification names {body}"));
+    }
     decide(&ws, &garden, &first, "accept")?;
-    expect_unread(&ws, "a run accepted", &["Garden has 2 changes to review"])?;
+    expect_reviews(&ws, "a run accepted", &[("Garden in Needs you", 2)])?;
     let mow = ws.create("/tasks", json!({ "title": "Mow" }))?;
     env.exec(
         sqlx::query("UPDATE ai_actions SET tool = 'tasks_update', summary = 'Change task “Mow”: due on', arguments = $2 WHERE id = $1")
@@ -144,7 +171,7 @@ fn review(env: &Env) -> Outcome {
             .bind(json!({ "id": mow, "due_on": "2040-01-02" })),
     )?;
     decide(&ws, &garden, &second[..1], "skip")?;
-    expect_unread(&ws, "one dismissed", &["Garden has 1 change to review"])?;
+    expect_reviews(&ws, "one dismissed", &[("Garden in Needs you", 1)])?;
     let body = listed(&ws, REVIEW)?[0][1].to_string();
     if !body.contains("Move “Mow” to Mon 2 Jan 2040") || body.contains("Prune") {
         return Err(format!("the notification still names {body}"));
@@ -274,7 +301,7 @@ fn held(env: &Env) -> Outcome {
     expect_interruptions(&ws, 0)?;
     quiet(&ws, false)?;
     run_job(env, REMINDERS, json!({}))?;
-    expect_unread(&ws, "released", &["Garden has 2 changes to review"])?;
+    expect_reviews(&ws, "released", &[("Garden in Needs you", 2)])?;
     expect_interruptions(&ws, 1)
 }
 

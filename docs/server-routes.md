@@ -1059,6 +1059,7 @@ action runs `Ai::Executor`, which writes records, so their callbacks run.
 - [x] GET /api/v1/browser/tasks/:id/events (server-sent events; `Last-Event-ID`)
 - [x] POST /api/v1/browser/tasks/:id/messages
 - [x] GET /api/v1/ai/actions (`status=proposed` lists waiting proposals;
+  a change of a workflow's run has its `workflow_id` and `workflow_name`;
   `auto_apply=1` lists the waiting changes of workflow runs that save at once;
   Rust only, here and wherever a change is answered: `was` on an applied change
   of a task or an event has the `due_on`, `scheduled_at`, `duration_minutes`
@@ -2642,7 +2643,7 @@ the queue could not save how that job ended.
 
 `ended` in `routes/workflows.rs` runs once when a workflow run becomes `done`
 or `failed`. A finished run sets `failures` to 0 and, if it left proposed
-changes, saves a `workflow_review` notification with the number that waits
+changes, saves a `workflow_review` notification that names up to three that wait
 over all the workflow's runs. `routes/workflow_notices.rs` marks the
 workflow's older ones read once the newest is no longer held, and rewords the
 newest or marks it read when a change is decided: triggers on `ai_actions`,
@@ -3114,7 +3115,7 @@ note the assistant makes with `notes_create` is saved with `draft: true`;
 every page JSON answers `draft` (boolean), and `PATCH /pages/:id` sets or
 clears it. The model cannot set or clear the flag.
 
-- [x] GET /api/v1/working (full session, tokens get 403; the member's running AI runs updated in the last 15 minutes, their browser tasks that have not ended (with the run's `browser`), and waiting workflow sessions, newest first; `count`, `items`, `next`; each item has `kind`, `writer`, `title`, `at`, `target`, `ran_on`, `run_number`, `next_at`, the latest 20 `steps`, `step_count` and `step` (what a run is doing now, or null); the first page also has `finished`, up to 10 runs ended in the last 7 days, the last run of each session with the counts of all its runs and of each conversation with the counts of that run and of earlier changes not decided yet, a workflow's that left nothing as one item, those with a change dismissed or undone and none left as one item for each result, and those that failed with the same error and left nothing as another, each with `id` (the last run's), `group_id` (the conversation's or the session's, the same when it runs again), `writer`, `title`, `status` (`done`, `failed`, `stopped`), `at`, `target`, `workflow_id`, `runs`, `asks` (ended with a question that is in Needs you), `retrying` (failed, and the server runs it once more), `made`, `saving` (those of `made` that a device has yet to save), `undone`, `dismissed`, `sent` (notifications, which `made` leaves out), `failed`, `proposed`, `waiting`, `change` (`tool`, `remote`, `summary`; the first not decided yet, else the first that failed, else the first a device has yet to save, else the first made) and `summary` (a failed run's error))
+- [x] GET /api/v1/working (full session, tokens get 403; the member's running AI runs updated in the last 15 minutes, their browser tasks that have not ended (with the run's `browser`), and waiting workflow sessions, newest first; `count`, `items`, `next`; each item has `kind`, `writer`, `title`, `at`, `target`, `ran_on`, `run_number`, `next_at`, the latest 20 `steps`, `step_count` and `step` (what a run is doing now, or null); the first page also has `finished`, up to 10 runs ended in the last 7 days, the last run of each session with the counts of all its runs and of each conversation with the counts of that run and of earlier changes not decided yet, a workflow's that left nothing as one item, those with a change dismissed or undone and none left as one item for each result, and those that failed with the same error and left nothing as another, each with `id` (the last run's), `group_id` (the conversation's or the session's, the same when it runs again), `writer`, `title`, `status` (`done`, `failed`, `stopped`), `at`, `target`, `workflow_id`, `runs`, `asks` (ended with a question that is in Needs you), `retrying` (failed, and the server runs it once more), `made`, `saving` (those of `made` that a device has yet to save), `undone`, `dismissed`, `sent` (notifications, which `made` leaves out), `failed`, `proposed`, `waiting`, `cards` (the cards in Needs you that these are on, by the id in their key), `change` (`tool`, `remote`, `summary`; the first not decided yet, else the first that failed, else the first a device has yet to save, else the first made) and `summary` (a failed run's error))
 - [x] POST /api/v1/working/{id}/stop (full session; cancels the run, or ends the session of a workflow id, clears its next run and drops sealed text held for it; 404 when nothing was running)
 
 ### Unit 35: Push notifications (new in Rust)

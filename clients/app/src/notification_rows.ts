@@ -10,6 +10,8 @@ export interface Words { source: NoticeSource; name: string; result?: string; to
 // The server writes a workflow's notification as one sentence that begins
 // with the workflow's name (routes/workflows.rs, routes/workflow_notices.rs).
 const SENTENCES: [string, RegExp, (m: RegExpMatchArray) => Omit<Words, "source" | "name">][] = [
+  // Older servers counted the changes.
+  ["workflow_review", /^(.+) in Needs you$/, () => ({ tone: "review" })],
   ["workflow_review", /^(.+) has (\d+) changes? to review$/, (m) => ({ result: `${m[2]} to review`, tone: "review" })],
   ["workflow_review", /^(.+) has nothing left to review$/, () => ({ result: "Nothing to review", tone: "quiet" })],
   ["workflow_review", /^(.+) has (\d+) changes? that failed$/, (m) => ({ result: `${m[2]} failed`, tone: "failed" })],
@@ -26,6 +28,15 @@ export function wordsOf(n: Notification): Words {
     if (m) return { source, name: m[1], ...rest(m) };
   }
   return { source, name: n.title };
+}
+
+// A review whose changes have a card in Needs you, or, for one without, such as
+// a card put off until tomorrow, how many wait.
+export function reviewWords(n: Notification, carded: boolean): Words {
+  const words = wordsOf(n);
+  if (carded) return { ...words, result: "in Needs you", tone: "review" };
+  const waiting = n.change_ids?.length;
+  return waiting ? { ...words, result: `${waiting} to review`, tone: "review" } : words;
 }
 
 // The records the changes a review counts are for, or what the server wrote
