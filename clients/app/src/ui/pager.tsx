@@ -5,6 +5,7 @@ import { Button } from "~/ui/button"
 import { cn } from "~/lib/utils"
 import { motionOff } from "../eink"
 import { ROW } from "../keys"
+import { textScale } from "../text_size"
 import "../styles/notes.css"
 
 // Item paging, for screens drawn a page at a time instead of scrolled, as on
@@ -56,6 +57,9 @@ const WHOLE = `.vcard, ${ROW}, tr, img, svg, canvas, video, iframe, button, inpu
 const ROW_HEIGHT = 120
 // Less than this over an edge is rounding, not a line cut in half.
 const SLACK = 1.5
+// A page holds at least a row with its second line. In a lower pane a row
+// would take several pages, so it scrolls without a bar.
+const LEAST_PAGE = 72
 
 const crosses = (r: DOMRect, edge: number) => r.top < edge - SLACK && r.bottom > edge + SLACK
 
@@ -191,6 +195,8 @@ export function ScrollPageBar(props: { scroller: HTMLElement; foot?: (() => HTML
   // Where the pane was last put, and a page start off the usual ones, where
   // something other than the bar scrolled to.
   let at = 0, extra = 0, room = 0, lift = 0
+  // The bar's height, kept while it isn't shown.
+  let barHeight = 73, low = false
   // What is at the top of the page shown, and how far down the content it is.
   let anchor: Anchor | null = null, part = 0
   // How often the words at the top were looked for in a new drawing.
@@ -234,8 +240,12 @@ export function ScrollPageBar(props: { scroller: HTMLElement; foot?: (() => HTML
     const end = s.scrollHeight - room - foot() - (last ? parseFloat(getComputedStyle(last).paddingBottom) || 0 : 0)
     starts = [0]
     // The height the pane has without the bar decides whether it is needed.
-    const free = s.clientHeight +(bar?.offsetHeight ?? 0) + lift - covered()
-    if (view <= 0 || s.scrollHeight - room <= free + 1) { extra = 0; return }
+    const shown = bar?.offsetHeight ?? 0
+    if (shown) barHeight = shown
+    const free = s.clientHeight + shown + lift - covered()
+    const page = free - barHeight
+    low = page - Math.min(props.foot?.()?.offsetHeight ?? 0, page / 2) < LEAST_PAGE * textScale()
+    if (low || view <= 0 || s.scrollHeight - room <= free + 1) { extra = 0; return }
     const ink = [...s.querySelectorAll(".ink-group")].map((g) => g.getBoundingClientRect()).filter((r) => r.height <= ROW_HEIGHT)
     for (let start = 0; ;) {
       let next = start + view >= end ? end : pageEnd(s, ink, start, start + view)
@@ -264,14 +274,15 @@ export function ScrollPageBar(props: { scroller: HTMLElement; foot?: (() => HTML
     s.style.setProperty("--page-room", `${room}px`)
     if (paged && Math.abs(s.scrollTop - at) > 0.5) s.scrollTop = at
     const hidden = foot() ? 0 : Math.max(0, Math.round(at + view - pageEndAt(page)))
-    s.dataset.paged = `${hidden}`
+    if (low) delete s.dataset.paged
+    else s.dataset.paged = `${hidden}`
     s.style.clipPath = hidden ? `inset(0 0 ${hidden}px)` : ""
     lift = paged ? covered() : 0
     setState({ page, pages: starts.length })
     if (bar) bar.style.marginBottom = `${lift}px`
     // Between two drawings of a note its words are still to come.
     if (!lost) {
-      anchor = paged && at ? anchorAt(s, s.getBoundingClientRect().top + s.clientTop) : null
+      anchor = (paged || low) && at ? anchorAt(s, s.getBoundingClientRect().top + s.clientTop) : null
       part = at / content
       sought = 0
     }
@@ -315,6 +326,7 @@ export function ScrollPageBar(props: { scroller: HTMLElement; foot?: (() => HTML
   }
 
   const onScroll = () => {
+    if (low) return later(true)
     if (starts.length < 2 || Math.abs(s.scrollTop - at) <= SLACK) return
     // Shorter content moves the pane as well, as while a note is drawn again.
     if (s.scrollTop < at && s.scrollTop >= s.scrollHeight - s.clientHeight - SLACK) return measure()
