@@ -37,7 +37,11 @@ export function collectContext(route: string, withSelection: boolean, doc: Docum
   if (zone) context.timezone = zone;
   if (!withSelection) return context;
 
-  const selection = doc.getSelection();
+  const selected = doc.getSelection();
+  const anchor = selected?.anchorNode;
+  // Chromium counts text highlighted in a field as the page's selection. The
+  // words in the header's search field are never what a question is about.
+  const selection = (anchor instanceof Element ? anchor : anchor?.parentElement)?.closest(".head-search") ? null : selected;
   const text = selection?.toString().trim();
   if (text) context.selection = text.slice(0, SELECTION_LIMIT);
 
