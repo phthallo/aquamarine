@@ -16,7 +16,7 @@ const WorkspaceFolder = lazy(() => import("./screens/onboarding").then((m) => ({
 const Loading = () => <main class="app-loading" aria-busy="true" aria-label="Loading" />;
 import { applyTheme, LOOK_KEYS } from "./theme";
 import { setTextScale } from "./text_size";
-import { onDisplayChange } from "./eink";
+import { einkOn, onDisplayChange } from "./eink";
 import { whenHost } from "./extensions/hosts";
 import { inTauri, navigateTo } from "./platform";
 
@@ -75,8 +75,9 @@ export function App(props: { store: Store }) {
   createEffect(on(look, () => {
     setTextScale(props.store.preferences.text_size);
     applyTheme(document, props.store.preferences);
+    const targets = einkOn() && import("./styles/eink_targets.css").catch(() => {});
     // Extension frames exist only once the host does, which loads frame_host.
-    whenHost(props.store, () => void import("./extensions/frame_host").then((m) => m.setFrameLook(props.store.preferences)));
+    whenHost(props.store, () => void import("./extensions/frame_host").then(async (m) => { await targets; m.setFrameLook(props.store.preferences); }));
   }));
 
   // Waits for sign-out to end the browser session, or the sign-in page
