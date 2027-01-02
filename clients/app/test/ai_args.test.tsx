@@ -147,7 +147,7 @@ describe("a proposed change's details", () => {
     const named = (ids: string[]) => new Map(ids.map((id) => [id, { id, title: names[id], name: names[id], body: "- Old line" }]));
     // Nothing that a change clears is empty already.
     const task = { priority: 1, due_on: "2026-11-01", scheduled_at: "2026-11-01T09:00:00Z", duration_minutes: 5, reminder_minutes: 5, assignee_id: "u2", snoozed_until: "2026-11-01T08:00:00Z", blocked_by: ["t3"], project_id: "pr2", page_id: "n2", parent_id: "t3", tags: ["old"], record_refs: ["people/p2"], status: "inbox" };
-    const known = { ...store, timezone: "UTC", pages: named(["n1", "n2"]), tasks: new Map([...named(["t1", "t2"])].map(([id, t]) => [id, { ...t, ...task }])), projects: named(["pr1"]), cachedEvents: () => [...named(["e1"]).values()] } as unknown as Store;
+    const known = { ...store, members: [], timezone: "UTC", pages: named(["n1", "n2"]), tasks: new Map([...named(["t1", "t2"])].map(([id, t]) => [id, { ...t, ...task }])), projects: named(["pr1"]), cachedEvents: () => [...named(["e1"]).values()] } as unknown as Store;
     const missing: string[] = [];
     for (const [tool, { summary, arguments: all }] of Object.entries(suggested.tools)) {
       const card = (args: Record<string, unknown>) => {

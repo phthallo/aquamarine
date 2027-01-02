@@ -19,7 +19,7 @@
   "fields": {
     "all_day": "all day",
     "assignee": "assignee",
-    "blocked_by": "blocked by",
+    "blocked_by": "blockers",
     "color": "colour",
     "constructor": "constructor",
     "description": "description",
@@ -156,7 +156,7 @@
     {"tool": "tasks_update", "summary": "Change task “unknown task”: project id", "arguments": {"id": "t9", "project_id": "p1"}, "title": "Change a task: project"},
     {"tool": "tasks_update", "summary": "Change task “Plan: due on, project id”: page id, title to “A, project id, b”", "arguments": {"id": "t1", "page_id": "n1", "title": "A, project id, b"}, "title": "Change task “Plan: due on, project id”: linked note, title to “A, project id, b”"},
     {"tool": "tasks_update", "summary": "Change task “Plan”: project id, title to “aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...”", "arguments": {"id": "t1", "project_id": "p1", "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "title": "Change task “Plan”: project, title to “aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...”"},
-    {"tool": "tasks_update", "summary": "Change task “Plan”: blocked by, due on, project id, tags, title to “{\"toString\":1}”", "arguments": {"id": "t1", "blocked_by": "t2", "due_on": 5, "project_id": {}, "tags": 7, "title": {"toString": 1}}, "title": "Change task “Plan”: blocked by, due date, project, tags, title to “{\"toString\":1}”"},
+    {"tool": "tasks_update", "summary": "Change task “Plan”: blocked by, due on, project id, tags, title to “{\"toString\":1}”", "arguments": {"id": "t1", "blocked_by": "t2", "due_on": 5, "project_id": {}, "tags": 7, "title": {"toString": 1}}, "title": "Change task “Plan”: blockers, due date, project, tags, title to “{\"toString\":1}”"},
     {"tool": "tasks_update", "summary": "Change task “Plan”: project id, title to “untitled”", "arguments": {"id": "t1", "project_id": null, "title": null}, "title": "Change task “Plan”: project, title to “untitled”"},
     {"tool": "tasks_update", "summary": "Change task “Plan”: project id", "arguments": null, "title": "Change task “Plan”: project"},
     {"tool": "tasks_update", "summary": "Change task “Plan”: project id", "arguments": ["p1"], "title": "Change task “Plan”: project"},
