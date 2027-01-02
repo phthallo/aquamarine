@@ -1456,7 +1456,7 @@ async fn remove_answers(
     // These read every collection, so they count only with a record of this
     // one. Beside an `ask_user` their answer is in the question.
     let mut shared: Vec<(&str, String)> = Vec::new();
-    if let Some(told) = about::kept_in_transcripts(&install.extension_id, collection) {
+    for told in about::kept_in_transcripts(&install.extension_id, collection) {
         shared.push((about::TOOL, told));
     }
     match collection {
@@ -1514,12 +1514,10 @@ async fn untell(
     install: &Install,
     collection: &str,
 ) -> Result<(), sqlx::Error> {
-    let Some(told) = about::kept_in_transcripts(&install.extension_id, collection) else {
-        return Ok(());
-    };
+    let told = about::kept_in_transcripts(&install.extension_id, collection);
     sqlx::query(&format!(
         "UPDATE ai_runs SET {UNTOLD} WHERE {column} = $1 \
-         AND (transcript::text LIKE $2 OR question::text LIKE $2)"
+         AND (transcript::text LIKE ANY($2) OR question::text LIKE ANY($2))"
     ))
     .bind(id)
     .bind(told)

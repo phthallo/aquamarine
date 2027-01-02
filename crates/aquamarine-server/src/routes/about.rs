@@ -59,7 +59,7 @@ pub fn router() -> Router<AppState> {
 }
 
 pub(crate) const TOOL: &str = "about";
-pub(crate) const DESCRIPTION: &str = "What is connected to one record, one step away in both directions: the notes, tasks, events, projects, routines and extension records that link it, and those it links; for a task also the tasks that block it, those it blocks, its parent task and its subtasks; and those that hold the same web address or file, which have `through` and may have nothing else to do with each other. Use it for questions about a person, project or other record, such as what is planned with someone or which notes mention a course; `search` finds words. `record` is `note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`, `<extension id>/<record id>`, a web address, a name, or `me` for the person you work for, of whom something is known only where the workspace never had a second member. A name that fits several records, or only part of a word in one, answers `candidates` and no connections: ask again with the `kind` and `id` of one. Each connection has `how` it is connected; a note may have the `passage` with the link. A task has its `status`, and a task or event that repeats has its rule as `repeats` and its next day as `date`. Of each kind, what is coming up is first, nearest first, then open tasks without a day, then the rest, newest first; `more` counts those left out by kind. `encrypted` names the kinds that are end-to-end encrypted, whose links are missing here. Only the kinds the token can read are included. `facts` is what is known about the record itself, such as where a person works: `relation` and `value`, `from` and `to` when a date is known, and `source`, the record or note that says so. One from a note always has `unsure`, with the line as `quote` and the day it was written as `said_on`. It is only what that line says: give it as \"a note from <said_on> says\", never as something you know, and never propose a change from it. The note may mean someone else of that name, or not mean it at all. What the record's own fields or the memory note say counts above it. Lines that disagree are all given, the newest first. One with `earlier` is over, and one with `coming` holds from its date. One with `maybe_outdated` was written before what `because` says, which is so since the day in `since`, and may no longer be true: don't rely on it, say when it was written, and change nothing because of it. One with `disagrees_with` can't be true together with what that says, and nobody knows which holds: give both. A `life_event` happened on the day in `from`; the newest are given, in order.";
+pub(crate) const DESCRIPTION: &str = "What is connected to one record, one step away in both directions: the notes, tasks, events, projects, routines and extension records that link it, and those it links; for a task also the tasks that block it, those it blocks, its parent task and its subtasks; and those that hold the same web address or file, which have `through` and may have nothing else to do with each other; and, where workflows can be read, the workflows with a step that names it. Use it for questions about a person, project or other record, such as what is planned with someone or which notes mention a course; `search` finds words. `record` is `note:<id>`, `task:<id>`, `event:<id>`, `project:<id>`, `routine:<id>`, `folder:<id>`, `workflow:<id>`, `<extension id>/<record id>`, a web address, a name, or `me` for the person you work for, of whom something is known only where the workspace never had a second member. A name that fits several records, or only part of a word in one, answers `candidates` and no connections: ask again with the `kind` and `id` of one. Each connection has `how` it is connected; a note may have the `passage` with the link. A task has its `status`, and a task or event that repeats has its rule as `repeats` and its next day as `date`. Of each kind, what is coming up is first, nearest first, then open tasks without a day, then the rest, newest first; `more` counts those left out by kind. `encrypted` names the kinds that are end-to-end encrypted, whose links are missing here. Only the kinds the token can read are included. `facts` is what is known about the record itself, such as where a person works: `relation` and `value`, `from` and `to` when a date is known, and `source`, the record or note that says so. One from a note always has `unsure`, with the line as `quote` and the day it was written as `said_on`. It is only what that line says: give it as \"a note from <said_on> says\", never as something you know, and never propose a change from it. The note may mean someone else of that name, or not mean it at all. What the record's own fields or the memory note say counts above it. Lines that disagree are all given, the newest first. One with `earlier` is over, and one with `coming` holds from its date. One with `maybe_outdated` was written before what `because` says, which is so since the day in `since`, and may no longer be true: don't rely on it, say when it was written, and change nothing because of it. One with `disagrees_with` can't be true together with what that says, and nobody knows which holds: give both. A `life_event` happened on the day in `from`; the newest are given, in order.";
 
 pub(crate) fn properties() -> Value {
     json!({ "record": { "type": "string", "description": "A record's reference, or its name" } })
@@ -128,8 +128,17 @@ pub(crate) enum Kind {
     Event,
     Project,
     Routine,
+    Folder,
+    Workflow,
     Address,
     File,
+}
+
+impl Rows {
+    /// `columns`, where a kind has its rows for each member, for `reader`.
+    fn columns(&self, reader: Uuid) -> String {
+        self.columns.replace(":reader", &format!("'{reader}'"))
+    }
 }
 
 impl Kind {
@@ -188,16 +197,16 @@ struct Rows {
     /// Which rows are ahead and which are undated, as `Named::from_row`
     /// places them. `$6` is the start of today, `$7` its date and `$8` now.
     places: [&'static str; 2],
-    /// The rows named `$2`, with `$3` in their name, or called so.
-    called: &'static str,
-    /// Those of them that are called exactly `$2`.
-    exactly: &'static str,
+    /// The rows named `$2`, with `$3` in their name, or called so, and those
+    /// of them that are called exactly `$2`. `None` for a kind that is only
+    /// found by its reference.
+    called: Option<[&'static str; 2]>,
     /// What links a record, from rows of this kind.
     inward: Inward,
     /// What the row `$2` links: `title`, `refs`, `notes` and `project`.
     outward: &'static str,
-    /// How it has its `notes`.
-    of_note: Field,
+    /// How it has its `refs` and its `notes`.
+    of: [Field; 2],
     /// Where its rows hold what they may share with others.
     written: Option<Written>,
 }
@@ -205,8 +214,8 @@ struct Rows {
 /// Queries for the ids of a kind's rows that link a record, whose references
 /// are `$2` and id `$3`. Sealed and archived ones may be among them.
 struct Inward {
-    /// By a reference to a record of any kind.
-    by_reference: Option<&'static str>,
+    /// By a reference to a record of any kind, with how.
+    by_reference: Option<(&'static str, &'static str)>,
     /// By the id of a record of one kind, each with how.
     by_id: &'static [(Kind, &'static str, &'static str)],
 }
@@ -214,7 +223,7 @@ struct Inward {
 const NEVER: [&str; 2] = ["false", "false"];
 
 /// Every kind, in the order in which an answer has them.
-static KINDS: LazyLock<[Entry; 7]> = LazyLock::new(|| {
+static KINDS: LazyLock<[Entry; 9]> = LazyLock::new(|| {
     [
         Entry {
             kind: Kind::Note,
@@ -226,12 +235,15 @@ static KINDS: LazyLock<[Entry; 7]> = LazyLock::new(|| {
                  false AS untrusted FROM pages",
                 shown: "archived_at IS NULL AND ciphertext IS NULL AND kind IN ('page', 'canvas')",
                 places: NEVER,
-                called: "(title ILIKE $3 OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower($2)))",
-                exactly: "(lower(title) = lower($2) OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower($2)))",
+                called: Some([
+                    "(title ILIKE $3 OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower($2)))",
+                    "(lower(title) = lower($2) OR EXISTS (SELECT 1 FROM unnest(aliases) a WHERE lower(a) = lower($2)))",
+                ]),
                 inward: Inward {
-                    by_reference: Some(
+                    by_reference: Some((
                         "SELECT id FROM pages WHERE account_id = $1 AND record_refs && $2::varchar[]",
-                    ),
+                        LINKS,
+                    )),
                     by_id: &[(
                         Kind::Note,
                         "SELECT p.id FROM page_links l JOIN pages p ON p.id = l.source_page_id \
@@ -243,7 +255,7 @@ static KINDS: LazyLock<[Entry; 7]> = LazyLock::new(|| {
                  record_refs AS refs, ARRAY(SELECT target_page_id FROM page_links \
                  WHERE source_page_id = pages.id) AS notes, NULL::uuid AS project \
                  FROM pages WHERE account_id = $1 AND id = $2",
-                of_note: Field::Text,
+                of: [Field::Text, Field::Text],
                 written: Some(Written {
                     table: "pages",
                     text: "body",
@@ -267,12 +279,12 @@ static KINDS: LazyLock<[Entry; 7]> = LazyLock::new(|| {
                  AND at >= CASE WHEN day IS NULL THEN $6 ELSE $7 END)",
                     "(status NOT IN ('done', 'wont_do') AND NOT dated)",
                 ],
-                called: "title ILIKE $3",
-                exactly: "lower(title) = lower($2)",
+                called: Some(["title ILIKE $3", "lower(title) = lower($2)"]),
                 inward: Inward {
-                    by_reference: Some(
+                    by_reference: Some((
                         "SELECT id FROM tasks WHERE account_id = $1 AND record_refs && $2::varchar[]",
-                    ),
+                        LINKS,
+                    )),
                     by_id: &[
                         (
                             Kind::Note,
@@ -298,7 +310,7 @@ static KINDS: LazyLock<[Entry; 7]> = LazyLock::new(|| {
                 },
                 outward: "SELECT title, record_refs AS refs, array_remove(ARRAY[page_id], NULL) AS notes, \
                  project_id AS project, parent_id, blocked_by FROM tasks WHERE account_id = $1 AND id = $2",
-                of_note: Field::Note,
+                of: [Field::Text, Field::Note],
                 written: Some(Written {
                     table: "tasks",
                     text: "title || E'\\n' || notes",
@@ -317,19 +329,19 @@ static KINDS: LazyLock<[Entry; 7]> = LazyLock::new(|| {
                  FROM calendar_events",
                 shown: "ciphertext IS NULL",
                 places: ["(ends > $8)", "false"],
-                called: "title ILIKE $3",
-                exactly: "lower(title) = lower($2)",
+                called: Some(["title ILIKE $3", "lower(title) = lower($2)"]),
                 inward: Inward {
-                    by_reference: Some(
+                    by_reference: Some((
                         "SELECT id FROM calendar_events WHERE account_id = $1 \
                      AND string_to_array(record_refs, ',') && $2::text[]",
-                    ),
+                        LINKS,
+                    )),
                     by_id: &[],
                 },
                 outward: "SELECT CASE WHEN ciphertext IS NULL THEN title ELSE '' END AS title, \
                  string_to_array(record_refs, ',')::varchar[] AS refs, '{}'::uuid[] AS notes, \
                  NULL::uuid AS project FROM calendar_events WHERE account_id = $1 AND id = $2",
-                of_note: Field::Note,
+                of: [Field::Text, Field::Note],
                 written: Some(Written {
                     table: "calendar_events",
                     text: "title || E'\\n' || coalesce(description, '') || E'\\n' || coalesce(location, '') || E'\\n' || coalesce(meeting_url, '')",
@@ -346,8 +358,10 @@ static KINDS: LazyLock<[Entry; 7]> = LazyLock::new(|| {
                  false AS canvas, '' AS body, false AS untrusted FROM projects",
                 shown: &PROJECTS_SHOWN,
                 places: NEVER,
-                called: "(name ILIKE $3 OR EXISTS (SELECT 1 FROM unnest(other_names) n WHERE lower(n) = lower($2)))",
-                exactly: &PROJECTS_EXACTLY,
+                called: Some([
+                    "(name ILIKE $3 OR EXISTS (SELECT 1 FROM unnest(other_names) n WHERE lower(n) = lower($2)))",
+                    &PROJECTS_EXACTLY,
+                ]),
                 inward: Inward {
                     by_reference: None,
                     by_id: &[(
@@ -359,7 +373,7 @@ static KINDS: LazyLock<[Entry; 7]> = LazyLock::new(|| {
                 outward: "SELECT name AS title, '{}'::varchar[] AS refs, \
                  array_remove(ARRAY[page_id], NULL) AS notes, \
                  NULL::uuid AS project FROM projects WHERE account_id = $1 AND id = $2",
-                of_note: Field::Note,
+                of: [Field::Text, Field::Note],
                 written: None,
             }),
         },
@@ -372,8 +386,7 @@ static KINDS: LazyLock<[Entry; 7]> = LazyLock::new(|| {
                  false AS canvas, '' AS body, false AS untrusted FROM routines",
                 shown: "archived_at IS NULL",
                 places: NEVER,
-                called: "name ILIKE $3",
-                exactly: "lower(name) = lower($2)",
+                called: Some(["name ILIKE $3", "lower(name) = lower($2)"]),
                 inward: Inward {
                     by_reference: None,
                     by_id: &[(
@@ -385,7 +398,60 @@ static KINDS: LazyLock<[Entry; 7]> = LazyLock::new(|| {
                 outward: "SELECT name AS title, '{}'::varchar[] AS refs, ARRAY(SELECT page_id FROM routine_steps \
                  WHERE routine_id = routines.id AND page_id IS NOT NULL) AS notes, \
                  NULL::uuid AS project FROM routines WHERE account_id = $1 AND id = $2",
-                of_note: Field::Step,
+                of: [Field::Text, Field::Step],
+                written: None,
+            }),
+        },
+        Entry {
+            kind: Kind::Folder,
+            name: "folder",
+            scope: Some("read:notes"),
+            reads: Reads::Rows(Rows {
+                columns: "id, title, updated_at AS at, NULL AS day, ciphertext IS NOT NULL AS sealed, \
+                     false AS canvas, '' AS body, false AS untrusted \
+                     FROM (SELECT * FROM pages WHERE kind IN ('folder', 'section')) folders",
+                shown: "archived_at IS NULL AND ciphertext IS NULL",
+                places: NEVER,
+                called: None,
+                inward: Inward {
+                    by_reference: None,
+                    by_id: &[],
+                },
+                outward: "SELECT title, '{}'::varchar[] AS refs, '{}'::uuid[] AS notes, \
+                     NULL::uuid AS project FROM pages WHERE account_id = $1 AND id = $2",
+                of: [Field::Text, Field::Note],
+                written: None,
+            }),
+        },
+        // A workflow is its owner's alone. No token holds this scope: like
+        // the workflows' own routes, it takes a full session.
+        Entry {
+            kind: Kind::Workflow,
+            name: "workflow",
+            scope: Some("read:workflows"),
+            reads: Reads::Rows(Rows {
+                columns: "id, name AS title, updated_at AS at, NULL AS day, false AS sealed, \
+                     false AS canvas, '' AS body, proposed_by IS NOT NULL AS untrusted \
+                     FROM (SELECT * FROM workflows WHERE user_id = :reader) workflows",
+                shown: "proposed_by IS NULL",
+                places: NEVER,
+                called: None,
+                inward: Inward {
+                    by_reference: Some((
+                        "SELECT id FROM workflows WHERE account_id = $1 AND EXISTS (\
+                         SELECT 1 FROM unnest($2::text[]) link WHERE strpos(lower(concat_ws(' ', \
+                         instructions, tool_arguments::text, steps::text)), right(link, 36)) > 0)",
+                        "a step names it",
+                    )),
+                    by_id: &[],
+                },
+                // Each id in its steps, of whatever kind of record.
+                outward: "SELECT name AS title, ARRAY(SELECT DISTINCT found[1] FROM regexp_matches( \
+                     lower(concat_ws(' ', instructions, tool_arguments::text, steps::text)), \
+                     '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', 'g') found)::varchar[] AS refs, \
+                     '{}'::uuid[] AS notes, NULL::uuid AS project \
+                     FROM workflows WHERE account_id = $1 AND id = $2",
+                of: [Field::InStep, Field::Note],
                 written: None,
             }),
         },
@@ -885,17 +951,18 @@ pub(crate) async fn linking(
     Ok(about(conn, ws, reader, reference, limits).await?.json())
 }
 
-/// The `LIKE` pattern of a transcript that holds a connection of
+/// The `LIKE` patterns of a transcript that holds a connection of
 /// `collection`, from the tool's answer or a run's first message. Either is
 /// JSON inside a JSON string, so `_` stands for the backslash of each quote.
-pub(crate) fn kept_in_transcripts(extension: &str, collection: &str) -> Option<String> {
-    let kind = match (extension, collection) {
-        (CORE, "pages") => Kind::Note.name().to_string(),
-        (CORE, "calendar_events") => Kind::Event.name().to_string(),
-        (CORE, _) => return None,
-        _ => like_escape(&format!("{extension}/{collection}")),
+pub(crate) fn kept_in_transcripts(extension: &str, collection: &str) -> Vec<String> {
+    let kinds = match (extension, collection) {
+        (CORE, "pages") => vec![Kind::Note.name().into(), Kind::Folder.name().into()],
+        (CORE, "calendar_events") => vec![Kind::Event.name().into()],
+        (CORE, _) => Vec::new(),
+        _ => vec![like_escape(&format!("{extension}/{collection}"))],
     };
-    Some(format!("%\"kind_\":_\"{kind}_\"%"))
+    let pattern = |kind: String| format!("%\"kind_\":_\"{kind}_\"%");
+    kinds.into_iter().map(pattern).collect()
 }
 
 /// A record whose title a run was told.
@@ -914,7 +981,7 @@ impl Told {
         row["title"].as_str()?;
         let kind = row["kind"].as_str()?;
         let (extension, collection) = match Kind::of(kind) {
-            Some(Kind::Note) => (CORE, "pages"),
+            Some(Kind::Note | Kind::Folder) => (CORE, "pages"),
             Some(Kind::Event) => (CORE, "calendar_events"),
             Some(_) => return None,
             None => kind.split_once('/')?,
@@ -1252,7 +1319,7 @@ impl<'a> Lookup<'a> {
                 if !self.reader.reads(*kind) {
                     return Ok(None);
                 }
-                core_row(self.conn, self.ws, *kind, *id).await
+                core_row(self.conn, self.ws, self.reader.user, *kind, *id).await
             }
             Key::Record(extension, id) => {
                 let Some((install, collection)) = self.collection_of(extension, *id).await? else {
@@ -1350,6 +1417,9 @@ impl<'a> Lookup<'a> {
         let mut counts = [0_usize; 2];
         let once = calendar::shown(self.conn, self.ws.account_id, "id").await?;
         for (kind, rows) in listed() {
+            let Some([called, exactly]) = rows.called else {
+                continue;
+            };
             if !self.reader.reads(kind) {
                 continue;
             }
@@ -1359,10 +1429,8 @@ impl<'a> Lookup<'a> {
                  FROM (SELECT {exactly} AS exact, {columns} \
                        WHERE account_id = $1 AND {shown} AND {called} {once}) named \
                  ORDER BY exact DESC, at DESC, id LIMIT {CANDIDATES}",
-                exactly = rows.exactly,
-                columns = rows.columns,
+                columns = rows.columns(self.reader.user),
                 shown = rows.shown,
-                called = rows.called,
                 once = if kind == Kind::Event { &once } else { "" },
             ))
             .bind(self.ws.account_id)
@@ -1438,7 +1506,8 @@ impl<'a> Lookup<'a> {
                 .await?;
         }
         if !limits.inward && !subject.sealed {
-            for (reference, how) in self.outward(key, &subject).await? {
+            let outward = self.outward(key, &subject).await?;
+            for (reference, how) in self.of_any_kind(outward).await? {
                 match Key::parse(&reference) {
                     Some(to) if to == *key => {}
                     Some(Key::Core(kind, id)) => {
@@ -1639,8 +1708,8 @@ impl<'a> Lookup<'a> {
             Kind::Event => ("recurrence IS NULL".into(), "OR recurrence IS NOT NULL"),
             _ => ("true".into(), ""),
         };
+        let columns = kind.rows().columns(self.reader.user);
         let Rows {
-            columns,
             shown,
             places: [ahead, undated],
             ..
@@ -1823,6 +1892,41 @@ impl<'a> Lookup<'a> {
         }
     }
 
+    /// The links, with those that are an id alone, as a workflow's step has it,
+    /// as links to a record of each kind that the reader may read. Those that
+    /// are none are never found.
+    async fn of_any_kind(
+        &mut self,
+        links: Vec<(String, String)>,
+    ) -> Result<Vec<(String, String)>, ApiError> {
+        let (bare, mut links): (Vec<_>, Vec<_>) = links
+            .into_iter()
+            .partition(|(reference, _)| Uuid::parse_str(reference).is_ok());
+        if bare.is_empty() {
+            return Ok(links);
+        }
+        let ids: Vec<(Uuid, String)> = bare
+            .into_iter()
+            .filter_map(|(id, how)| Some((identity::kept_id(&self.merges, id.parse().ok()?), how)))
+            .collect();
+        let extensions: Vec<&String> = self.installs.iter().map(|i| &i.extension_id).collect();
+        let records: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT id, extension_id FROM extension_records \
+             WHERE account_id = $1 AND id = ANY($2) AND extension_id = ANY($3)",
+        )
+        .bind(self.ws.account_id)
+        .bind(ids.iter().map(|(id, _)| *id).collect::<Vec<_>>())
+        .bind(&extensions)
+        .fetch_all(&mut *self.conn)
+        .await?;
+        for (id, how) in ids {
+            links.extend(listed().map(|(kind, _)| (Key::Core(kind, id).reference(), how.clone())));
+            let of = records.iter().filter(|(of, _)| *of == id);
+            links.extend(of.map(|(_, extension)| (format!("{extension}/{id}"), how.clone())));
+        }
+        Ok(links)
+    }
+
     /// The links whose target is in the collection its field declares.
     async fn in_their_collections(
         &mut self,
@@ -1910,12 +2014,13 @@ struct Links {
 async fn core_row(
     conn: &mut PgConnection,
     ws: &Ws,
+    reader: Uuid,
     kind: Kind,
     id: Uuid,
 ) -> Result<Option<Named>, ApiError> {
     let row = sqlx::query(&format!(
         "SELECT {} WHERE account_id = $1 AND id = $2",
-        kind.rows().columns
+        kind.rows().columns(reader)
     ))
     .bind(ws.account_id)
     .bind(id)
@@ -1935,11 +2040,14 @@ fn inward(kind: Kind, to: &Key) -> Vec<(&'static str, &'static str)> {
         by_reference,
         by_id,
     } = &kind.rows().inward;
+    if matches!(to, Key::Address(_)) {
+        return Vec::new();
+    }
     let of = |wanted: Kind| matches!(to, Key::Core(kind, _) if *kind == wanted);
     let by_id = by_id.iter().filter(|(target, ..)| of(*target));
     by_reference
-        .map(|sql| (sql, LINKS))
-        .into_iter()
+        .iter()
+        .copied()
         .chain(by_id.map(|(_, sql, how)| (*sql, *how)))
         .collect()
 }
@@ -2000,6 +2108,7 @@ pub(crate) enum Field {
     Step,
     Parent,
     Blocker,
+    InStep,
 }
 
 impl Field {
@@ -2011,6 +2120,7 @@ impl Field {
             Self::Step => "the note of one of its steps",
             Self::Parent => "its parent task",
             Self::Blocker => BLOCKS,
+            Self::InStep => "one of its steps names this",
         }
     }
 }
@@ -2050,7 +2160,7 @@ pub(crate) async fn held(
     }
     let notes: Vec<Uuid> = row.try_get("notes")?;
     let project: Option<Uuid> = row.try_get("project")?;
-    let of_note = kind.rows().of_note;
+    let [of_ref, of_note] = kind.rows().of;
     let core = |field: Field, kind: Kind, id: Uuid| Held {
         field,
         reference: Key::Core(kind, id).reference(),
@@ -2058,7 +2168,7 @@ pub(crate) async fn held(
     let mut held: Vec<Held> = refs
         .into_iter()
         .map(|reference| Held {
-            field: Field::Text,
+            field: of_ref,
             reference: reference.trim().to_string(),
         })
         .collect();

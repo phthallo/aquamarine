@@ -25,8 +25,9 @@ const SNIPPET = 160;
 const SNIPPET_FETCHES = 12;
 
 // One row of either list. `id` is a note's id or a record's ref, as in the graph.
-// `through` is set for one that only holds the same thing as the note.
-export interface LinkItem { id: string; node: GraphNode; kind: string; snippet: string; through?: Backlink | undefined }
+// `own` is set for one whose kind has an icon: a workflow, or one that only
+// holds the same thing as the note.
+export interface LinkItem { id: string; node: GraphNode; kind: string; snippet: string; own?: Backlink | undefined }
 
 // The two lists of note `pageId`, kept up to date with the store.
 // `more` counts what links here that the server left off a long list.
@@ -64,18 +65,18 @@ export function useNoteLinks(store: Store, pageId: () => string): { out: Accesso
   const item = (node: GraphNode, snippet = ""): LinkItem => ({ id: node.id, node, kind: kindOf(node), snippet });
 
   const out = createMemo(() => (near()?.first ?? []).filter((n) => n.side === "out").map((n) => item(n)));
-  const through = new Map<string, Backlink>();
+  const own = new Map<string, Backlink>();
   const hereNodes = createMemo(() => {
     const first = near()?.first ?? [];
     const nodes = first.filter((n) => n.side === "in" || n.both);
     const seen = new Set(nodes.map((n) => n.id));
-    through.clear();
+    own.clear();
     for (const link of found()) {
       const core = parseCoreRef(link.ref);
       const id = core?.kind === "note" ? core.id : link.ref;
       if (seen.has(id) || id === pageId() || (link.through && first.some((n) => n.id === id))) continue;
       seen.add(id);
-      if (link.through) through.set(id, link);
+      if (link.through || link.kind === "workflow") own.set(id, link);
       const page = core?.kind === "note" ? s().pages.get(id) : undefined;
       nodes.push({ id, kind: nodeKind(core?.kind), label: link.label, side: "in", step: 1, parent: null, date: page && isDaily(page) ? page.title.trim() : undefined });
     }
@@ -85,7 +86,7 @@ export function useNoteLinks(store: Store, pageId: () => string): { out: Accesso
   // as opening them would (store.loadPage, which opens sealed ones) for their
   // snippet line, at most SNIPPET_FETCHES of them per note. Locked notes stay shut.
   const [bodies, setBodies] = createSignal<ReadonlyMap<string, Page>>(new Map());
-  createEffect(on(() => hereNodes().filter((n) => n.kind === "note" && !through.has(n.id)).map((n) => n.id).join(" "), (ids) => {
+  createEffect(on(() => hereNodes().filter((n) => n.kind === "note" && !own.has(n.id)).map((n) => n.id).join(" "), (ids) => {
     let live = true;
     onCleanup(() => { live = false; });
     for (const id of ids.split(" ").filter(Boolean).slice(0, SNIPPET_FETCHES)) {
@@ -100,7 +101,7 @@ export function useNoteLinks(store: Store, pageId: () => string): { out: Accesso
     const self = centre();
     const resolve = s().linkResolver();
     const bodyOf = (id: string) => { const p = s().pages.get(id); return typeof p?.body === "string" ? p : bodies().get(id); };
-    return hereNodes().map((n) => ({ ...item(n, n.kind === "note" && self ? linkSnippet(bodyOf(n.id), self, resolve) : ""), through: through.get(n.id) }));
+    return hereNodes().map((n) => ({ ...item(n, n.kind === "note" && self ? linkSnippet(bodyOf(n.id), self, resolve) : ""), own: own.get(n.id) }));
   });
   // This device may list some that the server left out.
   const more = () => Math.max(0, whole() - hereNodes().length);
@@ -117,7 +118,7 @@ export function LinkLists(props: { store: Store; nav: GraphNav; pageId: string; 
   const row = (i: LinkItem, inDays = false) => (
     <li>
       <a href={i.node.kind === "note" ? `#/page/${i.id}` : "#"} class={i.node.kind === "missing" ? "missing" : undefined} onClick={(e) => open(e, i.node)}>{i.node.label}</a>
-      <Show when={i.through} fallback={<Show when={i.kind && !inDays}><span class="kind">{i.kind}</span></Show>}>{(link) => <LinkKind link={link()} />}</Show>
+      <Show when={i.own} fallback={<Show when={i.kind && !inDays}><span class="kind">{i.kind}</span></Show>}>{(link) => <LinkKind link={link()} lower />}</Show>
       <Show when={i.snippet}><p class="snippet">{i.snippet}</p></Show>
     </li>
   );

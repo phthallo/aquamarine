@@ -48,6 +48,7 @@ pub const CASES: &[Case] = &[
     case("about/addresses-that-are-not-one-page", other_addresses),
     case("about/a-home-page-that-many-notes-have", home_page),
     case("about/one-file-in-several-records", same_file),
+    case("about/what-a-workflows-steps-name", in_steps),
 ];
 
 /// The extension as the app registers it, its `references` included.
@@ -1614,4 +1615,97 @@ fn same_file(env: &Env) -> Outcome {
         &[],
     )?;
     expect("an encrypted note", &about(&ws, &ws.token, &all[0].0)?, &[])
+}
+
+/// The records and the folder that a workflow's steps name, and the workflow.
+fn in_steps(env: &Env) -> Outcome {
+    let ws = env.workspace()?;
+    env.exec(sqlx::query("UPDATE users SET ai_enabled = true WHERE id = $1").bind(ws.user_id))?;
+    install(&ws, "people")?;
+    let lee = person(&ws, "Lee Park")?;
+    let log = note(&ws, "Log", "")?;
+    let gone = note(&ws, "Gone", "")?;
+    let folder = ws.create("/pages", json!({ "title": "Trips", "kind": "folder" }))?;
+    let project = ws.create("/projects", json!({ "name": "Fair" }))?;
+    let tool = |tool: &str, arguments: Value| json!({ "kind": "tool", "tool": tool, "arguments": arguments });
+    let sent = |name: &str, steps: Value| json!({ "name": name, "level": "ask", "starts": [], "steps": steps });
+    let steps = json!([
+        tool("notes_append", json!({ "id": log, "text": "Done" })),
+        tool("notes_append", json!({ "id": gone, "text": "Done" })),
+        tool("notes_create", json!({ "title": "Week", "parent_id": folder })),
+        tool("tasks_create", json!({ "title": "Pack", "project_id": project })),
+        { "kind": "ai", "instructions": format!("Ask [@Lee](aquamarine:{lee}) about it.") },
+    ]);
+    let workflow = ws.create("/workflows", sent("Weekly", steps))?;
+    ws.create(
+        "/workflows",
+        json!({ "name": "One tool", "level": "ask", "starts": [], "tool": "notes_append",
+            "tool_arguments": { "id": log, "text": "Done" } }),
+    )?;
+    env.exec(sqlx::query("DELETE FROM pages WHERE id = $1::uuid").bind(&gone))?;
+    let names = "one of its steps names this";
+    let reference = format!("workflow:{workflow}");
+    let answer = about(&ws, &ws.token, &reference)?;
+    expect(
+        "a workflow",
+        &answer,
+        &[
+            &format!("note|Log|{names}"),
+            &format!("folder|Trips|{names}"),
+            &format!("project|Fair|{names}"),
+            &format!("people/people|Lee Park|{names}"),
+        ],
+    )?;
+    answer.same("/record/title", json!("Weekly"))?;
+    let weekly = "workflow|Weekly|a step names it";
+    let both = [weekly, "workflow|One tool|a step names it"];
+    for (subject, expected) in [
+        (format!("note:{log}"), &both[..]),
+        (format!("folder:{folder}"), &[weekly]),
+        (format!("project:{project}"), &[weekly]),
+        (lee.clone(), &[weekly]),
+    ] {
+        expect(&subject, &about(&ws, &ws.token, &subject)?, expected)?;
+        let linking = ws.get(&format!("/about?ref={subject}&linking=1"))?;
+        expect(&subject, &linking, expected)?;
+    }
+    // A name finds neither.
+    for name in ["Weekly", "Trips"] {
+        about(&ws, &ws.token, name)?.status(404)?;
+    }
+
+    // No token reads workflows, whatever else it may read, and no other
+    // member reads someone's.
+    let other = super::notifications::second_member(env, &ws)?;
+    let token = ws.scoped(&["read:notes", "read:projects", "read:extensions"])?;
+    for (who, ws, token) in [
+        ("a client", &ws, &token),
+        ("a member", &other, &other.token),
+    ] {
+        about(ws, token, &reference)?.status(404)?;
+        let told = about(ws, token, &format!("note:{log}"))?;
+        expect(who, &told, &[])?;
+        without(who, &told, &["workflow"])?;
+    }
+
+    super::keys::install(env, ws.account_id, json!({ "pages": 1 }))?;
+    env.exec(
+        sqlx::query(
+            "UPDATE pages SET ciphertext = 'c2VhbGVk', key_version = 1, title = '', body = '' WHERE account_id = $1",
+        )
+        .bind(ws.account_id),
+    )?;
+    expect(
+        "a workflow, with notes encrypted",
+        &about(&ws, &ws.token, &reference)?,
+        &[
+            &format!("project|Fair|{names}"),
+            &format!("people/people|Lee Park|{names}"),
+        ],
+    )?;
+    expect(
+        "an encrypted note",
+        &about(&ws, &ws.token, &format!("note:{log}"))?,
+        &both,
+    )
 }
