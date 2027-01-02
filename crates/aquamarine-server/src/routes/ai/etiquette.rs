@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::actions::{self, ActionStatus};
 use super::workspace::versions::{Overwrite, VERSION};
-use super::{agent, executor, note_edits};
+use super::{agent, executor, moved_dates, note_edits};
 use crate::queue::Failure;
 use crate::routes::goal_keeper;
 use crate::routes::tasks::Ws;
@@ -338,6 +338,9 @@ pub(super) async fn save_one(pool: &PgPool, id: Uuid, since: NaiveDateTime) -> R
             goal_keeper::saved_itself(&mut tx, id).await?;
             tx.commit().await?;
             events.send(pool);
+            if let Some(run) = row.ai_run_id.filter(|_| row.tool == "events_update") {
+                moved_dates::join_saved(pool, &ws, run).await;
+            }
         }
         // Refused here, it waits for the member, who sees why on accepting.
         Err(executor::Failure::Refused(_)) => {

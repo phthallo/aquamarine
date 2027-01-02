@@ -1245,8 +1245,24 @@ async fn decide_in<C: Controller>(
     }
     let mut events = crate::webhooks::Events::new(ctx.account.id);
     let mut left = Vec::new();
+    // Of two changes that were only joined for the lists, Undo brings the date
+    // back also when the new event was edited, which then stays.
+    let saved = [&action.moves, &other.moves];
+    let apart = !skip_first && saved.iter().any(|moves| moved_dates::saved(moves.as_ref()));
+    let mut kept = None;
     for (half, step) in halves {
+        if apart {
+            sqlx::query("SAVEPOINT half").execute(&mut *conn).await?;
+        }
         match Box::pin(decide_half(conn, ctx, half, step)).await? {
+            Outcome::Refused(why) if apart && half.moved_with.is_none() => {
+                sqlx::query("ROLLBACK TO SAVEPOINT half")
+                    .execute(&mut *conn)
+                    .await?;
+                left.push(json!(format!("{} record", half.id)));
+                kept = Some(why);
+            }
+            Outcome::Refused(why) => return Ok(Outcome::Refused(kept.unwrap_or(why))),
             Outcome::Done(body, _) if accepts && body["status"] != "applied" => {
                 return Ok(Outcome::Refused(params::to_s(&body["error"])));
             }
@@ -1256,6 +1272,9 @@ async fn decide_in<C: Controller>(
             }
             refused => return Ok(refused),
         }
+    }
+    if kept.is_some() {
+        moved_dates::part(conn, &[action.id, other.id]).await?;
     }
     let mut body = reload(conn, action.id).await?.json(ctx.zone);
     if !left.is_empty() {
