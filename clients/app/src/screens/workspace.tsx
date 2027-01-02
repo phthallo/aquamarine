@@ -672,9 +672,9 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
   function LeafActions(props: { children: JSX.Element }) {
     const [open, setOpen] = createSignal(false);
     let box!: HTMLDivElement;
-    // A widget's settings menu opens from a button in the fold and mounts
-    // outside it; the fold stays open under the menu so the menu keeps its anchor.
-    const inMenu = (e: Event) => !!(e.target as Element).closest?.("[role=menu]");
+    // A widget's settings, a menu or a popover, open from a button in the fold
+    // and mount outside it; the fold stays open under them so they keep their anchor.
+    const inMenu = (e: Event) => !!(e.target as Element).closest?.("[role=menu], [role=dialog]");
     const away = (e: Event) => { if (!box.contains(e.target as Node) && !inMenu(e)) setOpen(false); };
     createEffect(() => {
       if (!open()) return;
@@ -691,22 +691,27 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
     );
   }
 
+  // A menu's button opens on the pointer, a popover's on the click.
+  const press = (button: HTMLElement) => {
+    for (const type of ["pointerdown", "pointerup"]) button.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+    button.click();
+  };
+
   // A right-click on a widget pane's bar: the bar's buttons, as its ··· fold
   // lists them. A button that opens a menu opens it from the bar, the fold
   // opened first in a narrow tile so the menu has its anchor.
   function barMenu(head: HTMLElement, leaf: LeafNode): MenuEntry[] {
     const fold = head.querySelector<HTMLElement>(".leaf-actions")!;
-    const press = (button: HTMLElement) => {
+    const pick = (button: HTMLElement) => {
       const more = fold.querySelector<HTMLElement>(".leaf-more")!;
       if (!fold.classList.contains("open") && getComputedStyle(more).display !== "none") more.click();
-      if (button.getAttribute("aria-haspopup")) {
-        // The menu trigger opens on a pointer press, not a click. It waits for
-        // the click that picked this item, which would close the new menu.
-        nextTask(() => button.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 })));
-      } else button.click();
+      // It waits for the click that picked this item, which would close what
+      // opens. With the focus here, the closed menu doesn't put it back on the
+      // bar, which would close a popover.
+      nextTask(() => { button.focus({ preventScroll: true }); press(button); });
     };
     const tools: MenuEntry[] = [...fold.querySelectorAll<HTMLElement>(".leaf-tools button[aria-label]")]
-      .map((b) => ({ label: b.getAttribute("aria-label")!, run: () => press(b) }));
+      .map((b) => ({ label: b.getAttribute("aria-label")!, run: () => pick(b) }));
     const on = full() === leaf;
     return [
       ...tools, ...(tools.length ? [SEPARATOR] as const : []),
@@ -823,11 +828,6 @@ export function workspace(store: Store, nav: Nav, { onTabChange, restoreTab = fa
       const leaf = shownLeaf();
       const tools = leaf && bodies.get(leaf.widgets[leaf.active])?.tools;
       return tools ? [...tools.querySelectorAll<HTMLElement>("button[aria-label]")] : [];
-    };
-    // A menu's button opens on the pointer, a popover's on the click.
-    const press = (button: HTMLElement) => {
-      for (const type of ["pointerdown", "pointerup"]) button.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
-      button.click();
     };
     const title = () => (shownLeaf() ? entries().find((e) => e.key === current())?.label || "" : mainName());
     const remove = (leaf: LeafNode) => {
