@@ -1693,6 +1693,8 @@ export function noteSuggestions(source: () => SuggestSource | null, edit: Sugges
     // The AI's answer about the same words decides instead.
     const aiSpans = [...aiRecords.values()].flat();
     for (const a of localAutos) {
+      // A frame asked for while this one is read has made it.
+      if (applied.has(a.id)) continue;
       if (aiSpans.some((x) => [a.v, a.words].some((w) => x.from < w.to && w.from < x.to))) { visible.push(a.v); continue; }
       applied.add(a.id);
       const block = frame.blocks.indexOf(a.block);
