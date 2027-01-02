@@ -108,7 +108,7 @@ The hint in the title of "Starts" is sentences, one for each part:
 
 A workflow held for review comes first in the list, with "Proposed by Claude" under its name and a "Review" button in place of the level and the last run (see "Proposals").
 
-Times and days are on the workspace's clock, the one in the workspace's time zone preference.
+Times and days are on the workspace's clock, the one in the workspace's time zone preference. So is a time in a step that changes an event, also an event in another time zone.
 
 Two paused rows read differently. A workflow paused after failures reads "Paused after 3 failures" with nothing after it; the error is in the runs list. A workflow paused by the loop flag reads "Paused: may be in a loop with Claude. Its last 5 runs each started from a change Claude made minutes after the previous run." ("Claude" stands for the MCP client's name.)
 

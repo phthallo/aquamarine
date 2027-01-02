@@ -254,6 +254,14 @@ fn one_change(env: &Env) -> Outcome {
     is(&moves["to"], json!("2027-01-18"), "to")?;
     is(&moves["title"], json!(TITLE), "title")?;
     is(&moves["at"], Value::Null, "times that don't change")?;
+    let times = |day: &str| {
+        json!([
+            format!("{day}T10:00:00.000Z"),
+            format!("{day}T11:00:00.000Z")
+        ])
+    };
+    is(&moves["old"], times("2027-01-16"), "the times until now")?;
+    is(&moves["new"], times("2027-01-18"), "the new times")?;
     let waiting = ws.get("/ai/actions?status=proposed")?;
     is(
         &json!(waiting.body.as_array().map(Vec::len)),
