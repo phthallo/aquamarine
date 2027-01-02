@@ -134,7 +134,8 @@ fn waits(before: &str) -> bool {
         // "Fix the till tomorrow".
         "till" => !matches!(previous, "the" | "a" | "my" | "our" | "this" | "that"),
         "until" | "untill" | "til" | "before" | "befor" | "befoer" | "b4" | "after" | "since"
-        | "from" | "between" | "through" | "thru" | "than" => true,
+        | "from" | "between" | "through" | "thru" | "than" | "starting" | "starts"
+        | "beginning" => true,
         // "Who to talk to tomorrow" and "what to look for tomorrow" are
         // complete.
         "to" | "for" | "of" => !asks(&words),
