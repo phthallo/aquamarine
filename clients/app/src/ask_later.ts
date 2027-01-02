@@ -8,7 +8,7 @@ import { changeRows, noteWords } from "./note_words";
 import { recordDecision } from "./suggest_decisions";
 import { PERSON_RULES } from "./ai_answers";
 import { addsWords, onlyDays } from "./subject_words";
-import { cutLabel } from "./format";
+import { cutLabel, quoteTitle } from "./format";
 
 // Suggestions of a kind set to Ask that were still unanswered when their
 // note closed. Needs you lists them on this device until they are opened,
@@ -28,10 +28,11 @@ const unblanked = (text: string) => text.replace(/_{3,}/g, " ").replace(/\s+/g, 
 
 // What the item is called, or none when its words are only a day or a blank.
 function wordsOf(a: AskItem) {
-  // "April" may be a person, and "1984" a note. "17" is a task's date.
-  const named = a.kind === "person" || a.about?.record?.includes("/");
-  const numbered = a.kind !== "task" && a.kind !== "event";
-  return [a.about?.title, a.about?.names?.[0], a.text].map((w) => unblanked(w ?? "")).find((w) => /[\p{L}\p{N}]/u.test(w) && (named || (numbered && /^\d+$/.test(w)) || !onlyDays(w)));
+  // "April" may be a person, and "1984" or "Weekend" a note, but not "17
+  // January". "17" is a task's date.
+  const dated = (w: string) => /\D/.test(w) && /\d/.test(w) && onlyDays(w);
+  const named = a.kind === "person" || a.about?.record?.includes("/") || (a.kind !== "task" && a.kind !== "event" && ![a.text, ...(a.about?.names ?? [])].some(dated));
+  return [a.about?.title, a.about?.names?.[0], a.text].map((w) => unblanked(w ?? "")).find((w) => /[\p{L}\p{N}]/u.test(w) && (named || !onlyDays(w)));
 }
 
 // The item with its label, "Add task “Call the landlord”". Made again for
@@ -41,7 +42,7 @@ function labelled<T extends AskItem>(a: T): (T & { label: string })[] {
   if (!words) return [];
   const record = a.about?.record;
   const as = a.as ?? (record?.startsWith("#") ? "tag" : record ? "link" : a.kind);
-  return [{ ...a, label: `${as === "link" ? "Link" : as === "tag" ? "Tag" : `Add ${as}`} “${cutLabel(words, WORDS_MAX)}”` }];
+  return [{ ...a, label: `${as === "link" ? "Link" : as === "tag" ? "Tag" : `Add ${as}`} ${quoteTitle(cutLabel(words, WORDS_MAX))}` }];
 }
 
 function stored(a: AskLater): AskLater[] {
@@ -99,9 +100,10 @@ export function keepAskLater(store: Store, pageId: string, items: AskItem[], sea
   const differ = (a: AskItem, b: AskItem) => fields.some((f) => a.about?.[f] && b.about?.[f] && a.about[f] !== b.about[f]);
   const known = (a: AskItem) => fields.filter((f) => a.about?.[f]).length;
   const all = items.flatMap(labelled);
+  const words = (a: AskItem & { label: string }) => [a.label, a.text, wordsOf(a)].join("\n").toLowerCase();
   const kept: typeof all = [];
   for (const a of [...all].sort((x, y) => known(y) - known(x))) {
-    if (!kept.some((b) => b.label === a.label && b.text === a.text && wordsOf(b) === wordsOf(a) && !differ(a, b))) kept.push(a);
+    if (!kept.some((b) => words(b) === words(a) && !differ(a, b))) kept.push(a);
   }
   const added = all.filter((a) => kept.includes(a)).map((i) => ({ ...i, pageId, ...(i.kind === "person" ? { rules: PERSON_RULES } : {}) }));
   // The caller's `sealed` may be from before the encryption.

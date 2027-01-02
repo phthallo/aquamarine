@@ -39,7 +39,7 @@ const words = once((text): Word[] => {
   const clean = text.normalize("NFKC").replaceAll("’", "'");
   const found = [...clean.matchAll(/[\p{L}\p{N}][\p{L}\p{N}\p{M}':]*/gu)];
   return found.map((m, i) => {
-    const word = m[0].toLowerCase();
+    const word = m[0].toLowerCase().replace(/[':]+$/, "");
     const before = found[i - 1]?.[0].toLowerCase() ?? "";
     const after = found[i + 1]?.[0] ?? "";
     // "call Will", "see may friday", but not "see 5 May" or "in May".

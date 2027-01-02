@@ -190,7 +190,9 @@ const HAS_TIE = new RegExp(`^(?:due|in|on|${TIE})\\b`, "i");
 const NEAR = /^(?:to|tmr|tmw|2mo|(?:next|this)\s+(?:week(?!end)|month|year))/i;
 const MONTH = /^(?:(?:early|mid|late|next|this)[\s-]+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?!\s+\d{1,2}(?!\d))/i;
 const DAY_TAIL = /^\s+(?:morning|afternoon|arvo|evening|night|lunchtime|first\s+thing)\b(?!['’])/i;
-const tailAfter = (after: string) => after.match(DAY_TAIL)?.[0].length ?? 0;
+// "fri eve", but not "fri Eve", a name, nor "fri eve's".
+const EVE_TAIL = /^\s+eve(?![\p{L}\p{N}'’])/u;
+const tailAfter = (after: string) => (after.match(DAY_TAIL) ?? after.match(EVE_TAIL))?.[0].length ?? 0;
 // Verbs whose "on" is not the day's when they stand alone: "carry on friday".
 const VERB_ON = /^\s*(?:carry|log|hang)\s*$/i;
 
@@ -488,8 +490,16 @@ function clauseTitle(text: string, from: number, to: number, days: Span[], words
 const STOP = new Set(["the", "and", "for", "with", "about", "this", "that", "from", "into", "our", "their", "they", "them", "was", "were", "are", "has", "have", "had", "will", "would", "can", "could", "just", "then", "than", "but", "not", "you", "your", "her", "his", "its", "all", "out", "get", "got", "let", "lets", "did", "does", "done", "again", "some", "more", "week", "last", "next", "today", "tomorrow", "yesterday"]);
 
 // The words of a title worth comparing.
-export function titleWords(text: string) {
+function titleWords(text: string) {
   return new Set((text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length >= 3 && !STOP.has(w)));
+}
+
+// Those of a record, which every suggestion of a frame is held against.
+const recordWords = new WeakMap<AiCandidate, Set<string>>();
+function wordsOfRecord(record: AiCandidate) {
+  let words = recordWords.get(record);
+  if (!words) recordWords.set(record, words = titleWords(record.title));
+  return words;
 }
 
 const shared = (a: Set<string>, b: Set<string>) => {
@@ -531,18 +541,20 @@ export function pickCandidates(records: AiCandidate[], days: string[], text: str
 
 // The device's guess at a record the sentence is about, for when the
 // server does not say: on the same day and sharing two title words (or a
-// one-word title), or with every word of a title of two or more.
-export function localSameAs(records: AiCandidate[], day: string | null, sentence: string): { record: AiCandidate; p: number } | null {
+// one-word title), or with every word of a title of two or more. `may` has the
+// last word on a title; it is asked only about those that would be chosen, as
+// it costs the most.
+export function localSameAs(records: AiCandidate[], day: string | null, sentence: string, may: (title: string) => boolean = () => true): { record: AiCandidate; p: number } | null {
   const words = titleWords(sentence);
   let best: { record: AiCandidate; p: number } | null = null;
   for (const record of records) {
-    const own = titleWords(record.title);
+    const own = wordsOfRecord(record);
     const both = shared(own, words);
     if (!both) continue;
     let p = 0;
     if (day && candidateDay(record) === day) p = both >= 2 || both === own.size ? 0.7 : 0;
     else if (own.size >= 2 && both === own.size) p = 0.5;
-    if (p && (!best || p > best.p)) best = { record, p };
+    if (p && (!best || p > best.p) && may(record.title)) best = { record, p };
   }
   return best;
 }
