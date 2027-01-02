@@ -1,6 +1,6 @@
 import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
 import { Bookmark, Image, X } from "lucide-solid";
-import { inMemory } from "../attachments";
+import { inMemory, type Attachment } from "../attachments";
 import { kindOf } from "../capture_kinds";
 import { savesFiles } from "../extensions/hosts";
 import { fileSize, namesImage } from "../markdown";
@@ -17,6 +17,9 @@ import "../styles/entry_files.css";
 type Props = { store: Store; nav: Pick<Nav, "page"> };
 
 const open = (props: Props, name: string) => void import("./file_view").then((m) => m.openFile(props.store, name, props.nav));
+
+// What an iPhone's camera makes, which the app shows nowhere.
+const isHeic = ({ name, content_type }: Attachment) => /\.heic$/i.test(name) || content_type === "image/heic";
 
 // The files of a journal entry: photos in a row, then the others and the ones
 // still going up, one on each line.
@@ -80,7 +83,7 @@ function Line(props: Props & { name: string }) {
           <Button variant="link" class="entry-file-name h-auto p-0" onClick={() => open(props, props.name)}>{props.name}</Button>
         </Show>
         <Switch>
-          <Match when={state() === "stored"}><Show when={stored()}>{(a) => <span class="entry-file-note">{fileSize(a().size)}</span>}</Show></Match>
+          <Match when={state() === "stored"}><Show when={stored()}>{(a) => <span class="entry-file-note">{isHeic(a()) ? "Can't preview HEIC" : fileSize(a().size)}</span>}</Show></Match>
           <Match when={state() === "missing"}><span class="entry-file-note">{store().attachments.complete ? "Not uploaded yet" : "Not available"}</span></Match>
           <Match when={state() === "waiting"}><span class="entry-file-note">Waiting{suffix()}</span></Match>
           <Match when={state() === "sending"}><span class="entry-file-note">{fileSize(upload()?.size ?? 0)}{suffix()}</span></Match>
