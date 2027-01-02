@@ -17,8 +17,9 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
 /* A narrow tile hides a title that repeats its bar; another day's doesn't. */
 @container (max-width: 260px) {
   .page > header.tl-head > h1:not(.repeats-bar) { display: block; }
-  /* One row on every day, so the arrows stay put. */
-  .leaf-body .page > header.tl-head:has(> h1:not(.repeats-bar)) { flex-wrap: nowrap; }
+  /* One row on every day, so the arrows stay put: the day's name is cut. */
+  .leaf-body .page > header.tl-head:has(> h1:not(.repeats-bar)), .leaf-body .page > header.tl-head:has(> h1:not(.repeats-bar)) > .tl-head-menu { flex-wrap: nowrap; }
+  .leaf-body .page > header.tl-head:has(> h1:not(.repeats-bar)) > .tl-head-menu { flex: none; }
   @media (pointer: coarse) { .page > header.tl-head > h1:not(.repeats-bar) { font-size: var(--text-base); } }
 }
 @media (pointer: coarse) {
