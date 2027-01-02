@@ -1624,11 +1624,12 @@ export function pastOf(action: AiAction) {
 }
 
 // A group label once every change in it is done: "Add 2 tasks" reads
-// "2 tasks added". Null for a label that doesn't start with a verb and a count.
+// "2 tasks added". Null for a label that isn't one verb and a count.
 export function doneLabel(label: string) {
   const [verb, ...rest] = label.split(" ");
   const past = PAST[verb ?? ""];
-  return past && /^\d/.test(rest[0] ?? "") ? `${rest.join(" ")} ${past}` : null;
+  const what = rest.join(" ");
+  return past && /^\d+ [^,]+$/.test(what) ? `${what} ${past}` : null;
 }
 
 // What changes that are done did, one kind after another: "2 tasks added,
@@ -1822,16 +1823,17 @@ export function kindsOf(actions: AiAction[]) {
   return [...kinds.values()].sort((a, b) => b.n - a.n);
 }
 
-// A long change set by kind, largest first, as a phrase: "Add 24 tasks,
-// change 6 notes and delete an event", or once done "Added 24 tasks…".
-// With `join`, a list with counts: "Added 24 tasks, changed 1 note".
-export function kindSummary(actions: AiAction[], done = false, join?: ", ") {
-  const parts = kindsOf(actions).map((kind, i) => {
-    const verb = done ? PAST[kind.verb] ?? "saved" : kind.verb.toLowerCase();
-    const one = join ? "1" : /^[aeiou]/.test(kind.noun) ? "an" : "a";
-    const text = `${verb} ${kind.n === 1 ? one : kind.n} ${kind.n === 1 ? kind.noun : kind.many}`;
-    return i ? text : text.charAt(0).toUpperCase() + text.slice(1);
-  });
-  if (join) return parts.join(join);
-  return parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}` : parts.join("");
+// A change set by kind, with a count for each and the largest first: "Add 24
+// tasks, delete 1 event", or once done "Added 24 tasks, deleted 1 event". The
+// kinds of one record stand together and name it once: "Added 3 tasks, changed 1".
+export function kindSummary(actions: AiAction[], done = false) {
+  const nouns = new Map<string, { one: string; many: string; verbs: Map<string, number> }>();
+  for (const { verb, noun, many, n } of kindsOf(actions)) {
+    const word = done ? PAST[verb] ?? "saved" : verb.toLowerCase();
+    const of = nouns.get(noun) ?? { one: noun, many, verbs: new Map<string, number>() };
+    nouns.set(noun, of);
+    of.verbs.set(word, (of.verbs.get(word) ?? 0) + n);
+  }
+  const text = [...nouns.values()].flatMap(({ one, many, verbs }) => [...verbs].map(([word, n], i) => `${word} ${n}${i ? "" : ` ${n === 1 ? one : many}`}`)).join(", ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
