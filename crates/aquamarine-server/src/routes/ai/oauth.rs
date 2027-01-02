@@ -697,6 +697,7 @@ async fn finish(
     if let Some(service) = service {
         super::tool_offer::signed_in(&mut tx, server.id, service).await?;
     }
+    super::past_failures::reconnected(&mut tx, server.id).await?;
     sqlx::query("DELETE FROM workflow_positions WHERE server_id = $1")
         .bind(server.id)
         .execute(&mut *tx)
