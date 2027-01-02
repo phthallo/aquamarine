@@ -2,14 +2,15 @@
 // answer, its sites and steps while it runs, and its results. Approvals are
 // given in the browser's own tab, which asks for them; this only says that
 // one waits.
-import { createEffect, createSignal, For, Match, Show, Switch } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Match, Show, Switch, untrack } from "solid-js";
 import { Check } from "lucide-solid";
 import type { Nav } from "./shell";
 import type { Store } from "../store";
 import type { AiAction, AiRun, BrowserSite, BrowserTask, Page } from "../types";
 import { askText, followTask, remember, resultCards, resultsOf, sitesDone, startedFrom, startLink, startTask, stateLine, suggestionOf, type Followed, type ResultCard, type SuggestedBlock } from "../browser_task";
 import { useStore } from "../solid";
-import { attempt } from "../notify";
+import { ApiError } from "../api";
+import { attempt, notice } from "../notify";
 import { noteTitle } from "../format";
 import { openExternal } from "../platform";
 import { Button } from "~/ui/button";
@@ -20,7 +21,7 @@ import { TOUCH_PHONE } from "~/ui/responsive";
 
 import "../styles/browser_task.css";
 
-type Go = Pick<Nav, "page">;
+type Go = Pick<Nav, "page"> & Partial<Pick<Nav, "aiThread">>;
 
 // The extension runs in a computer's browser only.
 const onPhone = () => /Android|iPhone|iPad/i.test(navigator.userAgent) || !!window.matchMedia?.(TOUCH_PHONE).matches;
@@ -100,7 +101,7 @@ export function SuggestedTask(props: { store: Store; nav: Go; route: () => strin
 function StartedTask(props: { store: Store; nav: Go; id: string; title: string; again: () => Promise<void>; ref: (el: HTMLElement) => void }) {
   const followed = followTask(props.store, () => props.id);
   return (
-    <section class="browser-task" aria-label={props.title} ref={props.ref}>
+    <section class="browser-task" aria-label={props.title} data-run={props.id} ref={props.ref}>
       <TaskView store={props.store} nav={props.nav} followed={followed} title={props.title} again={props.again} />
     </section>
   );
@@ -127,8 +128,9 @@ function SiteRow(props: { site: BrowserSite }) {
 
 // The task's run: where it is and what waits for the member, the buttons,
 // and its sites, then its results. `title` is left out where a sheet's head
-// has it, and `again` where the task can't be started from.
-export function TaskView(props: { store: Store; nav: Go; followed: Followed; title?: string; again?: (() => Promise<void>) | undefined }) {
+// has it, and `again` where the task can't be started from. `talk` opens the
+// conversation that suggested the task, which starts it again there.
+export function TaskView(props: { store: Store; nav: Go; followed: Followed; title?: string; again?: (() => Promise<void>) | undefined; talk?: (() => Promise<unknown>) | undefined }) {
   const [busy, setBusy] = createSignal(false);
   let view!: HTMLDivElement;
   const section = () => view.closest<HTMLElement>("section, [role=dialog]");
@@ -174,7 +176,7 @@ export function TaskView(props: { store: Store; nav: Go; followed: Followed; tit
           </div>
         </Show>
         <Show when={task()}>{(t) => (
-          <Show when={going()} fallback={<Ended store={props.store} nav={props.nav} run={run()!} section={section} again={props.again} />}>
+          <Show when={going()} fallback={<Ended store={props.store} nav={props.nav} run={run()!} section={section} again={props.again} talk={props.talk} />}>
             <Show when={t().state !== "ended"}>
               <div class="browser-task-actions" data-even={t().state === "running" ? "" : undefined}>
                 {/* Before the member allows the sites an open tab isn't
@@ -194,7 +196,7 @@ export function TaskView(props: { store: Store; nav: Go; followed: Followed; tit
   );
 }
 
-function Ended(props: { store: Store; nav: Go; run: AiRun; section: () => HTMLElement | null; again?: (() => Promise<void>) | undefined }) {
+function Ended(props: { store: Store; nav: Go; run: AiRun; section: () => HTMLElement | null; again?: (() => Promise<void>) | undefined; talk?: (() => Promise<unknown>) | undefined }) {
   const store = useStore(props.store);
   const [busy, setBusy] = createSignal(false);
   const results = () => {
@@ -213,7 +215,8 @@ function Ended(props: { store: Store; nav: Go; run: AiRun; section: () => HTMLEl
     try { await act(); } finally { setBusy(false); }
   });
   const decide = (action: AiAction, verb: "apply" | "reject" | "undo") => busily(() => decideWithUndo(props.store, action, verb));
-  const again = () => (!onPhone() && (props.run.status === "failed" || (props.run.browser!.ended_reason !== "finished" && !results())) ? props.again : undefined);
+  const short = () => props.run.status === "failed" || (props.run.browser!.ended_reason !== "finished" && !results());
+  const again = () => (short() && !props.talk && !onPhone() ? props.again : undefined);
   return (
     <>
       <Show when={props.run.status === "failed"} fallback={<p class="browser-task-reply" role="status">{[props.run.browser!.reply?.reply, props.run.reply].filter(Boolean).join("\n\n") || stateLine(props.run.browser!)}</p>}>
@@ -241,6 +244,9 @@ function Ended(props: { store: Store; nav: Go; run: AiRun; section: () => HTMLEl
           </Switch>
           <Results cards={resultCards(action())} />
         </>
+      )}</Show>
+      <Show when={short() && props.talk}>{(talk) => (
+        <div class="browser-task-actions"><Button size="sm" variant="outline" disabled={busy()} onClick={() => void busily(talk())}>Open in AI chat</Button></div>
       )}</Show>
       <Show when={again()}>{(start) => (
         <div class="browser-task-actions"><Button size="sm" variant="outline" disabled={busy()} onClick={() => void busily(start())}>Start again</Button></div>
@@ -270,6 +276,22 @@ export function Results(props: { cards: ResultCard[] }) {
   );
 }
 
+// Shows the card of the task `run` in the AI chat, which just opened, with its
+// Start again, once both are drawn.
+function showCard(run: string) {
+  const until = Date.now() + 5000;
+  const look = () => {
+    const card = document.querySelector(`.ai-chat .browser-task[data-run="${run}"]`);
+    const button = card?.querySelector<HTMLElement>(".browser-task-actions button");
+    if (button) {
+      card!.scrollIntoView({ block: "nearest" });
+      button.scrollIntoView({ block: "nearest" });
+      button.focus({ preventScroll: true });
+    } else if (Date.now() < until) setTimeout(look, 100);
+  };
+  look();
+}
+
 // The task beside the screen, opened from Working now or Needs you. It
 // stands apart from the row that opened it, which goes when the task ends.
 export function showBrowserTask(store: Store, nav: Go, id: string, title: string) {
@@ -277,23 +299,43 @@ export function showBrowserTask(store: Store, nav: Go, id: string, title: string
   return openDialog((close) => {
     const current = useStore(store);
     createEffect(() => { if (current().stale(generation)) close(); });
-    // Where this device has the answer that suggested the task, the sheet can
-    // start it again, and then shows the new one.
-    const key = suggestionOf(id);
-    const followed = followTask(store, () => (key && startedFrom(key)) || id);
-    const again = () => {
-      const [answer, at] = key?.split(":") ?? [];
-      const run = current().ai.threads.flatMap((t) => t.runs).find((r) => r.id === answer);
-      const block = run?.blocks?.[Number(at)];
-      if (!key || !run || block?.type !== "browser_task") return undefined;
-      const route = location.hash.replace(/^#\/|\?.*$/g, "");
-      return async () => { await attempt(() => startTask(store, key, block, canvasOf(store, route, run)?.id)); };
+    // The answer that suggested the task, which only the device that started it
+    // knows. Any other task is started again from its own request.
+    const key = suggestionOf(id) ?? id;
+    const [answer, at] = key.split(":");
+    const followed = followTask(store, () => startedFrom(key) || id);
+    const [gone, setGone] = createSignal(!at || !nav.aiThread);
+    const threadOf = () => store.ai.threads.find((t) => t.runs.some((r) => r.id === answer));
+    const ended = createMemo(() => !!followed.run() && followed.run()!.status !== "running");
+    createEffect(() => {
+      if (!ended() || gone() || untrack(threadOf)) return;
+      store.api.aiRunStatus(answer!).catch((e) => { if (e instanceof ApiError && e.status === 404) setGone(true); });
+    });
+    const again = async () => {
+      const { prompt, browser } = followed.run()!;
+      const sites = browser!.sites.filter((s) => s.ticked).map((s) => s.url).slice(0, 20);
+      await attempt(() => startTask(store, key, { type: "browser_task", title: browser!.title, prompt, sites }));
     };
     const [open, setOpen] = createSignal(true);
     const leave = () => { setOpen(false); close(); };
+    const talk = () => attempt(async () => {
+      const { ai } = store;
+      const thread = threadOf()?.id ?? await ai.fromHistory((await store.api.aiRunStatus(answer!)).conversation_id);
+      if (thread === null) {
+        setGone(true);
+        notice({ text: "The conversation was deleted." });
+      }
+      if (!thread) return;
+      while (!threadOf() && ai.find(thread)?.earlier && !store.stale(generation)) await ai.loadEarlier(thread);
+      if (store.stale(generation)) return;
+      const run = followed.run()!.id;
+      leave();
+      nav.aiThread!(thread);
+      showCard(run);
+    });
     return (
       <Sheet open={open()} onClose={leave} title={followed.run()?.browser?.title || title} class="browser-task-sheet">
-        <TaskView store={store} nav={{ page: (page) => { nav.page(page); leave(); } }} followed={followed} again={again()} />
+        <TaskView store={store} nav={{ page: (page) => { nav.page(page); leave(); } }} followed={followed} again={followed.run()?.prompt ? again : undefined} talk={gone() ? undefined : talk} />
       </Sheet>
     );
   });

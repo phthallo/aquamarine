@@ -78,13 +78,15 @@ function titleOf(store: Store, item: WorkItem | FinishedItem) {
   return title || plainText(item.title) || writerName(item);
 }
 
+const openTask = (store: Store, nav: Nav, id: string, title: string) => void attempt(() => import("./browser_task").then((m) => { void m.showBrowserTask(store, nav, id, title); }));
+
 function Row(props: { store: Store; nav: Nav; item: WorkItem; steps?: number | undefined }) {
   const store = useStore(props.store);
   const now = useNow();
   const item = () => props.item;
   const title = () => titleOf(store(), item());
   const open = () => {
-    if (item().browser) return () => void attempt(() => import("./browser_task").then((m) => { void m.showBrowserTask(props.store, props.nav, item().id, title()); }));
+    if (item().browser) return () => openTask(props.store, props.nav, item().id, title());
     const t = item().target;
     if (!t) return undefined;
     return () => (t.kind === "task" ? props.nav.task(t.id) : props.nav.page(t.id));
@@ -191,7 +193,14 @@ function FinishedList(props: { store: Store; nav: Nav; items: FinishedItem[]; on
       else props.nav.go(`settings/history?run=${item.id}`);
     };
     if (item.waiting) return toCard(item, past);
-    past();
+    if (item.status !== "failed" || thread) return past();
+    // Only the run says whether it was a task in the member's browser.
+    const { generation } = props.store;
+    void props.store.api.aiRunStatus(item.id).then((run) => !!run.browser, () => false).then((browser) => {
+      if (props.store.stale(generation)) return;
+      if (browser) openTask(props.store, props.nav, item.id, titleOf(props.store, item));
+      else past();
+    });
   };
   return (
     <WorkList class="uc-work-ended-list" items={rows()} after={() => props.after?.()}>
