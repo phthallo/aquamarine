@@ -1130,7 +1130,7 @@ export class AiSession {
     if (this.loaded && !again) return;
     this.loaded = true;
     const generation = this.store.generation;
-    const before = this.actions;
+    const before = new Map(this.actions);
     let saved: AiAction[];
     try {
       saved = await this.store.api.aiProposals();
@@ -1138,16 +1138,20 @@ export class AiSession {
       // Best effort; the next workspace load asks again.
       return;
     }
+    // The server lists 100 at most.
+    const whole = saved.length < 100;
     // Undo is a convenience; a reload without it still shows the proposals.
     const undoable = await this.store.api.aiUndoable().catch(() => null);
     saved = [...saved, ...undoable ?? []];
     if (this.store.stale(generation)) return;
     // A change for a goal shows on the goal too, on every device, so what was
     // decided on another one counts, unless this one decided it meanwhile. So
-    // does what was saved of a reply, or closed with its task.
+    // does what was saved of a reply, or closed with its task, and a run's change
+    // that waits here and no longer there.
     const now = new Map(saved.map((a) => [a.id, a]));
     const known = new Map([...this.actions].flatMap(([id, a]) => {
-      if (!a.goal && (!a.reply || a.status !== "proposed") || !undoable || before.get(id) !== a) return [[id, a] as const];
+      const decided = whole && a.status === "proposed" && !!a.run_id && now.get(id)?.status !== "proposed";
+      if (!decided && (!a.goal && (!a.reply || a.status !== "proposed") || !undoable) || before.get(id) !== a) return [[id, a] as const];
       const newer = now.get(id);
       return newer ? [[id, withArguments(newer)] as const] : [];
     }));
