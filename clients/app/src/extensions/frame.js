@@ -11,7 +11,7 @@
 
 import { problemOf } from "./field_problem.js";
 import { axisEnds } from "./chart_scale.js";
-import { fitRows } from "../ui/cut_rows.js";
+import { cutHeight, fitRows, rowsUnder } from "../ui/cut_rows.js";
 import { cutLabel, tabForKey, watchTabs } from "../ui/tab_row.js";
 import { focusAddedRow, focusAfterRemove } from "../ui/repeat_rows.js";
 import { suggestionRows } from "./frame_suggest.js";
@@ -1056,12 +1056,40 @@ export function runFrame(root, port, keys, own) {
     waiting.set(id, resolve);
     port.post({ t: "suggest", id, kind, text, exclude, kinds });
   });
-  // An e-ink display shows whole rows only in a widget, which scrolls in here.
+  // An e-ink display shows whole rows only in a widget, which scrolls in here,
+  // and so does a part of it that scrolls by itself. "+N more" says how many
+  // rows are under the last one, as in the app's own widgets. It is for the
+  // eye: a screen reader has the rows.
   var pane = own && root.closest(".widget-body");
+  var cut = new Map();
   var fit = () => {
     if (!pane) return;
-    if (doc.documentElement.dataset.eink === "on") fitRows(pane);
-    else pane.style.clipPath = "";
+    var eink = doc.documentElement.dataset.eink === "on";
+    var scrolls = (el) => el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(doc.defaultView.getComputedStyle(el).overflowY);
+    var fitted = eink ? [pane, ...[...root.querySelectorAll("*")].filter(scrolls)] : [];
+    for (var [el, label] of cut) if (!fitted.includes(el)) { el.style.clipPath = ""; label.remove(); cut.delete(el); }
+    for (var area of fitted) {
+      var more = cut.get(area);
+      if (!more) {
+        more = doc.createElement("span");
+        more.className = "ext-rest";
+        more.setAttribute("aria-hidden", "true");
+        cut.set(area, more);
+        doc.body.append(more);
+      }
+      var line = Math.ceil(parseFloat(doc.defaultView.getComputedStyle(more).lineHeight)) || 0;
+      var hidden = cutHeight(area, line);
+      var box = area.getBoundingClientRect();
+      var bottom = box.top + area.clientTop + area.clientHeight;
+      var n = hidden >= line ? rowsUnder(area, bottom - hidden) : 0;
+      // Nothing to count, as in one long text: no line is kept free.
+      if (hidden && !n) hidden = cutHeight(area);
+      // Once: the observer below sees each change of a style in the view.
+      fitRows(area, hidden);
+      var text = n ? `+${n} more` : "";
+      if (more.textContent !== text) more.textContent = text;
+      Object.assign(more.style, { left: `${box.left + (parseFloat(doc.defaultView.getComputedStyle(area).paddingLeft) || 0)}px`, top: `${bottom - hidden}px` });
+    }
   };
   var lastHeight = -1;
   var measure = () => {
@@ -1986,7 +2014,7 @@ export function runFrame(root, port, keys, own) {
         items: menuItems.map((i) => ({ label: i.label, icon: i.icon, danger: i.danger })) });
     });
     doc.addEventListener("toggle", measure, true);
-    pane?.addEventListener("scroll", fit, { passive: true });
+    pane?.addEventListener("scroll", fit, { passive: true, capture: true });
     if (typeof ResizeObserver === "function") new ResizeObserver(measure).observe(doc.body);
     new doc.defaultView.MutationObserver(measure).observe(root, { childList: true, subtree: true, attributes: true });
   }
