@@ -649,6 +649,27 @@ async fn finish_before(conn: &mut PgConnection, link: &Link) -> Result<Option<i6
     Ok(before.filter(|(_, finished)| *finished).map(|(id, _)| id))
 }
 
+/// Whether the status changed at most once after the change `sent`, up to
+/// `edit`. A task that was closed at both wasn't open between.
+async fn stayed(
+    conn: &mut PgConnection,
+    link: &Link,
+    sent: &Value,
+    edit: &Value,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT count(*) < 2 FROM sync_links l \
+         JOIN changes c ON c.account_id = l.account_id AND c.record_id = l.record_id \
+         AND c.record_type = l.record_type \
+         WHERE l.id = $1 AND 'status' = ANY(c.fields) AND c.id > $2 AND c.id <= $3",
+    )
+    .bind(link.id)
+    .bind(sent.as_i64().unwrap_or(0))
+    .bind(edit.as_i64().unwrap_or(0))
+    .fetch_one(conn)
+    .await
+}
+
 /// The fields of `ours` that were edited here since `base`.
 fn edited(base: &Value, ours: &Map<String, Value>) -> Result<Vec<String>, Error> {
     let ours = digests(ours)?;
@@ -2094,6 +2115,7 @@ async fn push_task(
         .execute(&mut *tx)
         .await?;
     let mut last = last_edits(&mut tx, &link).await?;
+    let edit = json!(last.get("checked"));
     let Ok(task) = tasks::find(&mut tx, ws, &pushed.record_id.to_string()).await else {
         return Ok(());
     };
@@ -2151,15 +2173,29 @@ async fn push_task(
     let mut update = edits.clone();
     update.retain(|field, _| !UNSENT.contains(&field.as_str()));
     let checked = update.remove("checked");
-    let (mut list, unanswered) = updates(pushed, "item_update", update, &id, &base, &last)?;
+    let (mut list, mut unanswered) = updates(pushed, "item_update", update, &id, &base, &last)?;
     if checked.is_some() {
         // One id in every push that sends this finish: completing a repeating task
         // twice would skip a day.
         let kind = status_command(&task);
-        let status = match last.get("checked") {
+        let mut status = match last.get("checked") {
             Some(edit) => command_id(link.id, &format!("{kind} {edit}")),
             None => command_id(pushed.change_id, kind),
         };
+        // Won't do and then done, or the other way, is still the finish that got
+        // no answer.
+        let (sent, now) = (&base["checked"], digest("checked", &json!(task.closed()))?);
+        if task.closed()
+            && sent["digest"] == now
+            && let Some(uuid) = sent["uuid"].as_str().and_then(|u| Uuid::parse_str(u).ok())
+            && stayed(&mut conn, &link, &sent["edit"], &edit).await?
+        {
+            status = uuid;
+        }
+        unanswered.insert(
+            "checked".into(),
+            json!({ "uuid": status, "digest": now, "edit": edit }),
+        );
         list.push(command(kind, status, args(&[("id", id.clone())])));
     }
     if let Some(there) = target {
