@@ -75,6 +75,8 @@ button.event:not(.block) { width: calc(100% + 16px); border: 0; background: none
   .today-timeline:not([data-low], [data-needs]) > .tl-needs > .tl-needs-list { display: flex; flex-direction: column; overflow: hidden; }
   .page > .today-timeline[data-note]:not([data-low]) { grid-template-rows: minmax(0, 1fr) auto; }
   .today-timeline[data-note] > .today-tray > .tray-more, .today-timeline[data-note] .tray-log:not(:has(> .failed, > .waiting)), .today-timeline[data-note] .tray-log > .tray-entry:not(.failed, .waiting), .today-timeline[data-note="box"] > .today-tray > .tray-head { display: none; }
+  .page > .today-timeline[data-asked]:not([data-low]) { grid-template-rows: auto minmax(0, 1fr); }
+  .today-timeline[data-asked]:not([data-low]) > .tl-needs > .tl-needs-list, .today-timeline[data-asked]:not([data-low]) > .today-tray > :is(.tray-head, .tray-more) { display: none; }
   /* Under a card, a note with no entries is its heading and its box. */
   .page > .today-timeline:not([data-low], [data-needs], [data-note]):has(> .tl-needs [data-need]):has(> .today-tray > .tray-log:empty) { grid-template-rows: minmax(0, 1fr) auto; }
   .today-timeline:has(> .tl-needs [data-need]) > .today-tray > .tray-log:empty + .tray-more { display: none; }
